@@ -1,3 +1,5 @@
 <Solution>
   <Project Path="Licenta/Licenta.csproj" />
+  <Project Path="Licenta.Core/Licenta.Core.csproj" />
+  <Project Path="Licenta.Tests/Licenta.Tests.csproj" />
 </Solution>
