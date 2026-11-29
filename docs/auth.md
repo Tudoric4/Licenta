@@ -37,8 +37,9 @@ Proprietăți:
   autentifica cu ce găsește acolo: îi trebuie `proof`, nu hash-ul lui.
 - Ghicirea parolei pornind de la datele din tabel costă tot un BCrypt per încercare.
 - Saltul nu este secret. Pentru un nume inexistent, baza de date întoarce un salt fals, dar
-  stabil (derivat dintr-un secret al instalării și din nume), ca să nu se poată afla ce
-  conturi există.
+  stabil, ca să nu se poată afla ce conturi există. Este derivat din
+  `SHA2_256(EnumerationSecret + 'fake-salt:' + UsernameKey)`; eticheta îl separă de cheia
+  contorului de încercări, care folosește același secret.
 - `proof` circulă doar pe conexiunea criptată (`Encrypt=True`) și nu se scrie în log.
 - **`proof` și token-ul de sesiune nu apar în nicio interogare.** SQL Server reține valorile
   parametrilor în planurile de execuție (memoria de planuri și Query Store, care ajunge în
@@ -150,7 +151,9 @@ Detalii de comportament:
   inexistente, apeluri respinse în timpul pauzei. Altfel oricine poate apela procedurile ar
   putea umple baza de date. `LoginThrottled` se scrie o dată per pauză, iar `UnauthorizedCall`
   cel mult o dată pe minut per utilizator.
-- Rândurile din jurnal mai vechi de `AuditRetentionDays` se șterg la curățenia oportunistă.
+- Rândurile din jurnal mai vechi de `AuditRetentionDays` (permis 30–3650) se șterg la
+  curățenia oportunistă. Limita de un `UnauthorizedCall` pe minut este aproximativă: câteva
+  apeluri perfect simultane pot scrie câte un rând fiecare.
 - `Machine` este o valoare trimisă de client și nu poate fi considerată de încredere; doar
   `DbLogin` este stabilit de server.
 

@@ -35,20 +35,33 @@ The full flow is in [docs/flux-aplicatie.md](docs/flux-aplicatie.md).
 
 | Path | Contents |
 |---|---|
-| `Licenta/` | WPF application |
+| `Licenta/` | WPF application (windows, resources, start-up) |
+| `Licenta.Core/` | Services and data access, no WPF dependency |
+| `Licenta.Tests/` | Unit and integration tests |
+| `db/` | SQL Server migrations and the setup script |
 | `ml/` | Python machine-learning server (not started yet) |
-| `db/` | SQL Server scripts (not started yet) |
-| `docs/` | Diagrams and documentation |
+| `docs/` | Plan, diagrams and design documents |
 
 ## Status
 
-Work in progress. Login with hashed passwords exists; everything else is planned. The current
-step and the list of known issues are in [memory.md](memory.md) (in Romanian).
+Work in progress. Step 1 of 9 is done: database setup, authentication, sessions and the
+Admin / Operator roles (design in [docs/auth.md](docs/auth.md)). The current step and what
+remains are in [memory.md](memory.md) and [docs/plan.md](docs/plan.md) (in Romanian).
 
 ## Build
 
 Requires Windows, the .NET 10 SDK and SQL Server Express.
 
+```powershell
+.\db\setup.ps1
+```
+
 ```bash
 dotnet build Licenta.slnx
 ```
+
+```bash
+dotnet run --project Licenta
+```
+
+On an empty database the application first asks you to create the administrator account.

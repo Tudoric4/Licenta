@@ -1,19 +1,19 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-29, la finalul Pasului 0 (completat cu planul detaliat și uneltele).
+Ultima actualizare: 2026-11-29, la finalul Pasului 1.
 
 ## Unde suntem
 
-**Pasul 1 este în lucru**, pe branch-ul `pas-1-autentificare`. Contractul este scris
-(`docs/auth.md`, interfețele din `Licenta.Core`); implementarea este împărțită în trei:
-scripturile SQL (`db/`), serviciile și testele (`Licenta.Core`, `Licenta.Tests`), ferestrele
-(`Licenta/`).
+**Pasul 1 este terminat în cod și verificat în mediul cloud. Verificarea pe Windows nu a fost
+făcută încă** (vezi „De verificat pe Windows”). Urmează Pasul 2, care pornește când
+utilizatorul spune „fă pasul 2” (protocolul este în skill-ul `pas`, specificația în
+`docs/plan.md`).
 
 | Pas | Conținut | Stare |
 |---|---|---|
-| 0 | Fundație: structură, `CLAUDE.md`, `memory.md`, skill, diagramă, review cod existent | gata |
-| 1 | Bază de date nouă, autentificare, roluri Admin/Operator, repararea login-ului | în lucru |
+| 0 | Fundație: structură, reguli, plan, skill-uri, diagramă, review cod existent | gata |
+| 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata, neverificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | neînceput |
 | 3 | Serverul Python (FastAPI), pornit automat din aplicație, GPU, contractul API | neînceput |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
@@ -23,90 +23,149 @@ scripturile SQL (`db/`), serviciile și testele (`Licenta.Core`, `Licenta.Tests`
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
 
-## Ce s-a făcut la Pasul 0
+## De verificat pe Windows (Pasul 1)
 
-- Branch `pas-0-fundatie`, pornit din `master` (commit `343de15`), adus apoi în `master`.
-- Reguli și orientare: `CLAUDE.md`, `memory.md`, `README.md`, skill-urile `harta-proiect`
-  (unde este fiecare fișier) și `pas` (cum se execută un pas).
-- `docs/plan.md`: specificația detaliată a pașilor 1–9 și deciziile de arhitectură.
-- `docs/flux-aplicatie.md`: schema în Mermaid, cu nodurile noi 0.5 și 1.4.
-- `tools/test-sql.sh` și `tools/check-mermaid/`: unelte de verificare pentru mediul cloud.
-- Folderele `ml/` și `db/`; `.gitignore` completat (configurare locală, Python, date, modele).
-- Codul aplicației **nu a fost modificat** la acest pas.
+Nimic din lista aceasta nu s-a putut rula în cloud. Se rulează din rădăcina repo-ului, pe
+calculatorul utilizatorului, după `git pull` pe `master`. Rezultatul se notează aici.
 
-Verificat în mediul cloud:
-- Proiectul existent se compilează pe Linux cu `EnableWindowsTargeting=true`: 0 erori,
-  0 avertismente (.NET SDK 10.0.115, instalat cu `apt`).
-- Pachetele NuGet nu au vulnerabilități cunoscute. Există versiuni mai noi:
-  `Microsoft.Data.SqlClient` 8.0.0 (acum 7.1.1); pentru `BCrypt.Net-Next` review-ul a
-  semnalat 4.2.1 (acum 4.2.0), neverificat direct.
-- SQL Server 2022 Express pornește în container prin `tools/test-sql.sh` și răspunde la
-  interogări. Se va folosi pentru testele de integrare de la Pasul 1.
-- Diagrama Mermaid se randează corect. Prima variantă avea titlurile zonelor stricate
-  („0. …” era citit ca listă); a fost corectată, iar `tools/check-mermaid` prinde acum
-  această greșeală.
+1. Recrearea bazei de date. Șterge `LicentaDb` existentă (utilizatorul a autorizat asta pentru
+   Pasul 1) și cere tastarea numelui bazei pentru confirmare:
 
-Neverificat (nu se poate în cloud): pornirea aplicației, login-ul pe SQL Server-ul de pe
-calculatorul utilizatorului.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\db\setup.ps1 -Reset
+   ```
 
-## Review-ul codului existent (login)
+   Așteptat: „Applied 001_auth.sql”, „Schema version: 1”, „Users exist: no”.
+   Scriptul a fost rulat doar cu PowerShell 7 pe Linux; pe Windows PowerShell 5.1 și cu
+   autentificare Windows este prima rulare.
+2. Build și teste (testele de integrare apar „skipped” pe Windows; e normal, vezi mai jos):
 
-Făcut de două ori, independent: o dată de sesiunea principală, o dată de un subagent Opus.
-Constatările de mai jos au fost confirmate prin citirea codului, cu excepția celor marcate.
-Se repară toate la Pasul 1.
+   ```powershell
+   dotnet build Licenta.slnx
+   ```
 
-Probleme de securitate:
-1. **Baza de date poate fi modificată pe lângă aplicație.** Conexiunea folosește contul
-   Windows (`AuthService.cs:14-16`), deci orice utilizator cu drept pe tabela `Users` își
-   poate schimba singur rolul din SSMS. Soluție: drepturi doar de EXECUTE pe proceduri
-   stocate, fără acces direct la tabele.
-2. **Se poate afla ce conturi există.** Un cont inexistent nu se blochează niciodată, unul
-   real da; în plus, pentru un cont blocat răspunsul vine mai repede, fără BCrypt
-   (`AuthService.cs:55-56`).
-3. **Limita de 5 încercări poate fi ocolită** cu cereri în paralel: citirea și actualizarea
-   sunt pași separați, fără tranzacție (`AuthService.cs:36` și `62-73`).
-4. **Mesajul de eroare brut ajunge la utilizator** (`LoginWindow.xaml.cs:49`): poate conține
-   numele serverului și al contului Windows.
-5. **Oricine poate ține blocat contul de Admin** cu 5 parole greșite la fiecare 15 minute.
-   Decizie de proiectare, de rezolvat cu deblocare de către alt Admin sau întârzieri
-   progresive.
+   ```powershell
+   dotnet test Licenta.Tests/Licenta.Tests.csproj
+   ```
 
-Probleme de funcționare:
-6. **Rolul se pierde după login** (`LoginWindow.xaml.cs:35`): `MainWindow` nu știe cine s-a
-   autentificat, deci nu poate aplica Admin / Operator.
-7. **Rolul implicit la crearea unui cont este `User`** (`AuthService.cs:89`), care nu există
-   în schemă.
-8. **Verificarea parolei blochează interfața** câteva zecimi de secundă: BCrypt rulează pe
-   firul de interfață (`AuthService.cs:44`, `58`). Durata exactă trebuie măsurată pe Windows.
-9. **Numele de utilizator peste 50 de caractere este tăiat în tăcere**, iar după login se
-   reține numele tastat, nu cel din baza de date (`AuthService.cs:39`, `86`).
-10. **Încercările greșite vechi nu expiră**: 4 greșeli luna trecută plus una azi blochează
-    contul.
-11. *(De verificat pe Windows)* Un hash creat altfel decât prin `EnhancedHashPassword`
-    (de exemplu cu un generator online) nu va trece niciodată verificarea.
+3. Pornirea aplicației:
 
-Ce lipsește:
-- Scriptul SQL al tabelei `Users` și un mod de a crea primul Admin.
-- Verificarea rolului în servicii; crearea de conturi permisă doar unui Admin.
-- Politică de parolă, jurnal de autentificări, logout și blocare la inactivitate.
-- Tratarea globală a excepțiilor cu scriere în log.
-- Connection string-ul este scris direct în cod.
+   ```powershell
+   dotnet run --project Licenta
+   ```
 
-Tabela `Users` dedusă din interogări: `UserId` (int, identity), `Username` (nvarchar 50,
-unic), `PasswordHash` (nvarchar 100), `Role` (nvarchar 20), `IsActive` (bit, implicit 1),
-`FailedAttempts` (int, implicit 0), `LockoutEnd` (datetime2, nul), `LastLoginAt` (datetime2,
-nul). Tipurile coloanelor de dată sunt presupuneri.
+   De urmărit, în ordine:
+   - apare fereastra „Create the first administrator”; un nume de 2 caractere și o parolă de
+     9 caractere sunt refuzate cu mesajul potrivit;
+   - după creare apare fereastra de login; login cu parola corectă deschide fereastra
+     principală, care arată numele și rolul „Administrator”;
+   - „Sign out” duce înapoi la login; închiderea ferestrei principale închide și procesul
+     (verificat în Task Manager că nu rămâne `Licenta.exe`);
+   - parolă greșită de 5 ori, apoi a 6-a încercare: mesaj cu timpul de așteptat (1 minut);
+   - numele scris cu alte majuscule funcționează, iar fereastra arată numele așa cum a fost
+     creat;
+   - cursorul este în câmpul de utilizator la deschidere, iar Enter apasă butonul;
+   - în timpul verificării parolei fereastra nu îngheață (bara de progres se mișcă).
+4. Limba română: în `Licenta\bin\Debug\net10.0-windows\appsettings.Local.json` se pune
+   `{ "Ui": { "Language": "ro" } }` și se repornește; toate textele trebuie să fie în română.
+5. Logul din `%LOCALAPPDATA%\Licenta\logs` există și nu conține parole sau numele tastat la
+   login-urile eșuate.
+6. Cu SQL Server oprit, aplicația arată mesajul generic despre baza de date și se închide.
+
+De ce testele de integrare nu rulează pe Windows fără pregătire: ele creează un cont SQL cu
+parolă, iar SQL Server Express acceptă implicit doar autentificare Windows. În cloud rulează
+pe un SQL Server Express în container.
+
+## Ce s-a făcut la Pasul 1
+
+Branch `pas-1-autentificare`, adus în `master`.
+
+- **Proiectare nouă a autentificării** (`docs/auth.md`): baza de date nu are încredere în
+  client. Ea verifică parola, emite sesiunea și citește rolul din sesiune. Clientul nu
+  primește niciodată hash-ul parolei.
+- **`db/`**: migrarea `001_auth.sql` (7 tabele, 8 proceduri în schema `app`, ajutătoare în
+  schema `internal`, rolul `licenta_app` doar cu EXECUTE pe `app`), `setup.ps1` (creează baza
+  și aplică migrările, fără `sqlcmd`), `tools/unlock-user.sql`.
+- **`Licenta.Core`** (fără WPF): `AuthService`, `SessionContext`, `AppStateService`, accesul
+  la date doar prin proceduri stocate, BCrypt pe fir de fundal, reguli de nume și parolă,
+  validarea conexiunii.
+- **`Licenta`** (WPF): pornire cu configurare, log în fișier și tratare globală a excepțiilor;
+  fereastra de prim administrator; login refăcut; fereastră principală minimă cu deconectare;
+  texte în resurse, engleză și română.
+- **`Licenta.Tests`**: 209 teste, din care 27 de integrare pe SQL Server real, rulate ca un
+  cont care are doar rolul `licenta_app`.
+- Versiunile pachetelor fixate în `Directory.Packages.props`; avertismentele sunt erori, iar
+  build-ul pică la un pachet cu vulnerabilitate cunoscută (`Directory.Build.props`).
+
+Cum s-a lucrat: contractul a fost scris întâi, apoi trei subagenți în paralel (Opus pentru
+SQL, Opus pentru servicii și teste, Sonnet pentru WPF), apoi un review independent făcut de
+un al patrulea subagent Opus, care a atacat efectiv procedurile pe SQL Server-ul din
+container. Tot codul a fost citit și de sesiunea principală.
+
+### Verificat în mediul cloud
+
+- Build al întregii soluții: 0 erori, 0 avertismente.
+- Teste: 209 trec cu SQL Server Express 2022 în container; fără el, 182 trec și 24 sunt
+  sărite (o teorie sărită se numără o dată, de aici 206 în loc de 209).
+- Niciun pachet cu vulnerabilități cunoscute.
+- `db/setup.ps1` cu PowerShell 7 pe Linux, prin autentificare SQL: creare, rulare repetată,
+  `-Reset` cu confirmare greșită și corectă, migrare stricată anulată complet.
+
+### Ce a găsit review-ul independent și ce s-a făcut
+
+| Constatare | Rezolvare |
+|---|---|
+| Dovada parolei și token-urile ajungeau în planurile de execuție păstrate de SQL Server (Query Store, în fișierul bazei) | Secretele sunt transformate în hash în variabile locale; un test le caută în Query Store și în memoria de planuri. Testul pică pe varianta veche și trece pe cea nouă |
+| Jurnalul putea fi umplut fără limită de apeluri neatribuibile | Fără rânduri pentru astfel de apeluri; curățenie după `AuditRetentionDays` |
+| Numele tastat (posibil o parolă scrisă în câmpul greșit) rămânea în bază și în log | Contorul folosește un hash al numelui; clientul nu mai loghează numele la eșec |
+| `TrustServerCertificate=True` acceptat pentru orice server | Acceptat doar pentru un server de pe același calculator |
+| Un salt cu cost BCrypt 31 putea bloca procesorul unui client zile întregi | Cost limitat la 10–16 în bază și pe client |
+| „Parolă greșită” la schimbarea parolei în timpul pauzei | Stare separată „în pauză” |
+| Blocare exclusivă de tabel la fiecare apel de creare a primului Admin | Verificare fără blocare întâi |
+
+Corecțiile nu au mai trecut printr-un al doilea review independent; au fost verificate prin
+testele noi și citite de sesiunea principală.
+
+### Limite cunoscute, acceptate și documentate în `docs/auth.md`
+
+- Cine repetă încercările poate ține un cont în pauză; deblocarea o face administratorul bazei
+  (`db/tools/unlock-user.sql`), iar din aplicație vine la Pasul 2.
+- Dovada parolei ține loc de parolă până la schimbarea ei, deci nu trebuie să ajungă nicăieri.
+- Un cont Windows administrator al SQL Server poate face orice; pe calculatorul de
+  dezvoltare acesta este contul utilizatorului.
+- Sesiunea expiră pe server după 60 de minute fără activitate, dar interfața află abia la
+  următorul apel. Blocarea la inactivitate vine la Pasul 2.
+- Schimbarea parolei există în servicii (`ChangeOwnPasswordAsync`), dar nu are încă fereastră.
+
+### Cele 11 probleme din codul inițial de login
+
+Toate sunt închise, cu o precizare la a cincea:
+
+1. Rolul modificabil pe lângă aplicație — drepturi doar de EXECUTE, rol citit din sesiune.
+2. Aflarea conturilor existente — comportament identic, salt fals pentru nume inexistente.
+3. Ocolirea limitei prin cereri paralele — încercarea se numără înainte de verificare.
+4. Mesajul de eroare brut pe ecran — mesaje generice, detaliul doar în log.
+5. Blocarea contului de Admin — nu mai există blocare definitivă; rămâne limita descrisă mai
+   sus.
+6. Rolul pierdut după login — `ISessionContext`.
+7. Rolul implicit `User` — enum `Role`, constrângere în tabel, fără valoare implicită.
+8. BCrypt pe firul de interfață — rulează pe fir de fundal (de confirmat vizual pe Windows).
+9. Nume tăiat la 50 de caractere — respins; se folosește numele din bază.
+10. Încercări care nu expiră — expiră după 15 minute.
+11. Hash creat în afara aplicației — nu mai e cazul; conturile se creează doar prin aplicație.
 
 ## Decizii luate
 
 | Decizie | Motiv |
 |---|---|
-| Se păstrează proiectul și numele `Licenta`; se adaugă `ml/`, `db/`, `docs/` | Există deja cod funcțional în repo |
+| Se păstrează proiectul și numele `Licenta`; alături `Licenta.Core`, `Licenta.Tests`, `ml/`, `db/`, `docs/` | Există deja cod în repo |
 | .NET 10, WPF + WPF-UI, MVVM | Interfața trebuie să fie .NET; .NET 10 este versiunea deja folosită |
 | `Licenta.Core` fără WPF, cu servicii și view-model-uri | Doar codul fără WPF poate fi testat pe Linux |
 | `SqlClient` + proceduri stocate, fără ORM | Aplicația primește doar EXECUTE, fără drepturi pe tabele |
+| Baza de date verifică parola și emite sesiunea | Clientul se conectează direct la SQL Server, deci nu poate fi de încredere |
 | Migrări SQL numerotate, câte tabele cere fiecare pas | Nu se proiectează tabele pentru funcții care încă nu există |
 | Bază de date nouă, creată din scripturi | Scriptul vechi al tabelei `Users` s-a pierdut |
+| Texte prin `Texts.Get` și `{loc:Loc Cheie}`, fără generatorul din Visual Studio | Trebuie să meargă și cu `dotnet build` |
 | Server ML în Python (FastAPI) pe `127.0.0.1` | Modelele din schemă există doar în ecosistemul Python |
 | Fiecare produs / linie este un „proiect” separat | Aplicația trebuie să fie generală |
 | Engleză implicit, română din setări | Cerința utilizatorului |
@@ -121,6 +180,7 @@ nul). Tipurile coloanelor de dată sunt presupuneri.
 - Commit și push automat la finalul fiecărei etape, inclusiv în `master`; utilizatorul nu
   vrea să facă nimic manual în git.
 - Codul trebuie să fie foarte bine optimizat și foarte sigur (regulile sunt în `CLAUDE.md`).
+- Se lucrează cu subagenți; utilizatorul a cerut explicit confirmarea acestui lucru.
 - Ținta de acuratețe este peste 99% dacă este posibil; nu se poate garanta dinainte.
 - Modulul de evaluare a datasetului (Pasul 5) verifică numărul și calitatea pozelor și
   blochează antrenarea când datele sunt insuficiente.
@@ -128,18 +188,33 @@ nul). Tipurile coloanelor de dată sunt presupuneri.
   recrearea `LicentaDb` (conținea doar tabela `Users`). Autorizarea acoperă doar Pasul 1.
   După ce baza conține date reale, nu se mai șterge fără o confirmare nouă.
 - Calculatorul utilizatorului: Windows 11, RTX 4060 de laptop, SQL Server Express
-  (`localhost\SQLEXPRESS`).
+  (`localhost\SQLEXPRESS`), repo-ul clonat local în folderul `Licenta`.
+
+## Mediul de lucru
+
+- Sesiunile cloud nu se pot conecta la calculatorul utilizatorului: folderul `Licenta` apare
+  în lista de Remote Control, dar calculatorul nu îl oferă sesiunilor cloud (cauză
+  nedeterminată). Verificările de pe Windows se fac într-o sesiune pornită direct pe acel
+  calculator, în folderul repo-ului.
+- În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
+  `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
 ## Întrebări deschise pentru utilizator
 
 - Cele două conversații din claude.ai menționate de utilizator nu pot fi citite din sesiunea
   de cod; dacă au decizii importante, trebuie lipite aici.
-- Accesul la calculatorul utilizatorului (pentru interfață, GPU, SQL Server-ul lui) nu este
-  încă rezolvat: folderul proiectului nu este oferit sesiunilor cloud prin Remote Control.
-  Varianta sigură este o sesiune pornită direct pe calculatorul lui, în folderul repo-ului.
 
-## Ce urmează: Pasul 1
+## Ce urmează: Pasul 2
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 1”. Pe scurt: bază de date
-nouă din scripturi, autentificare rescrisă peste proceduri stocate, roluri, primul Admin,
-teste de integrare pe SQL Server din container, repararea celor 11 probleme de mai sus.
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 2”. De ținut cont din Pasul 1:
+
+- Ferestrele actuale (`LoginWindow`, `FirstAdminWindow`, `MainWindow`) sunt scrise fără
+  framework MVVM și se refac în stilul nou; logica din ele se mută în view-model-uri din
+  `Licenta.Core`.
+- Pagina Users are nevoie de proceduri noi (listă, dezactivare, resetare parolă, deblocare),
+  deci de o migrare `002`. Deblocarea din aplicație închide limita „cont ținut în pauză”
+  pentru toți în afară de ultimul Admin.
+- Schimbarea parolei proprii are deja serviciul; îi trebuie doar fereastra.
+- Blocarea la inactivitate trebuie să țină cont că sesiunea expiră pe server după 60 de minute.
+- Schimbarea limbii fără repornire: `Texts` citește acum cultura curentă la fiecare apel, dar
+  `{loc:Loc}` se evaluează o singură dată, la încărcarea ferestrei.

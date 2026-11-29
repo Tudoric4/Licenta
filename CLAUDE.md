@@ -40,8 +40,17 @@ Securitate:
 - SQL doar parametrizat. Niciun string concatenat în interogări.
 - Niciun secret, parolă sau connection string cu credențiale în repo. Configurarea stă în
   fișiere de configurare; valorile locale sunt ignorate de git.
-- Parolele se stochează doar ca hash BCrypt. Nu se loghează parole, hash-uri sau token-uri.
-- Rolurile (Admin / Operator) se verifică în servicii, nu doar prin ascunderea butoanelor.
+- Parolele trec prin BCrypt pe client; baza de date păstrează doar saltul și SHA-256 al
+  rezultatului și face ea verificarea (`docs/auth.md`). Nu se loghează parole, hash-uri,
+  token-uri și nici numele tastat la un login eșuat.
+- **Baza de date nu are încredere în client.** Orice operație cu drepturi se verifică în
+  procedura stocată, pe baza token-ului de sesiune; rolul nu se primește niciodată de la
+  client. Verificarea din servicii și ascunderea butoanelor sunt doar pentru răspuns rapid.
+- Într-o procedură stocată, un parametru secret (dovada parolei, token) se transformă în hash
+  într-o variabilă locală în primele instrucțiuni și nu apare în nicio interogare și în niciun
+  apel de funcție: SQL Server reține valorile parametrilor în planurile de execuție.
+- Tabelele care pot fi scrise de apeluri neautentificate trebuie să aibă creșterea limitată
+  (curățenie, fără rânduri pentru apeluri neatribuibile).
 - Serverul Python ascultă doar pe `127.0.0.1` și acceptă doar cereri cu token-ul generat de
   aplicație la pornire.
 - Orice cale de fișier și orice imagine primită se validează (fără ieșire din folderul
@@ -65,21 +74,29 @@ Corectitudinea măsurătorilor:
 
 ## Comenzi
 
-Pe Windows (mediul real al aplicației):
+Recrearea bazei de date pe Windows (șterge toate datele; cere confirmare tastată):
+
+```powershell
+.\db\setup.ps1 -Reset
+```
+
+Build, teste și verificarea pachetelor, la fel pe Windows și în mediul cloud Linux:
 
 ```bash
 dotnet build Licenta.slnx
 ```
 
-În mediul cloud Linux, compilare și verificarea pachetelor:
-
 ```bash
-EnableWindowsTargeting=true dotnet build Licenta.slnx
+dotnet test Licenta.Tests/Licenta.Tests.csproj
 ```
 
 ```bash
-EnableWindowsTargeting=true dotnet list Licenta/Licenta.csproj package --vulnerable --include-transitive
+dotnet list Licenta.Core/Licenta.Core.csproj package --vulnerable --include-transitive
 ```
+
+Testele de integrare rulează doar când variabila `LICENTA_TEST_SQL` este setată (vezi mai
+jos); altfel apar ca „skipped”. Un pas care atinge baza de date nu este verificat până când
+ele nu au rulat efectiv.
 
 SQL Server Express de test, în container (pornește și Docker dacă e oprit):
 
