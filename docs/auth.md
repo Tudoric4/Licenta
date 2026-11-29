@@ -40,11 +40,21 @@ Proprietăți:
   stabil (derivat dintr-un secret al instalării și din nume), ca să nu se poată afla ce
   conturi există.
 - `proof` circulă doar pe conexiunea criptată (`Encrypt=True`) și nu se scrie în log.
+- **`proof` și token-ul de sesiune nu apar în nicio interogare.** SQL Server reține valorile
+  parametrilor în planurile de execuție (memoria de planuri și Query Store, care ajunge în
+  fișierul bazei de date). De aceea fiecare procedură calculează întâi `SHA2_256` într-o
+  variabilă locală și folosește mai departe doar variabila; parametrii secreți nu sunt dați
+  niciunei funcții și nu apar în niciun `SELECT`, `INSERT` sau `UPDATE`. Un test caută o
+  dovadă și un token cunoscute în Query Store și în memoria de planuri. În plus,
+  `db/setup.ps1` oprește Query Store pe baza de date.
 
 ## Limitarea încercărilor
 
 - Contorul se ține în `dbo.LoginThrottle`, **pe numele tastat** (normalizat), indiferent dacă
   există contul. Un cont real și unul inexistent se comportă identic.
+- Numele tastat nu se păstrează: cheia contorului este
+  `SHA2_256(EnumerationSecret + UsernameKey)`. Un utilizator care își scrie din greșeală
+  parola în câmpul de nume nu o lasă astfel în baza de date.
 - **Încercarea se numără la `usp_Auth_Begin`, înainte de verificare.** Astfel cererile
   trimise în paralel nu pot depăși limita.
 - Se acordă cel mult `MaxFailedAttempts` (5) verificări. Următoarea cerere pune pauza.
@@ -52,7 +62,8 @@ Proprietăți:
   crește la fiecare pauză.
 - După `FailureWindowSeconds` (900) fără încercări, contorul și nivelul se șterg.
 - Un login reușit șterge contorul și nivelul.
-- Nu există blocare permanentă.
+- Nu există blocare definitivă, dar vezi „Ce nu acoperă proiectarea”: cine tot repetă
+  încercările poate ține un cont în pauză.
 
 ## Obiecte în baza de date
 
@@ -68,24 +79,26 @@ Tabele:
 | Tabel | Conținut |
 |---|---|
 | `dbo.SchemaVersion` | `Version` (PK), `AppliedAt`, `Description` |
-| `dbo.AuthSettings` | Un singur rând: `MaxFailedAttempts` 5, `BaseLockoutSeconds` 60, `MaxLockoutSeconds` 900, `FailureWindowSeconds` 900, `AttemptLifetimeSeconds` 120, `SessionIdleMinutes` 60, `SessionAbsoluteHours` 12, `BcryptWorkFactor` 12, `EnumerationSecret` binary(32) generat aleatoriu la instalare |
-| `dbo.Users` | `UserId` (identity, PK), `Username` nvarchar(50), `UsernameKey` (majuscule, unic), `PasswordSalt` varchar(29), `PasswordVerifier` binary(32), `Role` varchar(20) cu CHECK (`Admin`, `Operator`), `IsActive` bit, `CreatedAt`, `CreatedByUserId`, `PasswordChangedAt`, `LastLoginAt` |
-| `dbo.LoginThrottle` | `UsernameKey` (PK), `FailedCount`, `LockoutLevel`, `LastAttemptAt`, `LockoutEnd` |
-| `dbo.AuthAttempts` | `AttemptId` uniqueidentifier (PK), `UsernameKey`, `UserId` (nul pentru nume inexistent), `CreatedAt`, `ConsumedAt` |
+| `dbo.AuthSettings` | Un singur rând (`SettingsId` = 1): `MaxFailedAttempts` 5, `BaseLockoutSeconds` 60, `MaxLockoutSeconds` 900, `FailureWindowSeconds` 900, `AttemptLifetimeSeconds` 120, `SessionIdleMinutes` 60, `SessionAbsoluteHours` 12, `BcryptWorkFactor` 12 (permis 10–16), `AuditRetentionDays` 365, `EnumerationSecret` binary(32) generat aleatoriu la instalare |
+| `dbo.Users` | `UserId` (identity, PK), `Username` nvarchar(50), `UsernameKey` varchar(50) (majuscule, colaționare binară, unic), `PasswordSalt` varchar(29), `PasswordVerifier` binary(32), `Role` varchar(20) cu CHECK (`Admin`, `Operator`), `IsActive` bit, `CreatedAt`, `CreatedByUserId`, `PasswordChangedAt`, `LastLoginAt` |
+| `dbo.LoginThrottle` | `ThrottleKey` binary(32) (PK), `FailedCount`, `LockoutLevel`, `LastAttemptAt`, `LockoutEnd` |
+| `dbo.AuthAttempts` | `AttemptId` uniqueidentifier (PK), `ThrottleKey` binary(32), `UserId` (nul pentru nume inexistent), `CreatedAt`, `ConsumedAt` |
 | `dbo.Sessions` | `SessionId` (PK), `TokenHash` binary(32) unic = `SHA2_256(token)`, `UserId`, `CreatedAt`, `LastSeenAt`, `ExpiresAt`, `RevokedAt`, `Machine` |
-| `dbo.AuthAudit` | `AuditId` bigint (PK), `OccurredAt`, `EventType` varchar(30), `UsernameKey`, `UserId`, `ActorUserId`, `Machine`, `DbLogin` (implicit `ORIGINAL_LOGIN()`) |
+| `dbo.AuthAudit` | `AuditId` bigint (PK), `OccurredAt`, `EventType` varchar(30), `UsernameKey` (doar pentru conturi existente), `UserId`, `ActorUserId`, `Machine`, `DbLogin` (implicit `ORIGINAL_LOGIN()`) |
 
 Toate momentele sunt UTC (`SYSUTCDATETIME()`).
 
 Reguli de validare, aplicate în proceduri:
 
-- **Nume de utilizator:** după eliminarea spațiilor de la capete, 3–50 de caractere, doar
+- **Nume de utilizator:** după eliminarea spațiilor (doar caracterul spațiu) de la capete, 3–50 de caractere, doar
   `A-Z a-z 0-9 . _ -` (comparație binară, ca literele cu diacritice să nu treacă drept litere
   simple). Parametrul este `nvarchar(100)` tocmai ca un nume prea lung să fie respins, nu
   tăiat. `UsernameKey` = numele cu majuscule.
 - **Salt:** exact 29 de caractere: `$2a$`, `$2b$` sau `$2y$`, două cifre de cost, `$`, apoi 22
-  de caractere din alfabetul BCrypt (`./A-Za-z0-9`). Pentru o parolă nouă, costul trebuie să
-  fie cel puțin `BcryptWorkFactor`.
+  de caractere din alfabetul BCrypt (`./A-Za-z0-9`). Costul este între 10 și 16. Pentru o
+  parolă nouă, costul trebuie să fie **exact** `BcryptWorkFactor`. Limita de sus contează: un
+  salt cu cost uriaș ar ține ocupat procesorul oricărui client care încearcă acel nume.
+  Clientul refuză, la rândul lui, orice salt primit cu cost în afara 10–16.
 - **Proof:** exact 60 de caractere, începe cu saltul, restul din alfabetul BCrypt.
 
 Proceduri din schema `app`. Fiecare întoarce exact un set de rezultate cu un rând, dacă nu
@@ -100,7 +113,7 @@ scrie altfel.
 | `usp_Session_Get` | `@SessionToken` binary(32) | un rând dacă sesiunea este validă: `UserId`, `Username`, `Role`, `PasswordSalt`; zero rânduri altfel. Actualizează `LastSeenAt` |
 | `usp_Users_CreateFirstAdmin` | `@Username` nvarchar(100), `@Salt` varchar(29), `@Proof` varchar(100), `@Machine` nvarchar(64) = NULL | `Status` tinyint: 0 creat, 1 există deja utilizatori, 2 date invalide; `UserId` int |
 | `usp_Users_Create` | `@SessionToken` binary(32), `@Username` nvarchar(100), `@Role` varchar(20), `@Salt` varchar(29), `@Proof` varchar(100) | `Status` tinyint: 0 creat, 1 neautorizat, 2 nume existent, 3 date invalide; `UserId` int |
-| `usp_Users_SetOwnPassword` | `@SessionToken` binary(32), `@CurrentProof` varchar(100), `@NewSalt` varchar(29), `@NewProof` varchar(100) | `Status` tinyint: 0 schimbată, 1 neautorizat, 2 parola curentă greșită, 3 date invalide |
+| `usp_Users_SetOwnPassword` | `@SessionToken` binary(32), `@CurrentProof` varchar(100), `@NewSalt` varchar(29), `@NewProof` varchar(100) | `Status` tinyint: 0 schimbată, 1 neautorizat, 2 parola curentă greșită, 3 date invalide, 4 în pauză; `RetryAfterSeconds` int (completat cu 4, și cu 2 dacă această greșeală a pus pauza) |
 
 Detalii de comportament:
 
@@ -115,17 +128,31 @@ Detalii de comportament:
   lui. `NeedsRehash` = 1 când costul din saltul stocat diferă de `BcryptWorkFactor`.
 - O sesiune este validă dacă nu este revocată, `ExpiresAt` nu a trecut, ultima activitate este
   mai recentă de `SessionIdleMinutes` și utilizatorul este activ.
+- Ordinea verificărilor: întâi autorizarea („neautorizat”, „există deja utilizatori”), apoi
+  validitatea datelor.
 - `usp_Users_CreateFirstAdmin` reușește doar dacă tabela `Users` este goală; verificarea și
   inserarea sunt în aceeași tranzacție, cu blocare, ca două apeluri simultane să nu creeze doi
-  administratori.
+  administratori. Când există deja utilizatori, răspunde fără să blocheze tabela.
 - `usp_Users_Create` cere o sesiune validă cu rolul `Admin`. Un apel neautorizat se scrie în
   jurnal.
 - `usp_Users_SetOwnPassword` cere sesiune validă **și** `proof`-ul parolei curente; un token
   furat nu ajunge pentru schimbarea parolei. O parolă curentă greșită se numără la contorul de
-  încercări al acelui utilizator. După schimbare, celelalte sesiuni ale utilizatorului sunt
-  revocate. Folosită și pentru re-hash când se schimbă costul.
+  încercări al acelui utilizator; în timpul pauzei răspunsul este 4, nu „parolă greșită”. După
+  schimbare, celelalte sesiuni ale utilizatorului sunt revocate, iar sesiunea apelantului
+  rămâne validă. Folosită și pentru re-hash când se schimbă costul.
+- Contorul se șterge după `FailureWindowSeconds` fără încercări, socotite de la ultima
+  încercare sau de la sfârșitul pauzei, oricare este mai târziu.
 - Evenimente în jurnal: `LoginSucceeded`, `LoginFailed`, `LoginThrottled`, `Logout`,
   `FirstAdminCreated`, `UserCreated`, `PasswordChanged`, `UnauthorizedCall`.
+- **Jurnalul primește rânduri doar pentru evenimente legate de un cont existent sau de o
+  sesiune validă.** Nu se scrie nimic pentru: o încercare necunoscută sau expirată, un apel
+  fără sesiune validă, `usp_Users_CreateFirstAdmin` după inițializare, încercări pe nume
+  inexistente, apeluri respinse în timpul pauzei. Altfel oricine poate apela procedurile ar
+  putea umple baza de date. `LoginThrottled` se scrie o dată per pauză, iar `UnauthorizedCall`
+  cel mult o dată pe minut per utilizator.
+- Rândurile din jurnal mai vechi de `AuditRetentionDays` se șterg la curățenia oportunistă.
+- `Machine` este o valoare trimisă de client și nu poate fi considerată de încredere; doar
+  `DbLogin` este stabilit de server.
 
 Permisiuni: `CREATE ROLE licenta_app`, `GRANT EXECUTE ON SCHEMA::app TO licenta_app`. Nimic
 altceva.
@@ -144,14 +171,39 @@ implementarea se face fără a le schimba semnătura.
   Baza de date nu vede parola, deci regula de parolă se poate aplica doar pe client.
 - BCrypt rulează pe fir de fundal. Toate apelurile sunt asincrone și primesc
   `CancellationToken`.
+- Numele tastat nu se scrie în logul aplicației la un login eșuat sau în pauză (poate fi o
+  parolă scrisă în câmpul greșit). Se loghează doar numele din baza de date, la succes.
+- Conexiunea trebuie să fie criptată. `TrustServerCertificate=True` este acceptat doar când
+  serverul este pe același calculator (`localhost`, `.`, `(local)`, `127.0.0.1`, `::1` sau
+  numele calculatorului); pentru un server din rețea, certificatul trebuie să fie valid.
 - Erorile de conectare ajung la interfață ca `DataAccessException`; mesajul afișat este
   generic, detaliul merge doar în log.
 
 ## Ce nu acoperă proiectarea
 
+- **Un cont poate fi ținut în pauză.** Limita este pe nume, deci cine repetă încercările
+  (de la ecranul de login sau apelând direct procedura) poate pune din nou pauza imediat ce
+  expiră, iar utilizatorul real nu apucă să intre. Este prețul protecției împotriva ghicirii
+  parolei. Ieșirea: `db/tools/unlock-user.sql`, rulat de administratorul bazei de date;
+  deblocarea din aplicație, de către un Admin, vine la Pasul 2.
+- **`proof` ține loc de parolă până la schimbarea ei.** Cine o interceptează o dată se poate
+  autentifica. De aceea nu trebuie să ajungă nicăieri: conexiune criptată cu certificat
+  verificat în rețea, nicio scriere în log, nicio apariție în interogări.
+- **Limita este doar pe nume.** Încercarea câtorva parole comune pe toate conturile este
+  limitată doar la aproximativ 5 încercări pe sfert de oră pentru fiecare cont.
+- **Un utilizator autentificat poate genera multe rânduri** (login-uri repetate, de exemplu).
+  Acestea îi sunt atribuite în jurnal, dar nu sunt limitate.
+- **Saltul fals folosește costul curent.** După o schimbare a `BcryptWorkFactor`, conturile
+  reale care nu s-au mai autentificat au încă saltul cu costul vechi și pot fi deosebite de
+  numele inexistente. La fel, saltul întors pentru un nume se schimbă când contul este creat
+  sau își schimbă parola.
+- **Re-hash-ul de la login trece prin `usp_Users_SetOwnPassword`**, deci după o schimbare a
+  costului, primul login al unui utilizator îi închide celelalte sesiuni.
 - La instalare, înainte de crearea primului Admin, oricine are drept de EXECUTE îl poate crea
   el. Primul Admin se creează imediat după instalare.
 - Un cont Windows care este administrator al SQL Server poate face orice în baza de date.
   Pe calculatorul de dezvoltare, acesta este chiar contul dezvoltatorului.
 - Regula de parolă este aplicată de client; un client modificat își poate pune singur o parolă
   slabă pe propriul cont.
+- Sesiunea expiră pe server după `SessionIdleMinutes` fără activitate; interfața află abia la
+  următorul apel. Blocarea la inactivitate din interfață vine la Pasul 2.
