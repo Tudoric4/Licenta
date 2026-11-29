@@ -1,0 +1,86 @@
+using Licenta.Core.Auth;
+
+namespace Licenta.Core.Data;
+
+// Status values returned by the stored procedures. The numbers are the contract in docs/auth.md.
+
+internal enum BeginLoginStatus : byte
+{
+    Continue = 0,
+    Throttled = 1,
+    InvalidInput = 2,
+}
+
+internal enum CompleteLoginStatus : byte
+{
+    Succeeded = 0,
+    Failed = 1,
+}
+
+internal enum CreateFirstAdminDbStatus : byte
+{
+    Created = 0,
+    UsersExist = 1,
+    InvalidInput = 2,
+}
+
+internal enum CreateUserDbStatus : byte
+{
+    Created = 0,
+    Unauthorized = 1,
+    UsernameExists = 2,
+    InvalidInput = 3,
+}
+
+internal enum SetOwnPasswordDbStatus : byte
+{
+    Changed = 0,
+    Unauthorized = 1,
+    WrongCurrentPassword = 2,
+    InvalidInput = 3,
+}
+
+/// <summary>Result of <c>app.usp_App_GetState</c>.</summary>
+internal sealed record AppStateRecord(int SchemaVersion, bool HasUsers, int BcryptWorkFactor);
+
+/// <summary>Result of <c>app.usp_Auth_Begin</c>. AttemptId and Salt are set only for <see cref="BeginLoginStatus.Continue"/>.</summary>
+internal sealed record BeginLoginRecord(BeginLoginStatus Status, Guid? AttemptId, string? Salt, int? RetryAfterSeconds);
+
+/// <summary>
+/// Result of <c>app.usp_Auth_Complete</c>. SessionToken and User are set only for
+/// <see cref="CompleteLoginStatus.Succeeded"/>. The receiver owns the token array and must zero it.
+/// </summary>
+internal sealed record CompleteLoginRecord(
+    CompleteLoginStatus Status,
+    byte[]? SessionToken,
+    AuthenticatedUser? User,
+    bool NeedsRehash,
+    int? RetryAfterSeconds);
+
+/// <summary>A valid session, from <c>app.usp_Session_Get</c>.</summary>
+internal sealed record SessionRecord(AuthenticatedUser User, string PasswordSalt);
+
+/// <summary>
+/// The stored procedures in schema <c>app</c>, one method each. Infrastructure failures and
+/// results that do not match the contract throw <see cref="DataAccessException"/>; cancellation
+/// throws <see cref="OperationCanceledException"/>.
+/// </summary>
+internal interface IAuthRepository
+{
+    Task<AppStateRecord> GetAppStateAsync(CancellationToken cancellationToken);
+
+    Task<BeginLoginRecord> BeginLoginAsync(string username, CancellationToken cancellationToken);
+
+    Task<CompleteLoginRecord> CompleteLoginAsync(Guid attemptId, string proof, string? machine, CancellationToken cancellationToken);
+
+    Task LogoutAsync(byte[] sessionToken, CancellationToken cancellationToken);
+
+    /// <summary>Returns null when the session is not valid.</summary>
+    Task<SessionRecord?> GetSessionAsync(byte[] sessionToken, CancellationToken cancellationToken);
+
+    Task<CreateFirstAdminDbStatus> CreateFirstAdminAsync(string username, string salt, string proof, string? machine, CancellationToken cancellationToken);
+
+    Task<CreateUserDbStatus> CreateUserAsync(byte[] sessionToken, string username, Role role, string salt, string proof, CancellationToken cancellationToken);
+
+    Task<SetOwnPasswordDbStatus> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken);
+}

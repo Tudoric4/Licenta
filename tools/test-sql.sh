@@ -16,7 +16,8 @@ PW_FILE="$STATE_DIR/test-sql.pw"
 ensure_docker() {
   docker info >/dev/null 2>&1 && return
   mkdir -p "$STATE_DIR"
-  nohup dockerd >"$STATE_DIR/dockerd.log" 2>&1 &
+  # Detached from this shell, so the daemon outlives the command that started it.
+  setsid nohup dockerd >"$STATE_DIR/dockerd.log" 2>&1 </dev/null &
   for _ in $(seq 1 30); do
     docker info >/dev/null 2>&1 && return
     sleep 1
@@ -36,6 +37,16 @@ case "${1:-}" in
     if [ -f "$PW_FILE" ] && is_ready; then
       echo "already running"
       exit 0
+    fi
+    # A stopped container (for example after Docker restarted) keeps its data and password.
+    if [ -f "$PW_FILE" ] && docker start "$NAME" >/dev/null 2>&1; then
+      for _ in $(seq 1 60); do
+        if is_ready; then
+          echo "ready (restarted)"
+          exit 0
+        fi
+        sleep 2
+      done
     fi
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     # Random password per container; it never leaves this machine and is not in the repo.
