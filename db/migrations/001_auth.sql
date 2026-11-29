@@ -669,8 +669,10 @@ BEGIN
         WHERE TokenHash = CAST(HASHBYTES('SHA2_256', @SessionToken) AS binary(32))
           AND RevokedAt IS NULL;
 
-        INSERT INTO dbo.AuthAudit (OccurredAt, EventType, UserId, Machine)
-        SELECT @Now, 'Logout', UserId, Machine FROM @Revoked;
+        INSERT INTO dbo.AuthAudit (OccurredAt, EventType, UsernameKey, UserId, Machine)
+        SELECT @Now, 'Logout', u.UsernameKey, r.UserId, r.Machine
+        FROM @Revoked AS r
+        JOIN dbo.Users AS u ON u.UserId = r.UserId;
 
         COMMIT TRANSACTION;
     END TRY

@@ -119,6 +119,17 @@ function Invoke-Sql {
     }
 }
 
+# The SQL Server message, without PowerShell's MethodInvocationException wrapper.
+function Get-ErrorText($ErrorRecord) {
+    $e = $ErrorRecord.Exception
+    while ($null -ne $e) {
+        if ($e.GetType().Name -eq 'SqlException') { return $e.Message }
+        if ($null -eq $e.InnerException) { return $e.Message }
+        $e = $e.InnerException
+    }
+    return $ErrorRecord.ToString()
+}
+
 function Get-SchemaVersion($Connection) {
     $exists = Invoke-Sql $Connection "SELECT CASE WHEN OBJECT_ID(N'dbo.SchemaVersion', N'U') IS NULL THEN 0 ELSE 1 END" -Scalar
     if ($exists -eq 0) { return 0 }
@@ -200,7 +211,7 @@ EXEC sys.sp_executesql @sql;
     }
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.GetBaseException().Message)" -ForegroundColor Red
+    Write-Host "ERROR: $(Get-ErrorText $_)" -ForegroundColor Red
     exit 1
 }
 finally {
@@ -241,7 +252,7 @@ try {
             $transaction.Commit()
         }
         catch {
-            $message = $_.Exception.GetBaseException().Message
+            $message = Get-ErrorText $_
             try { $transaction.Rollback() } catch { }
             Write-Host "ERROR in $name (batch ${batchNumber}): $message" -ForegroundColor Red
             Write-Host "Migration $name was rolled back." -ForegroundColor Red
@@ -295,7 +306,7 @@ END;
     }
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.GetBaseException().Message)" -ForegroundColor Red
+    Write-Host "ERROR: $(Get-ErrorText $_)" -ForegroundColor Red
     exit 1
 }
 finally {

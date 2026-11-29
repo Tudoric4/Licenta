@@ -1,3 +1,60 @@
 # db
 
-SQL Server scripts (schema, stored procedures, permissions). Starts at step 1 — see `memory.md`.
+SQL Server scripts for Licenta: schema, stored procedures and permissions. The design and the
+exact contract (tables, procedures, result columns, status codes) are in `docs/auth.md`.
+
+| Path | Purpose |
+|---|---|
+| `migrations/NNN_name.sql` | Schema migrations, applied in order. `001_auth.sql`: users, sessions, login throttling, audit. |
+| `setup.ps1` | Creates the database and applies pending migrations. |
+| `tools/unlock-user.sql` | Manual script for a DBA: clears the login pause of one username. |
+
+## Setup (Windows)
+
+Run from the repository root, in Windows PowerShell 5.1 or PowerShell 7, as a Windows account
+that is an administrator of the SQL Server instance. No `sqlcmd` is needed.
+
+```powershell
+.\db\setup.ps1                                  # localhost\SQLEXPRESS, database LicentaDb
+.\db\setup.ps1 -Server 'PC\SQLEXPRESS' -Database LicentaDb
+.\db\setup.ps1 -GrantTo 'LINE-PC\operator1'     # let a Windows account use the application
+.\db\setup.ps1 -Reset                           # drop and recreate: ALL DATA IS DELETED
+```
+
+- Re-running is safe: only migrations newer than `dbo.SchemaVersion` are applied.
+- Each migration runs in one transaction. If it fails, it is rolled back and the script exits
+  with a non-zero code.
+- `-Reset` asks you to type the database name; `-Force` skips that (for scripts only).
+- `-ConnectionString` replaces `-Server` and Windows authentication (automated tests with SQL
+  authentication). It must point to `master`; it is never printed.
+- The default connection is encrypted with `TrustServerCertificate=True`, because a local SQL
+  Server Express uses a self-signed certificate.
+
+After setup, start the application: on an empty database it asks you to create the first
+administrator. Do this right after installing (see "What the design does not cover" in
+`docs/auth.md`).
+
+## Permissions
+
+The application connects with the user's Windows account. That account must be a member of
+the role `licenta_app` (`-GrantTo` does this), which has only `EXECUTE` on schema `app`. It
+cannot read or change any table and cannot call schema `internal`; the procedures reach them
+through ownership chaining (all schemas are owned by `dbo`).
+
+Do not grant anything else to `licenta_app`, and do not make application users `db_owner`.
+
+## Writing a migration
+
+- File name `NNN_short_name.sql`, the next free number.
+- No `USE`, no `sqlcmd` syntax (`:setvar`, `$(var)`), no `BEGIN TRAN` / `COMMIT`: the runner
+  wraps the whole file in one transaction. Separate batches with `GO` alone on a line.
+- Start with a guard that fails if the migration was already applied; end with
+  `INSERT INTO dbo.SchemaVersion (Version, Description) VALUES (NNN, N'...')`. The runner
+  refuses a migration that does not record its version.
+- Stored procedures: `SET NOCOUNT ON; SET XACT_ABORT ON;`, parameterized only, no dynamic SQL.
+
+## Unlocking a username
+
+Pauses after failed logins end on their own (at most 15 minutes). To end one early, open
+`tools/unlock-user.sql` in SSMS, connected to the Licenta database as an administrator, set
+`@Username` and execute it.

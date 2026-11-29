@@ -86,11 +86,16 @@ public partial class App : Application
             return;
         }
 
+        IAppStateService appState;
         try
         {
             IConfigurationRoot configuration = LoadConfiguration();
             ApplyCulture(configuration["Ui:Language"]);
             _services = BuildServices(configuration);
+
+            // Resolved here on purpose: the connection string is validated when the Core services
+            // are first created, and an invalid one must be reported as a configuration error.
+            appState = _services.GetRequiredService<IAppStateService>();
         }
         catch (Exception ex)
         {
@@ -99,7 +104,6 @@ public partial class App : Application
             return;
         }
 
-        IAppStateService appState = _services.GetRequiredService<IAppStateService>();
         DatabaseState state = await appState.GetDatabaseStateAsync(_lifetime.Token);
         WindowNavigator navigator = _services.GetRequiredService<WindowNavigator>();
 
