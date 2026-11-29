@@ -56,7 +56,9 @@ EXECUTE pe schema `app`.
 În `002_users_admin.sql`: constrângerea de evenimente din jurnal lărgită, tabelul
 `UserPreferences`, ajutătorul `internal.usp_Session_RequireAdmin`, apoi procedurile din `app`:
 `usp_Users_List`, `usp_Users_SetActive`, `usp_Users_ResetPassword`, `usp_Users_Unlock`,
-`usp_Preferences_Get`, `usp_Preferences_Set`.
+`usp_Preferences_Get`, `usp_Preferences_Set`. **La final, 002 recreează cu `ALTER PROCEDURE`
+toate procedurile din 001** (protecția împotriva apelului într-o tranzacție), deci textul
+curent al oricărei proceduri din `app` se citește din 002, nu din 001.
 
 O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
 nou, `003_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
@@ -139,6 +141,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Integration/AuthIntegrationTests.cs` | Fluxurile de autentificare pe SQL Server real |
 | `Integration/AuthHardeningIntegrationTests.cs` | Atacuri: secrete în planuri, apeluri directe, umplerea jurnalului, expirări |
 | `Integration/UserAdminIntegrationTests.cs` | Procedurile din migrarea 002 pe SQL Server real, inclusiv doi administratori care se dezactivează simultan |
+| `Integration/UserAdminHardeningIntegrationTests.cs` | Constatările review-ului: interblocări, apeluri într-o tranzacție a apelantului, deblocarea propriului cont |
 | `Integration/SqlTestDatabase.cs` | Baza de test, contul cu drepturi minime, atributele `SqlFact` / `SqlTheory` |
 | `Integration/CapturingAuthRepository.cs` | Reține ce trimite clientul, pentru testul cu planurile |
 | `Fakes/` | Servicii, depozite, localizator, navigator și ceas false |
@@ -150,7 +153,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Numărul de încercări, durata pauzei, expirarea sesiunii, costul BCrypt | Valorile implicite din `INSERT INTO dbo.AuthSettings` în `db/migrations/001_auth.sql`; pe o bază existentă, rândul din `dbo.AuthSettings` |
 | Regulile de nume de utilizator | `Licenta.Core/Auth/UsernameRules.cs` **și** `internal.ufn_NormalizeUsername` din migrare; trebuie să rămână identice |
 | Regulile de parolă | `Licenta.Core/Auth/PasswordRules.cs` (doar pe client) |
-| O procedură stocată sau un tabel | `db/migrations/` (migrare nouă: bazele instalate nu se modifică altfel), apoi `docs/auth.md`, interfața și implementarea din `Licenta.Core/Data/` |
+| O procedură stocată sau un tabel | `db/migrations/` (migrare nouă: bazele instalate nu se modifică altfel; regulile sunt în `db/README.md`), apoi `docs/auth.md`, interfața și implementarea din `Licenta.Core/Data/`, lista `AllProcedures` din `Integration/UserAdminHardeningIntegrationTests.cs` |
 | Ce pagini vede un rol | `Licenta.Core/Ui/NavigationPolicy.cs` (și testul lui) |
 | O pagină nouă în meniu | `AppPage` și `NavigationPolicy` în `Ui/NavigationPolicy.cs`, cheia `Nav_…` în `Ui/TextKeys.cs` și în resurse, view-model în `Licenta.Core/ViewModels/`, pagina în `Licenta/Views/`, `PageMap` din `Views/ShellWindow.xaml.cs`, înregistrările din `ServiceCollectionExtensions.cs` și `App.xaml.cs` |
 | Ce face pagina Users | `Licenta.Core/ViewModels/UsersViewModel.cs`, `Licenta.Core/Users/UserAdminService.cs`; aspectul în `Licenta/Views/UsersPage.xaml` |

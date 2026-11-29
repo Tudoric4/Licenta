@@ -35,6 +35,7 @@ internal enum UnlockUserDbStatus : byte
     Done = 0,
     Unauthorized = 1,
     NotFound = 2,
+    OwnAccount = 3,
 }
 
 internal enum SetPreferencesDbStatus : byte

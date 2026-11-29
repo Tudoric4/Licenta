@@ -17,6 +17,8 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
     internal const int CommandTimeoutSeconds = 30;
     internal const int SessionTokenLength = 32;
 
+    private const int DeadlockVictimError = 1205;
+
     private const int UsernameParameterLength = 100;
     private const int ProofParameterLength = 100;
     private const int SaltLength = 29;
@@ -224,6 +226,29 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
     {
         try
         {
+            return await RunOnceAsync(procedure, addParameters, map, rowMode, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DataAccessException ex) when (IsDeadlockVictim(ex) && !cancellationToken.IsCancellationRequested)
+        {
+            // SQL Server rolled this call back completely to break a deadlock; it asks for exactly
+            // this: run it again. Once is enough to get out of the way of the other call.
+            return await RunOnceAsync(procedure, addParameters, map, rowMode, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>SQL Server error 1205: this call was chosen as the victim of a deadlock and rolled back.</summary>
+    internal static bool IsDeadlockVictim(DataAccessException exception) =>
+        exception.InnerException is SqlException { Number: DeadlockVictimError };
+
+    private async Task<T> RunOnceAsync<T>(
+        string procedure,
+        Action<SqlParameterCollection> addParameters,
+        Func<SqlDataReader, T>? map,
+        RowMode rowMode,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
             var connection = _connections.Create();
             await using (connection.ConfigureAwait(false))
             {
@@ -237,31 +262,39 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
                     command.CommandTimeout = CommandTimeoutSeconds;
                     addParameters(command.Parameters);
 
-                    if (rowMode == RowMode.NoResultSet || map is null)
+                    try
                     {
-                        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                        return default!;
+                        if (rowMode == RowMode.NoResultSet || map is null)
+                        {
+                            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                            return default!;
+                        }
+
+                        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                        await using (reader.ConfigureAwait(false))
+                        {
+                            T result = default!;
+                            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                            {
+                                result = map(reader);
+                            }
+                            else if (rowMode == RowMode.Required)
+                            {
+                                throw new InvalidDataException("The procedure returned no row.");
+                            }
+
+                            while (await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
+                            {
+                                // Drain: an error raised after the first result set is only reported here.
+                            }
+
+                            return result;
+                        }
                     }
-
-                    var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                    await using (reader.ConfigureAwait(false))
+                    finally
                     {
-                        T result = default!;
-                        if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                        {
-                            result = map(reader);
-                        }
-                        else if (rowMode == RowMode.Required)
-                        {
-                            throw new InvalidDataException("The procedure returned no row.");
-                        }
-
-                        while (await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
-                        {
-                            // Drain: an error raised after the first result set is only reported here.
-                        }
-
-                        return result;
+                        // A parameter object can belong to one command only; a retry adds it to a new one.
+                        command.Parameters.Clear();
                     }
                 }
             }

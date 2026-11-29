@@ -102,14 +102,16 @@ public sealed partial class LoginViewModel : ObservableObject
                 return false;
             }
 
+            var preferences = _scope.Token.IsCancellationRequested ? null : await LoadPreferencesAsync();
             if (_scope.Token.IsCancellationRequested)
             {
-                // The screen closed just as the login succeeded: do not leave the session open.
+                // The screen closed while the login or the preferences were in flight: do not
+                // leave the session open and do not open the main window.
                 await EndOrphanedSessionAsync();
                 return false;
             }
 
-            await ApplyPreferencesAsync();
+            _appearance.Apply(preferences ?? _appearance.Defaults);
             _navigator.ShowShell();
             return true;
         }
@@ -130,20 +132,18 @@ public sealed partial class LoginViewModel : ObservableObject
         }
     }
 
-    /// <summary>The user's own language and theme, or the installation defaults. Never fails the sign-in.</summary>
-    private async Task ApplyPreferencesAsync()
+    /// <summary>The user's own language and theme; null means the installation defaults. Never fails the sign-in.</summary>
+    private async Task<UserPreferences?> LoadPreferencesAsync()
     {
-        UserPreferences? stored = null;
         try
         {
-            stored = await _preferences.LoadAsync(_scope.Token);
+            return await _preferences.LoadAsync(_scope.Token);
         }
         catch (Exception ex) when (ex is DataAccessException or OperationCanceledException)
         {
             _logger.UiPreferencesLoadFailed(ex);
+            return null;
         }
-
-        _appearance.Apply(stored ?? _appearance.Defaults);
     }
 
     private async Task EndOrphanedSessionAsync()

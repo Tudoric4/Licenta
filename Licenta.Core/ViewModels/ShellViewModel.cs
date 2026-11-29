@@ -163,6 +163,14 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             // A fresh login: the server verifies the password and counts the attempt. Only a
             // success touches the current session (it is replaced and the old one revoked).
             var result = await _auth.LoginAsync(_user.Username, password, _scope.Token);
+            if (result.Status == LoginStatus.Success && (_leaving || _scope.Token.IsCancellationRequested))
+            {
+                // The window was closed or left while the password was being checked: the session
+                // this login just opened must not stay behind on the server.
+                await LogoutAsync();
+                return false;
+            }
+
             switch (result.Status)
             {
                 case LoginStatus.Success when result.User == _user:

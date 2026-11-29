@@ -172,6 +172,23 @@ internal sealed partial class SqlAuthRepository : IUserAdminRepository, IPrefere
     {
         try
         {
+            return await RunReaderOnceAsync(procedure, addParameters, read, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DataAccessException ex) when (IsDeadlockVictim(ex) && !cancellationToken.IsCancellationRequested)
+        {
+            // See RunAsync: a deadlock victim is run once more.
+            return await RunReaderOnceAsync(procedure, addParameters, read, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<T> RunReaderOnceAsync<T>(
+        string procedure,
+        Action<SqlParameterCollection> addParameters,
+        Func<SqlDataReader, CancellationToken, Task<T>> read,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
             var connection = _connections.Create();
             await using (connection.ConfigureAwait(false))
             {
@@ -185,17 +202,24 @@ internal sealed partial class SqlAuthRepository : IUserAdminRepository, IPrefere
                     command.CommandTimeout = CommandTimeoutSeconds;
                     addParameters(command.Parameters);
 
-                    var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                    await using (reader.ConfigureAwait(false))
+                    try
                     {
-                        var result = await read(reader, cancellationToken).ConfigureAwait(false);
-
-                        while (await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
+                        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                        await using (reader.ConfigureAwait(false))
                         {
-                            // Drain: an error raised after the rows is only reported here.
-                        }
+                            var result = await read(reader, cancellationToken).ConfigureAwait(false);
 
-                        return result;
+                            while (await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
+                            {
+                                // Drain: an error raised after the rows is only reported here.
+                            }
+
+                            return result;
+                        }
+                    }
+                    finally
+                    {
+                        command.Parameters.Clear();
                     }
                 }
             }

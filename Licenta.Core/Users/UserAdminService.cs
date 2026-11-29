@@ -163,6 +163,13 @@ internal sealed class UserAdminService : IUserAdminService
 
         try
         {
+            // The attempt limit of an account cannot be cleared with that account's own session
+            // (docs/auth.md): the database refuses it too.
+            if (userId == current.User.UserId)
+            {
+                return UserAdminStatus.OwnAccount;
+            }
+
             var status = await _repository.UnlockUserAsync(current.Token, userId, cancellationToken).ConfigureAwait(false);
             switch (status)
             {
@@ -172,6 +179,8 @@ internal sealed class UserAdminService : IUserAdminService
                 case UnlockUserDbStatus.Unauthorized:
                     _logger.UserAdminNotAuthorized(nameof(UnlockAsync), current.User.UserId);
                     return UserAdminStatus.NotAuthorized;
+                case UnlockUserDbStatus.OwnAccount:
+                    return UserAdminStatus.OwnAccount;
                 default:
                     return UserAdminStatus.NotFound;
             }

@@ -20,6 +20,15 @@ public partial class UsersPage : Page
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+
+        // Locking hides the page without unloading it.
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is false)
+            {
+                ClearPasswords();
+            }
+        };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -32,7 +41,7 @@ public partial class UsersPage : Page
     {
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
 
-        // Leaving the page (or the window locking) must not leave typed passwords behind.
+        // Leaving the page must not leave typed passwords behind.
         ClearPasswords();
     }
 

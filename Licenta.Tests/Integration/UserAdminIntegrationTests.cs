@@ -499,7 +499,7 @@ public sealed class UserAdminIntegrationTests(SharedDatabaseFixture fixture, ITe
     }
 
     [SqlFact]
-    public async Task Unlock_refuses_operators_and_unknown_ids_and_allows_own_account()
+    public async Task Unlock_refuses_operators_unknown_ids_and_the_callers_own_account()
     {
         var (opName, opId) = await CreateUserAsync(Role.Operator);
         var (adminName, adminId) = await CreateUserAsync(Role.Admin);
@@ -528,8 +528,9 @@ public sealed class UserAdminIntegrationTests(SharedDatabaseFixture fixture, ITe
         Assert.Equal(UserAdminStatus.NotFound, await admin.Users.UnlockAsync(await Db.GetMaxUserIdAsync() + 1000));
         Assert.Equal((byte)2, await CallUnlockAsync(admin, null));
 
-        // Allowed on the caller's own account (nothing to clear here).
-        Assert.Equal(UserAdminStatus.Done, await admin.Users.UnlockAsync(adminId));
+        // Not on the caller's own account: the attempt limit protects it against its own stolen token.
+        Assert.Equal(UserAdminStatus.OwnAccount, await admin.Users.UnlockAsync(adminId));
+        Assert.Equal((byte)3, await CallUnlockAsync(admin, adminId));
         Assert.Equal(0, await Db.CountAuditEventsAsync("UserUnlocked", userId: adminId));
     }
 

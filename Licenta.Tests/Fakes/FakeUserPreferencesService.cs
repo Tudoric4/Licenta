@@ -16,6 +16,9 @@ internal sealed class FakeUserPreferencesService : IUserPreferencesService
     /// <summary>When set, <see cref="SaveAsync"/> waits for it before returning (the call is already recorded).</summary>
     public TaskCompletionSource? SaveGate { get; set; }
 
+    /// <summary>Runs inside <see cref="LoadAsync"/>, for example to close the screen while the call is in flight.</summary>
+    public Action? OnLoad { get; set; }
+
     public int LoadCount { get; private set; }
 
     /// <summary>Every saved choice in the order the calls arrived.</summary>
@@ -24,6 +27,7 @@ internal sealed class FakeUserPreferencesService : IUserPreferencesService
     public Task<UserPreferences?> LoadAsync(CancellationToken cancellationToken = default)
     {
         LoadCount++;
+        OnLoad?.Invoke();
         return LoadException is null ? Task.FromResult(Stored) : Task.FromException<UserPreferences?>(LoadException);
     }
 

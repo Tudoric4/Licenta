@@ -252,14 +252,14 @@ public sealed class UserAdminServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task UnlockAsync_on_the_callers_own_id_is_allowed()
+    public async Task UnlockAsync_on_the_callers_own_id_is_refused_without_calling_the_repository()
     {
         SignIn();
 
         var status = await _service.UnlockAsync(Admin.UserId);
 
-        Assert.Equal(UserAdminStatus.Done, status);
-        Assert.Equal(Admin.UserId, _repository.LastUnlockUserId);
+        Assert.Equal(UserAdminStatus.OwnAccount, status);
+        Assert.Null(_repository.LastUnlockUserId);
     }
 
     // ----- Password reset -----

@@ -172,6 +172,13 @@ Modificări de schemă:
 - Tabel nou `dbo.UserPreferences`: `UserId` (PK, FK către `Users`), `Language` varchar(5)
   (`en` sau `ro`), `Theme` varchar(10) (`Light` sau `Dark`), `UpdatedAt`. Cel mult un rând per
   utilizator, deci creșterea este limitată de numărul de conturi.
+- `IX_Sessions_UserId` este recreat fără coloana inclusă `RevokedAt` (vezi „Ordinea
+  blocărilor”).
+- **Procedurile din migrarea 001 sunt recreate în 002**, cu aceleași semnături și rezultate.
+  Textul lor curent este deci cel din `002_users_admin.sql`. Toate primesc protecția descrisă
+  la „Nicio procedură într-o tranzacție a apelantului”; în plus, `usp_Session_Get` nu mai
+  citește și modifică rândul sesiunii în aceeași instrucțiune, iar `usp_Users_Create` verifică
+  din nou apelantul sub blocare.
 
 Procedură ajutătoare `internal.usp_Session_RequireAdmin` (`@TokenHash`, `@Now`, ieșiri
 `@ActorId`, `@ActorKey`): întoarce utilizatorul sesiunii doar dacă sesiunea este validă și are
@@ -186,7 +193,7 @@ Proceduri noi în schema `app`:
 | `usp_Users_List` | `@SessionToken` binary(32) | Primul set: un rând cu `Status` tinyint (0 reușit, 1 neautorizat). Doar pentru 0, al doilea set, ordonat după nume: `UserId` int, `Username` nvarchar(50), `Role` varchar(20), `IsActive` bit, `CreatedAt` datetime2(3), `LastLoginAt` datetime2(3) (poate fi nul), `PausedSeconds` int (secunde rămase din pauza de login; nul dacă nu este în pauză) |
 | `usp_Users_SetActive` | `@SessionToken` binary(32), `@UserId` int, `@IsActive` bit | `Status` tinyint: 0 făcut, 1 neautorizat, 2 utilizator inexistent, 3 nu se aplică propriului cont, 4 date invalide |
 | `usp_Users_ResetPassword` | `@SessionToken` binary(32), `@UserId` int, `@Salt` varchar(29), `@Proof` varchar(100) | `Status` tinyint: 0 făcut, 1 neautorizat, 2 utilizator inexistent, 3 nu se aplică propriului cont, 4 date invalide |
-| `usp_Users_Unlock` | `@SessionToken` binary(32), `@UserId` int | `Status` tinyint: 0 făcut, 1 neautorizat, 2 utilizator inexistent |
+| `usp_Users_Unlock` | `@SessionToken` binary(32), `@UserId` int | `Status` tinyint: 0 făcut, 1 neautorizat, 2 utilizator inexistent, 3 nu se aplică propriului cont |
 | `usp_Preferences_Get` | `@SessionToken` binary(32) | Un rând dacă sesiunea este validă: `Language` varchar(5), `Theme` varchar(10) (ambele nule dacă utilizatorul nu a salvat nimic); zero rânduri altfel |
 | `usp_Preferences_Set` | `@SessionToken` binary(32), `@Language` varchar(5), `@Theme` varchar(10) | `Status` tinyint: 0 salvat, 1 neautorizat, 2 date invalide |
 
@@ -196,22 +203,39 @@ Detalii de comportament:
   sesiune validă și lucrează numai pe contul sesiunii.
 - Ordinea verificărilor: autorizarea, apoi validitatea datelor, apoi „propriul cont”, apoi
   existența utilizatorului.
-- **Un Admin nu își poate dezactiva contul și nu își poate reseta parola pe această cale.**
-  Parola proprie se schimbă doar cu `usp_Users_SetOwnPassword`, care cere parola curentă: un
-  token furat nu ajunge. Regula garantează și că rămâne mereu cel puțin un Admin activ.
-- `usp_Users_SetActive` și `usp_Users_ResetPassword` verifică din nou, în tranzacție și sub
-  blocare, că apelantul mai este un Admin activ. Altfel doi administratori care se dezactivează
-  unul pe altul în același moment ar putea reuși amândoi.
-- Ordinea blocărilor, ca să nu apară interblocări: rândul din `LoginThrottle` al contului
-  țintă (ca la login), apoi rândurile din `Users` ale apelantului și ale țintei, în ordinea
-  crescătoare a `UserId`, apoi `Sessions`.
+- **Un Admin nu își poate dezactiva contul, nu își poate reseta parola și nu își poate șterge
+  contorul de încercări pe această cale.** Parola proprie se schimbă doar cu
+  `usp_Users_SetOwnPassword`, care cere parola curentă și numără fiecare verificare: un token
+  furat nu ajunge. Dacă deținătorul unui token de Admin și-ar putea debloca propriul cont, ar
+  putea încerca parole la nesfârșit. Regula garantează și că rămâne mereu cel puțin un Admin
+  activ.
+- `usp_Users_SetActive`, `usp_Users_ResetPassword`, `usp_Users_Unlock` și `usp_Users_Create`
+  verifică din nou, în tranzacție și sub blocare, că apelantul mai este un Admin activ. Altfel
+  doi administratori care se dezactivează unul pe altul în același moment ar putea reuși
+  amândoi.
+- **Ordinea blocărilor:** rândul din `LoginThrottle` al contului țintă (ca la login), apoi
+  rândurile din `Users` ale apelantului și ale țintei, în ordinea crescătoare a `UserId`, doar
+  cu blocări de actualizare, apoi `Sessions`, și abia la sfârșit modificarea din `Users`.
+  Rândul din `Users` se modifică ultimul fiindcă `usp_Session_Get` și `usp_Auth_Logout` țin
+  blocat un rând din `Sessions` cât citesc rândul din `Users`. Din același motiv indexul
+  `IX_Sessions_UserId` nu mai include `RevokedAt`: altfel o deconectare ar bloca cele două
+  indexuri în ordinea inversă față de revocarea tuturor sesiunilor unui cont. Un test rulează
+  aceste apeluri simultan de zeci de ori și nu acceptă nicio interblocare. Pentru cazuri
+  neprevăzute, clientul repetă o singură dată un apel ales de SQL Server ca victimă a unei
+  interblocări (eroarea 1205), care este anulat complet de server.
+- **Nicio procedură într-o tranzacție a apelantului.** Un membru al rolului `licenta_app` ar
+  putea altfel deschide o tranzacție, apela o procedură și ține blocările ei oricât (de
+  exemplu blocarea de interval pe `LoginThrottle` luată de `usp_Auth_Begin`), ceea ce ar opri
+  toate autentificările. Fiecare procedură din `app` începe cu `SET IMPLICIT_TRANSACTIONS OFF`
+  și refuză să ruleze când `@@TRANCOUNT > 0` (eroarea 50002). Clientul nu le apelează niciodată
+  într-o tranzacție.
 - `usp_Users_SetActive` cu valoarea pe care contul o are deja întoarce 0 și nu scrie nimic. La
   dezactivare, sesiunile contului sunt revocate, deci o reactivare nu le readuce la viață.
 - `usp_Users_ResetPassword`: aceleași reguli de salt și dovadă ca la crearea contului. Revocă
   toate sesiunile contului țintă și îi șterge contorul de încercări. Merge și pentru un cont
   dezactivat.
-- `usp_Users_Unlock` șterge contorul de încercări al numelui (pauza și nivelul). Este permisă și
-  pe propriul cont. Scrie în jurnal doar dacă exista un contor.
+- `usp_Users_Unlock` șterge contorul de încercări al numelui altui cont (pauza și nivelul).
+  Scrie în jurnal doar dacă exista un contor.
 - `usp_Users_List` întoarce toate conturile; pauza se calculează în interogare din
   `LoginThrottle`, fără ca `EnumerationSecret` să ajungă într-o variabilă sau la client.
 - `usp_Preferences_Set` acceptă doar valorile enumerate mai sus (comparație binară).
@@ -253,9 +277,9 @@ implementarea se face fără a le schimba semnătura.
 - **Un cont poate fi ținut în pauză.** Limita este pe nume, deci cine repetă încercările
   (de la ecranul de login sau apelând direct procedura) poate pune din nou pauza imediat ce
   expiră, iar utilizatorul real nu apucă să intre. Este prețul protecției împotriva ghicirii
-  parolei. Ieșirea: un Admin deblochează contul din pagina Users (`usp_Users_Unlock`). Dacă
-  singurul Admin este cel ținut în pauză și nu este autentificat, rămâne
-  `db/tools/unlock-user.sql`, rulat de administratorul bazei de date.
+  parolei. Ieșirea: un Admin deblochează contul din pagina Users (`usp_Users_Unlock`). Un
+  Admin nu își poate debloca propriul cont (vezi mai sus): îl deblochează alt Admin sau, dacă
+  nu există altul, administratorul bazei de date, cu `db/tools/unlock-user.sql`.
 - **`proof` ține loc de parolă până la schimbarea ei.** Cine o interceptează o dată se poate
   autentifica. De aceea nu trebuie să ajungă nicăieri: conexiune criptată cu certificat
   verificat în rețea, nicio scriere în log, nicio apariție în interogări.

@@ -15,6 +15,15 @@ public partial class SettingsPage : Page
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += (_, _) => ClearPasswords();
+
+        // Locking hides the page without unloading it; typed passwords must not survive that.
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is false)
+            {
+                ClearPasswords();
+            }
+        };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e) => await _viewModel.OnNavigatedToAsync();

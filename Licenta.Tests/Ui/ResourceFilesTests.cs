@@ -94,11 +94,20 @@ public sealed partial class ResourceFilesTests
             var document = XDocument.Load(file);
             foreach (var attribute in document.Descendants().SelectMany(e => e.Attributes()))
             {
+                // Attached properties are written Owner.Property: AutomationProperties.Name, ToolTipService.ToolTip.
+                var property = attribute.Name.LocalName[(attribute.Name.LocalName.LastIndexOf('.') + 1)..];
+
                 // A value in braces is a binding or {loc:Loc ...}; text without letters is punctuation.
-                if (VisibleTextAttributes.Contains(attribute.Name.LocalName, StringComparer.Ordinal)
+                if ((VisibleTextAttributes.Contains(property, StringComparer.Ordinal) || property is "Name" && attribute.Name.LocalName.Contains('.'))
                     && attribute.Name.Namespace == XNamespace.None
                     && !attribute.Value.StartsWith('{')
                     && attribute.Value.Any(char.IsLetter))
+                {
+                    offenders.Add($"{Path.GetFileName(file)}: {attribute.Parent!.Name.LocalName}.{attribute.Name.LocalName}=\"{attribute.Value}\"");
+                }
+
+                // Text hidden inside a binding: {Binding X, FallbackValue=..., StringFormat=...}.
+                if (attribute.Value.StartsWith('{') && BindingText().IsMatch(attribute.Value))
                 {
                     offenders.Add($"{Path.GetFileName(file)}: {attribute.Parent!.Name.LocalName}.{attribute.Name.LocalName}=\"{attribute.Value}\"");
                 }
@@ -110,6 +119,25 @@ public sealed partial class ResourceFilesTests
                 .Where(text => text.Value.Any(char.IsLetter))
                 .Select(text => $"{Path.GetFileName(file)}: text \"{text.Value.Trim()}\""));
         }
+
+        Assert.Empty(offenders);
+    }
+
+    /// <summary>
+    /// The view-models build the texts that carry values. They must take every text from the
+    /// localizer: a string literal with a space in it is a sentence written in code.
+    /// </summary>
+    [Fact]
+    public void View_models_contain_no_sentence_literals()
+    {
+        var directory = Path.Combine(FindRepositoryRoot(), "Licenta.Core", "ViewModels");
+        var offenders = Directory.EnumerateFiles(directory, "*.cs")
+            .SelectMany(file => File.ReadLines(file)
+                .Select(line => line.TrimStart())
+                .Where(line => !line.StartsWith("//", StringComparison.Ordinal) && !line.StartsWith("throw ", StringComparison.Ordinal))
+                .SelectMany(line => SentenceLiteral().Matches(line).Select(m => $"{Path.GetFileName(file)}: {m.Value}")))
+            .Where(o => !o.Contains("needs a signed-in user", StringComparison.Ordinal))
+            .ToList();
 
         Assert.Empty(offenders);
     }
@@ -171,9 +199,15 @@ public sealed partial class ResourceFilesTests
     [GeneratedRegex(@"(?:Texts\.(?:Get|Format)|CreateBinding|ShowError)\(\s*""([A-Za-z0-9_]+)""", RegexOptions.CultureInvariant)]
     private static partial Regex LiteralKey();
 
-    [GeneratedRegex("""\b(?:Text|Content|Title|Message|Header|ToolTip)\s*=\s*"[^"]*\p{L}[^"]*"\s*[,;}]""", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("""\b(?:Text|Content|Title|Message|Header|ToolTip|PlaceholderText|PrimaryButtonText|SecondaryButtonText|CloseButtonText)\s*=\s*[$@]*"[^"]*\p{L}[^"]*"\s*[,;}]""", RegexOptions.CultureInvariant)]
     private static partial Regex LiteralAssignment();
+
+    [GeneratedRegex(@"(?:FallbackValue|TargetNullValue|StringFormat)\s*=\s*[^,}]*\p{L}", RegexOptions.CultureInvariant)]
+    private static partial Regex BindingText();
 
     [GeneratedRegex(@"\{\d+\}", RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();
+
+    [GeneratedRegex("""\$?"[^"]*\p{L}+ \p{L}+[^"]*"|\$"[^"]*\p{L}[^"]*""" + "\"", RegexOptions.CultureInvariant)]
+    private static partial Regex SentenceLiteral();
 }

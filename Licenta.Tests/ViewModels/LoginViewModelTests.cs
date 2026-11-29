@@ -301,6 +301,20 @@ public sealed class LoginViewModelTests : IDisposable
     // ----- Screen closed during the call -----
 
     [Fact]
+    public async Task SignInAsync_closed_while_the_preferences_load_logs_out_and_does_not_open_the_shell()
+    {
+        _vm.Username = "someone";
+        _preferences.OnLoad = _scope.Dispose;
+
+        var signedIn = await _vm.SignInAsync(Password);
+
+        Assert.False(signedIn);
+        Assert.Equal(1, _auth.LogoutCount);
+        Assert.Equal(0, _navigator.ShowShellCount);
+        Assert.Empty(_appearance.Applied);
+    }
+
+    [Fact]
     public async Task SignInAsync_success_after_the_scope_was_disposed_logs_out_and_does_not_open_the_shell()
     {
         _vm.Username = "someone";

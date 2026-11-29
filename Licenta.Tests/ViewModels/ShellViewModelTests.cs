@@ -584,6 +584,54 @@ public sealed class ShellViewModelTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
     }
 
+    [Fact]
+    public async Task RunWatchAsync_checks_the_session_once_a_minute_and_not_at_all_while_locked()
+    {
+        var vm = Create();
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+
+        // One tick per advance; the short real delay lets the loop consume it.
+        var ticks = 0;
+        while (_auth.CheckSessionCount == 0 && ticks < 400)
+        {
+            vm.RecordActivity();
+            _time.Advance(ShellViewModel.WatchInterval);
+            ticks++;
+            await Task.Delay(15);
+        }
+
+        Assert.Equal(1, _auth.CheckSessionCount);
+        Assert.True(ticks >= ShellViewModel.SessionCheckEveryTicks, $"The session was checked after only {ticks} ticks.");
+
+        vm.Lock();
+        for (var i = 0; i < 3 * ShellViewModel.SessionCheckEveryTicks; i++)
+        {
+            _time.Advance(ShellViewModel.WatchInterval);
+            await Task.Delay(15);
+        }
+
+        // While locked the server is not contacted, so an abandoned session can expire.
+        Assert.Equal(1, _auth.CheckSessionCount);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task UnlockAsync_that_succeeds_after_the_window_closed_ends_the_new_session()
+    {
+        var vm = Create();
+        vm.Lock();
+        _auth.OnLogin = _scope.Dispose;
+
+        var unlocked = await vm.UnlockAsync(Password);
+
+        Assert.False(unlocked);
+        Assert.Equal(1, _auth.LogoutCount);
+        Assert.DoesNotContain(_journal, entry => entry.Contains("ShowShell", StringComparison.Ordinal));
+    }
+
     // ----- Language -----
 
     [Fact]

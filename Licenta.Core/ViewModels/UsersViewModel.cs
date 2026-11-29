@@ -364,7 +364,7 @@ public sealed partial class UsersViewModel : PageViewModel
 
     private bool CanChangeSelectedAccount() => !IsBusy && SelectedUser is { IsCurrentUser: false };
 
-    private bool CanUnlock() => !IsBusy && SelectedUser is { IsPaused: true };
+    private bool CanUnlock() => !IsBusy && SelectedUser is { IsPaused: true, IsCurrentUser: false };
 
     private bool CheckPasswordPair(string password, string confirmation, bool otherFieldEmpty)
     {

@@ -55,6 +55,14 @@ Do not grant anything else to `licenta_app`, and do not make application users `
   `INSERT INTO dbo.SchemaVersion (Version, Description) VALUES (NNN, N'...')`. The runner
   refuses a migration that does not record its version.
 - Stored procedures: `SET NOCOUNT ON; SET XACT_ABORT ON;`, parameterized only, no dynamic SQL.
+- Every procedure in schema `app` then refuses to run inside a caller's transaction
+  (`SET IMPLICIT_TRANSACTIONS OFF; IF @@TRANCOUNT > 0 THROW 50002, ...`): a caller could
+  otherwise keep the procedure's locks and block every login. A test calls each procedure
+  inside a transaction and expects that error; add new procedures to its list
+  (`UserAdminHardeningIntegrationTests.AllProcedures`).
+- A procedure that already exists is changed with `ALTER PROCEDURE` in a new migration, with
+  its whole body. `002_users_admin.sql` re-creates the procedures of 001, so their current
+  text is there.
 - Copy every parameter into a local variable first (secrets only as `SHA2_256` hashes) and use
   only the locals in queries and calls: sniffed parameter values are stored in plans.
 

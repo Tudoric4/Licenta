@@ -61,7 +61,7 @@
     <value>Prea multe încercări eșuate. Încearcă din nou peste {0} minut(e).</value>
   </data>
   <data name="Throttled_Seconds" xml:space="preserve">
-    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} secundă(e).</value>
+    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} secunde.</value>
   </data>
   <data name="Throttled_Generic" xml:space="preserve">
     <value>Prea multe încercări eșuate. Încearcă din nou mai târziu.</value>

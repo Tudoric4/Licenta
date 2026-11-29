@@ -52,6 +52,6 @@ public interface IUserAdminService
     /// </summary>
     Task<UserAdminStatus> ResetPasswordAsync(int userId, string username, string newPassword, CancellationToken cancellationToken = default);
 
-    /// <summary>Ends the login pause of an account after failed attempts.</summary>
+    /// <summary>Ends the login pause of another account after failed attempts.</summary>
     Task<UserAdminStatus> UnlockAsync(int userId, CancellationToken cancellationToken = default);
 }

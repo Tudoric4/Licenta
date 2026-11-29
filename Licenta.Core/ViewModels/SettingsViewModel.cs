@@ -208,7 +208,8 @@ public sealed partial class SettingsViewModel : PageViewModel
     private async Task SaveAsync(Task previous, UserPreferences choice)
     {
         // One save at a time, in the order of the choices, so the last choice is what stays stored.
-        await previous;
+        // An earlier save that failed unexpectedly must not stop the later ones.
+        await previous.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
 
         try
         {
