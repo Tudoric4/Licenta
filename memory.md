@@ -6,9 +6,9 @@ Ultima actualizare: 2026-11-29, după verificarea Pasului 1 pe Windows.
 ## Unde suntem
 
 **Pasul 1 este terminat în cod, verificat în mediul cloud și verificat pe Windows.** Bug-ul de
-limbă găsit la verificare a fost reparat și reverificat. Rămâne un singur lucru deschis (vezi
-„Verificarea pe Windows”): recrearea bazei reale `LicentaDb`, pe care o rulează utilizatorul.
-Urmează Pasul 2, care pornește când
+limbă găsit la verificare a fost reparat și reverificat, iar `LicentaDb` a fost recreată din
+scripturi (schema 1, fără conturi). La prima pornire utilizatorul își creează primul
+administrator. Urmează Pasul 2, care pornește când
 utilizatorul spune „fă pasul 2” (protocolul este în skill-ul `pas`, specificația în
 `docs/plan.md`).
 
@@ -33,13 +33,13 @@ repo-ului. Interfața a fost condusă automat prin UI Automation din PowerShell 
 XAML este `AutomationId`), cu capturi doar ale ferestrei aplicației.
 
 **Aplicația a fost verificată pe o bază de probă, `LicentaVerify`, nu pe `LicentaDb`.** Motiv:
-sesiunea nu a avut voie să șteargă `LicentaDb` (vezi „Rămas deschis”), iar primul administrator
-al bazei reale trebuie creat de utilizator, cu parola lui. `LicentaVerify` conținea un singur
+la început sesiunea nu a avut voie să șteargă `LicentaDb`, iar primul administrator al bazei
+reale trebuie creat de utilizator, cu parola lui. `LicentaVerify` conținea un singur
 cont de test și a fost ștearsă la cererea utilizatorului, după reverificarea bug-ului de limbă.
 
 | Nr. | Verificare | Rezultat |
 |---|---|---|
-| 1 | `db/setup.ps1` pe PowerShell 5.1, cu autentificare Windows | Trece pe `LicentaVerify`: „Applied 001_auth.sql”, „Schema version: 1”, „Users exist: no”, Query Store oprit; a doua rulare nu mai aplică nimic. **`-Reset` pe `LicentaDb` nu a fost rulat** |
+| 1 | `db/setup.ps1` pe PowerShell 5.1, cu autentificare Windows | Trece pe `LicentaVerify`: „Applied 001_auth.sql”, „Schema version: 1”, „Users exist: no”, Query Store oprit; a doua rulare nu mai aplică nimic. Apoi `-Reset` pe `LicentaDb`: confirmarea greșită răspunde „Confirmation did not match. Nothing was changed.” (cod 1), cea corectă șterge, recreează și aplică migrarea (cod 0) |
 | 2 | Build și teste | Build 0 erori, 0 avertismente. Teste: 182 trec, 24 sărite (cele de integrare, cum era așteptat). Niciun pachet vulnerabil |
 | 3 | Fereastra de prim administrator | Apare pe baza goală. Nume de 2 caractere, parolă de 9 caractere, parolă egală cu numele și parole diferite sunt refuzate, fiecare cu mesajul ei |
 | 3 | Login și fereastra principală | După creare apare login-ul. Parola corectă deschide fereastra principală: „Signed in as VerifyAdmin (Administrator)” |
@@ -84,16 +84,12 @@ sărite; niciun pachet vulnerabil. De reținut din review: `CultureInfo.CurrentC
 
 ### Rămas deschis
 
-1. **`LicentaDb` nu a fost recreată.** Comanda de ștergere a fost blocată de verificarea de
-   siguranță a sesiunii locale, deși utilizatorul o autorizase. O rulează utilizatorul, din
-   rădăcina repo-ului (cere tastarea numelui bazei):
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\db\setup.ps1 -Reset
-   ```
-
-   După ea, `dotnet run --project Licenta` deschide fereastra de prim administrator. Confirmarea
-   tastată de la `-Reset` rămâne astfel neverificată pe PowerShell 5.1 până la această rulare.
+1. **Primul administrator al bazei reale nu este creat.** `LicentaDb` a fost recreată pe
+   2026-11-29, la cererea repetată a utilizatorului (prima încercare fusese blocată de
+   verificarea de siguranță a sesiunii locale). Are schema 1, 7 tabele, 8 proceduri în `app` și
+   niciun cont. Cu configurarea implicită aplicația deschide „Create the first administrator”;
+   contul îl creează utilizatorul, cu parola lui. **De acum baza este cea reală: nu se mai
+   șterge fără o confirmare nouă.**
 2. Căsuțele de mesaj (`MessageBox`) au aspectul clasic de Windows, fără stiluri vizuale. Doar
    estetic; dispare la Pasul 2, odată cu WPF-UI.
 
@@ -203,15 +199,17 @@ Toate sunt închise, cu o precizare la a cincea:
 
 - Se lucrează pe pași. „Fă pasul N” pornește pasul N; la final se așteaptă o cerere nouă.
 - Commit și push automat la finalul fiecărei etape, inclusiv în `master`; utilizatorul nu
-  vrea să facă nimic manual în git.
+  vrea să facă nimic manual în git. Reconfirmat pe 2026-11-29: toate commit-urile și
+  push-urile necesare se fac fără a mai întreba și nu se lasă commit-uri doar locale.
 - Codul trebuie să fie foarte bine optimizat și foarte sigur (regulile sunt în `CLAUDE.md`).
 - Se lucrează cu subagenți; utilizatorul a cerut explicit confirmarea acestui lucru.
 - Ținta de acuratețe este peste 99% dacă este posibil; nu se poate garanta dinainte.
 - Modulul de evaluare a datasetului (Pasul 5) verifică numărul și calitatea pozelor și
   blochează antrenarea când datele sunt insuficiente.
 - **Baza de date de pe calculatorul utilizatorului:** pe 2026-11-29 a autorizat ștergerea și
-  recrearea `LicentaDb` (conținea doar tabela `Users`). Autorizarea acoperă doar Pasul 1.
-  După ce baza conține date reale, nu se mai șterge fără o confirmare nouă.
+  recrearea `LicentaDb` (conținea doar tabela `Users`). Autorizarea acoperea doar Pasul 1 și a
+  fost folosită în aceeași zi: baza a fost recreată. De acum nu se mai șterge fără o
+  confirmare nouă.
 - Calculatorul utilizatorului: Windows 11, RTX 4060 de laptop, SQL Server Express
   (`localhost\SQLEXPRESS`), repo-ul clonat local în folderul `Licenta`.
 
@@ -221,9 +219,10 @@ Toate sunt închise, cu o precizare la a cincea:
   în lista de Remote Control, dar calculatorul nu îl oferă sesiunilor cloud (cauză
   nedeterminată). Verificările de pe Windows se fac într-o sesiune pornită direct pe acel
   calculator, în folderul repo-ului.
-- Într-o sesiune locală pe Windows, comenzile care șterg o bază de date pot fi blocate de
-  verificarea de siguranță a sesiunii, chiar dacă utilizatorul le-a autorizat; atunci le
-  rulează utilizatorul. Verificările de interfață se pot automatiza cu UI Automation.
+- Într-o sesiune locală pe Windows, ștergerea unei baze de date și push-ul pot fi blocate de
+  verificarea de siguranță a sesiunii până când utilizatorul le cere explicit în conversație;
+  după cererea lui au trecut amândouă. Verificările de interfață se pot automatiza cu UI
+  Automation.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
   `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
