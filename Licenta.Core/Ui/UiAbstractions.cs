@@ -1,0 +1,105 @@
+using System.Globalization;
+
+namespace Licenta.Core.Ui;
+
+/// <summary>
+/// Localized interface texts. Implemented by the WPF application over its resource files;
+/// view-models use it for texts they build themselves (messages with values in them).
+/// </summary>
+public interface ILocalizer
+{
+    AppLanguage Language { get; }
+
+    /// <summary>Culture of <see cref="Language"/>, for formatting dates and numbers shown to the user.</summary>
+    CultureInfo Culture { get; }
+
+    /// <summary>The text for <paramref name="key"/> in the current language.</summary>
+    string this[string key] { get; }
+
+    /// <summary>The text for <paramref name="key"/> formatted with <paramref name="args"/> in <see cref="Culture"/>.</summary>
+    string Format(string key, params object?[] args);
+
+    /// <summary>Raised on the UI thread after the language changed.</summary>
+    event EventHandler? LanguageChanged;
+}
+
+/// <summary>Applies language and theme to the running application. UI thread only.</summary>
+public interface IAppearanceService
+{
+    /// <summary>What is applied now.</summary>
+    UserPreferences Current { get; }
+
+    /// <summary>The installation defaults from the configuration, used when nobody is signed in.</summary>
+    UserPreferences Defaults { get; }
+
+    void Apply(UserPreferences preferences);
+}
+
+/// <summary>Why the login screen is shown, when there is something to tell the user.</summary>
+public enum LoginNotice
+{
+    None,
+
+    /// <summary>The session expired or was ended by an administrator.</summary>
+    SessionEnded,
+
+    /// <summary>The first administrator was just created.</summary>
+    AdministratorCreated,
+
+    /// <summary>First-administrator creation was attempted but accounts already exist.</summary>
+    AlreadyInitialized,
+}
+
+/// <summary>Switches between the top-level screens. UI thread only.</summary>
+public interface IAppNavigator
+{
+    void ShowLogin(LoginNotice notice = LoginNotice.None);
+
+    /// <summary>Opens the main window for the signed-in user.</summary>
+    void ShowShell();
+}
+
+/// <summary>Questions put to the user from a view-model.</summary>
+public interface IDialogService
+{
+    /// <summary>Returns true only when the user chose the confirm button. All texts are already localized.</summary>
+    Task<bool> ConfirmAsync(string title, string message, string confirmText, string cancelText, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Lets a page ask for an immediate check of the session, after the server refused a call as
+/// not authorized. When the session has ended, the user is taken back to the login screen.
+/// </summary>
+public interface ISessionGuard
+{
+    Task VerifySessionAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Lifetime of one top-level screen and everything created for it. Its token is cancelled when
+/// the screen closes, which cancels the calls its view-models still have in flight.
+/// </summary>
+public sealed class ViewScope : IDisposable
+{
+    private readonly CancellationTokenSource _source = new();
+    private int _disposed;
+
+    public ViewScope()
+    {
+        // Captured once: CancellationTokenSource.Token throws after Dispose, the struct does not.
+        Token = _source.Token;
+    }
+
+    public CancellationToken Token { get; }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _source.Cancel();
+        _source.Dispose();
+    }
+}

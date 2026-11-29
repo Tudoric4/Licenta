@@ -1,0 +1,119 @@
+using Licenta.Core.Auth;
+
+namespace Licenta.Core.Ui;
+
+/// <summary>
+/// Keys of the interface texts used from C#. Every constant must exist in
+/// <c>Licenta/Resources/Strings.resx</c> and <c>Strings.ro.resx</c>; a test checks it. Keys used
+/// only from XAML (<c>{loc:Loc Key}</c>) are not listed here; another test checks those.
+/// </summary>
+public static class TextKeys
+{
+    public const string AppTitle = "App_Title";
+
+    public const string ErrorGeneric = "Error_Generic";
+    public const string ErrorDatabase = "Error_Database";
+    public const string ErrorConfig = "Error_Config";
+    public const string ErrorSchemaMismatch = "Error_SchemaMismatch";
+    public const string ErrorSessionEnded = "Error_SessionEnded";
+    public const string ErrorNotAuthorized = "Error_NotAuthorized";
+
+    public const string CommonOk = "Common_Ok";
+    public const string CommonCancel = "Common_Cancel";
+    public const string CommonNever = "Common_Never";
+
+    public const string ValidationEmptyFields = "Validation_EmptyFields";
+    public const string ValidationPasswordsDoNotMatch = "Validation_PasswordsDoNotMatch";
+    public const string ValidationInvalidUsername = "Validation_InvalidUsername";
+    public const string ValidationInvalidPassword = "Validation_InvalidPassword";
+
+    public const string ThrottledMinutes = "Throttled_Minutes";
+    public const string ThrottledSeconds = "Throttled_Seconds";
+    public const string ThrottledGeneric = "Throttled_Generic";
+
+    public const string LoginEmptyFields = "Login_EmptyFields";
+    public const string LoginInvalidCredentials = "Login_InvalidCredentials";
+    public const string LoginNoticeSessionEnded = "Login_Notice_SessionEnded";
+    public const string LoginNoticeAdministratorCreated = "Login_Notice_AdministratorCreated";
+    public const string LoginNoticeAlreadyInitialized = "Login_Notice_AlreadyInitialized";
+
+    public const string RoleAdmin = "Role_Admin";
+    public const string RoleOperator = "Role_Operator";
+
+    public const string NavDashboard = "Nav_Dashboard";
+    public const string NavProjects = "Nav_Projects";
+    public const string NavDataset = "Nav_Dataset";
+    public const string NavTraining = "Nav_Training";
+    public const string NavInspection = "Nav_Inspection";
+    public const string NavHistory = "Nav_History";
+    public const string NavUsers = "Nav_Users";
+    public const string NavSettings = "Nav_Settings";
+
+    public const string LockExplanation = "Lock_Explanation";
+    public const string LockEmptyPassword = "Lock_EmptyPassword";
+    public const string LockInvalidPassword = "Lock_InvalidPassword";
+
+    public const string DashboardWelcome = "Dashboard_Welcome";
+
+    public const string UsersYou = "Users_You";
+    public const string UsersStatusActive = "Users_Status_Active";
+    public const string UsersStatusDisabled = "Users_Status_Disabled";
+    public const string UsersStatusPaused = "Users_Status_Paused";
+    public const string UsersDisable = "Users_Disable";
+    public const string UsersEnable = "Users_Enable";
+    public const string UsersResetTitle = "Users_Reset_Title";
+    public const string UsersDisableConfirmTitle = "Users_Disable_ConfirmTitle";
+    public const string UsersDisableConfirmMessage = "Users_Disable_ConfirmMessage";
+    public const string UsersMessageCreated = "Users_Msg_Created";
+    public const string UsersMessageDisabled = "Users_Msg_Disabled";
+    public const string UsersMessageEnabled = "Users_Msg_Enabled";
+    public const string UsersMessagePasswordReset = "Users_Msg_PasswordReset";
+    public const string UsersMessageUnlocked = "Users_Msg_Unlocked";
+    public const string UsersErrorUsernameTaken = "Users_Err_UsernameTaken";
+    public const string UsersErrorNotFound = "Users_Err_NotFound";
+    public const string UsersErrorOwnAccount = "Users_Err_OwnAccount";
+
+    public const string LanguageEnglish = "Language_English";
+    public const string LanguageRomanian = "Language_Romanian";
+    public const string ThemeLight = "Theme_Light";
+    public const string ThemeDark = "Theme_Dark";
+
+    public const string SettingsAutoLockInfo = "Settings_AutoLockInfo";
+    public const string SettingsPreferencesNotSaved = "Settings_PreferencesNotSaved";
+    public const string SettingsPasswordChanged = "Settings_Password_Changed";
+    public const string SettingsPasswordWrongCurrent = "Settings_Password_WrongCurrent";
+
+    public static string ForRole(Role role) => role switch
+    {
+        Role.Admin => RoleAdmin,
+        Role.Operator => RoleOperator,
+        _ => throw new ArgumentOutOfRangeException(nameof(role), role, "Unknown role."),
+    };
+
+    public static string ForPage(AppPage page) => page switch
+    {
+        AppPage.Dashboard => NavDashboard,
+        AppPage.Projects => NavProjects,
+        AppPage.Dataset => NavDataset,
+        AppPage.Training => NavTraining,
+        AppPage.Inspection => NavInspection,
+        AppPage.History => NavHistory,
+        AppPage.Users => NavUsers,
+        AppPage.Settings => NavSettings,
+        _ => throw new ArgumentOutOfRangeException(nameof(page), page, "Unknown page."),
+    };
+
+    public static string ForLanguage(AppLanguage language) => language switch
+    {
+        AppLanguage.English => LanguageEnglish,
+        AppLanguage.Romanian => LanguageRomanian,
+        _ => throw new ArgumentOutOfRangeException(nameof(language), language, "Unknown language."),
+    };
+
+    public static string ForTheme(AppTheme theme) => theme switch
+    {
+        AppTheme.Light => ThemeLight,
+        AppTheme.Dark => ThemeDark,
+        _ => throw new ArgumentOutOfRangeException(nameof(theme), theme, "Unknown theme."),
+    };
+}

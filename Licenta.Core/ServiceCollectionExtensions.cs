@@ -4,6 +4,7 @@ using Licenta.Core.Data;
 using Licenta.Core.Security;
 using Licenta.Core.Ui;
 using Licenta.Core.Users;
+using Licenta.Core.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -48,6 +49,41 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAppStateService, AppStateService>();
         services.TryAddSingleton<IUserAdminService, UserAdminService>();
         services.TryAddSingleton<IUserPreferencesService, UserPreferencesService>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the view-models and what they share. Everything is scoped: the application
+    /// creates one scope per top-level window, so nothing of one sign-in survives into the next.
+    /// The caller must also register <see cref="ILocalizer"/>, <see cref="IAppearanceService"/>,
+    /// <see cref="IAppNavigator"/> and <see cref="IDialogService"/>, and configure <see cref="UiOptions"/>.
+    /// </summary>
+    public static IServiceCollection AddLicentaViewModels(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddOptions<UiOptions>().ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<UiOptions>, UiOptionsValidator>());
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.TryAddScoped<ViewScope>();
+        services.TryAddScoped(static sp => new InactivityMonitor(
+            sp.GetRequiredService<TimeProvider>(),
+            TimeSpan.FromMinutes(sp.GetRequiredService<IOptions<UiOptions>>().Value.AutoLockMinutes)));
+
+        services.TryAddScoped<LoginViewModel>();
+        services.TryAddScoped<FirstAdminViewModel>();
+        services.TryAddScoped<ShellViewModel>();
+        services.TryAddScoped<ISessionGuard>(static sp => sp.GetRequiredService<ShellViewModel>());
+        services.TryAddScoped<DashboardViewModel>();
+        services.TryAddScoped<ProjectsViewModel>();
+        services.TryAddScoped<DatasetViewModel>();
+        services.TryAddScoped<TrainingViewModel>();
+        services.TryAddScoped<InspectionViewModel>();
+        services.TryAddScoped<HistoryViewModel>();
+        services.TryAddScoped<UsersViewModel>();
+        services.TryAddScoped<SettingsViewModel>();
 
         return services;
     }

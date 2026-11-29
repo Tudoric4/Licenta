@@ -84,6 +84,27 @@ internal static partial class CoreLog
     [LoggerMessage(EventId = 1061, Level = LogLevel.Warning, Message = "Preferences not saved: the session is no longer valid.")]
     public static partial void PreferencesNotAuthorized(this ILogger logger);
 
+    [LoggerMessage(EventId = 3001, Level = LogLevel.Error, Message = "{Operation} failed: database error.")]
+    public static partial void UiDatabaseError(this ILogger logger, string operation, Exception exception);
+
+    [LoggerMessage(EventId = 3002, Level = LogLevel.Warning, Message = "The user's preferences could not be loaded; the defaults are used.")]
+    public static partial void UiPreferencesLoadFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 3003, Level = LogLevel.Warning, Message = "The server could not be told about the end of a session.")]
+    public static partial void UiLogoutFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 3004, Level = LogLevel.Error, Message = "{Operation} got the unexpected status {Status}.")]
+    public static partial void UiUnexpectedStatus(this ILogger logger, string operation, string status);
+
+    [LoggerMessage(EventId = 3010, Level = LogLevel.Information, Message = "The application was locked (user {UserId}).")]
+    public static partial void ShellLocked(this ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 3011, Level = LogLevel.Information, Message = "The application was unlocked (user {UserId}).")]
+    public static partial void ShellUnlocked(this ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 3012, Level = LogLevel.Warning, Message = "Unlock failed (user {UserId}).")]
+    public static partial void ShellUnlockFailed(this ILogger logger, int userId);
+
     [LoggerMessage(EventId = 2001, Level = LogLevel.Error, Message = "The database could not be reached or queried.")]
     public static partial void DatabaseUnreachable(this ILogger logger, Exception exception);
 

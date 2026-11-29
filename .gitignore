@@ -384,3 +384,6 @@ venv/
 *.ckpt
 *.onnx
 *.safetensors
+
+# Worktree-uri temporare ale subagentilor
+.claude/worktrees/
