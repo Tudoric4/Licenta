@@ -27,20 +27,71 @@
   <data name="Error_SchemaMismatch" xml:space="preserve">
     <value>The database must be updated before the application can start. Run db/setup.ps1 and start the application again.</value>
   </data>
+  <data name="Error_SessionEnded" xml:space="preserve">
+    <value>Your session has ended. Sign in again.</value>
+  </data>
+  <data name="Error_NotAuthorized" xml:space="preserve">
+    <value>You are not allowed to do this, or your session has ended.</value>
+  </data>
+  <data name="Common_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Common_Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="Common_Never" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="Common_Refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="Validation_EmptyFields" xml:space="preserve">
+    <value>Fill in all the fields.</value>
+  </data>
+  <data name="Validation_PasswordsDoNotMatch" xml:space="preserve">
+    <value>The passwords do not match.</value>
+  </data>
+  <data name="Validation_InvalidUsername" xml:space="preserve">
+    <value>The username must be 3-50 characters long and contain only letters, digits, dot, underscore or hyphen.</value>
+  </data>
+  <data name="Validation_InvalidPassword" xml:space="preserve">
+    <value>The password must be 10-128 characters long and different from the username.</value>
+  </data>
+  <data name="Throttled_Minutes" xml:space="preserve">
+    <value>Too many failed attempts. Try again in {0} minute(s).</value>
+  </data>
+  <data name="Throttled_Seconds" xml:space="preserve">
+    <value>Too many failed attempts. Try again in {0} second(s).</value>
+  </data>
+  <data name="Throttled_Generic" xml:space="preserve">
+    <value>Too many failed attempts. Try again later.</value>
+  </data>
+  <data name="Field_Username" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="Field_Password" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="Field_ConfirmPassword" xml:space="preserve">
+    <value>Confirm password</value>
+  </data>
+  <data name="Field_NewPassword" xml:space="preserve">
+    <value>New password</value>
+  </data>
+  <data name="Field_CurrentPassword" xml:space="preserve">
+    <value>Current password</value>
+  </data>
+  <data name="Field_Role" xml:space="preserve">
+    <value>Role</value>
+  </data>
   <data name="Login_Title" xml:space="preserve">
     <value>Sign in</value>
   </data>
-  <data name="Login_Username" xml:space="preserve">
-    <value>Username</value>
-  </data>
-  <data name="Login_Password" xml:space="preserve">
-    <value>Password</value>
+  <data name="Login_Subtitle" xml:space="preserve">
+    <value>Enter your username and password to continue.</value>
   </data>
   <data name="Login_Button" xml:space="preserve">
     <value>Sign in</value>
-  </data>
-  <data name="Login_Busy" xml:space="preserve">
-    <value>Signing in...</value>
   </data>
   <data name="Login_EmptyFields" xml:space="preserve">
     <value>Enter your username and password.</value>
@@ -48,14 +99,14 @@
   <data name="Login_InvalidCredentials" xml:space="preserve">
     <value>Incorrect username or password.</value>
   </data>
-  <data name="Login_ThrottledMinutes" xml:space="preserve">
-    <value>Too many failed attempts. Try again in {0} minute(s).</value>
+  <data name="Login_Notice_SessionEnded" xml:space="preserve">
+    <value>Your session has ended. Sign in again.</value>
   </data>
-  <data name="Login_ThrottledSeconds" xml:space="preserve">
-    <value>Too many failed attempts. Try again in {0} second(s).</value>
+  <data name="Login_Notice_AdministratorCreated" xml:space="preserve">
+    <value>The administrator account was created. Sign in with it.</value>
   </data>
-  <data name="Login_ThrottledGeneric" xml:space="preserve">
-    <value>Too many failed attempts. Try again later.</value>
+  <data name="Login_Notice_AlreadyInitialized" xml:space="preserve">
+    <value>An administrator already exists. Sign in with an existing account.</value>
   </data>
   <data name="FirstAdmin_Title" xml:space="preserve">
     <value>Create the first administrator</value>
@@ -63,49 +114,220 @@
   <data name="FirstAdmin_Explanation" xml:space="preserve">
     <value>No accounts exist yet. The account you create here becomes the first administrator and can create other users.</value>
   </data>
-  <data name="FirstAdmin_Username" xml:space="preserve">
-    <value>Username</value>
-  </data>
-  <data name="FirstAdmin_Password" xml:space="preserve">
-    <value>Password</value>
-  </data>
-  <data name="FirstAdmin_ConfirmPassword" xml:space="preserve">
-    <value>Confirm password</value>
-  </data>
   <data name="FirstAdmin_Button" xml:space="preserve">
     <value>Create administrator</value>
-  </data>
-  <data name="FirstAdmin_Busy" xml:space="preserve">
-    <value>Creating the account...</value>
-  </data>
-  <data name="FirstAdmin_EmptyFields" xml:space="preserve">
-    <value>Fill in all the fields.</value>
-  </data>
-  <data name="FirstAdmin_PasswordsDoNotMatch" xml:space="preserve">
-    <value>The passwords do not match.</value>
-  </data>
-  <data name="FirstAdmin_InvalidUsername" xml:space="preserve">
-    <value>The username must be 3-50 characters long and contain only letters, digits, dot, underscore or hyphen.</value>
-  </data>
-  <data name="FirstAdmin_InvalidPassword" xml:space="preserve">
-    <value>The password must be 10-128 characters long and different from the username.</value>
-  </data>
-  <data name="FirstAdmin_AlreadyInitialized" xml:space="preserve">
-    <value>An administrator already exists. Sign in with an existing account.</value>
-  </data>
-  <data name="Main_Title" xml:space="preserve">
-    <value>Visual Inspection</value>
-  </data>
-  <data name="Main_SignedInAs" xml:space="preserve">
-    <value>Signed in as {0} ({1})</value>
-  </data>
-  <data name="Main_SignOut" xml:space="preserve">
-    <value>Sign out</value>
   </data>
   <data name="Role_Admin" xml:space="preserve">
     <value>Administrator</value>
   </data>
   <data name="Role_Operator" xml:space="preserve">
     <value>Operator</value>
+  </data>
+  <data name="Nav_Dashboard" xml:space="preserve">
+    <value>Dashboard</value>
+  </data>
+  <data name="Nav_Projects" xml:space="preserve">
+    <value>Projects</value>
+  </data>
+  <data name="Nav_Dataset" xml:space="preserve">
+    <value>Dataset</value>
+  </data>
+  <data name="Nav_Training" xml:space="preserve">
+    <value>Training</value>
+  </data>
+  <data name="Nav_Inspection" xml:space="preserve">
+    <value>Inspection</value>
+  </data>
+  <data name="Nav_History" xml:space="preserve">
+    <value>History</value>
+  </data>
+  <data name="Nav_Users" xml:space="preserve">
+    <value>Users</value>
+  </data>
+  <data name="Nav_Settings" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="Shell_Lock" xml:space="preserve">
+    <value>Lock</value>
+  </data>
+  <data name="Shell_SignOut" xml:space="preserve">
+    <value>Sign out</value>
+  </data>
+  <data name="Lock_Title" xml:space="preserve">
+    <value>Locked</value>
+  </data>
+  <data name="Lock_Explanation" xml:space="preserve">
+    <value>Enter the password of {0} to continue.</value>
+  </data>
+  <data name="Lock_Unlock" xml:space="preserve">
+    <value>Unlock</value>
+  </data>
+  <data name="Lock_EmptyPassword" xml:space="preserve">
+    <value>Enter your password.</value>
+  </data>
+  <data name="Lock_InvalidPassword" xml:space="preserve">
+    <value>Incorrect password.</value>
+  </data>
+  <data name="Page_NotAvailableYet" xml:space="preserve">
+    <value>This section is not available yet. It will be added in a later version of the application.</value>
+  </data>
+  <data name="Dashboard_Welcome" xml:space="preserve">
+    <value>Welcome, {0}</value>
+  </data>
+  <data name="Dashboard_Description" xml:space="preserve">
+    <value>Overview of the inspection system.</value>
+  </data>
+  <data name="Dashboard_Status" xml:space="preserve">
+    <value>The state of the ML server and of the GPU will be shown here.</value>
+  </data>
+  <data name="Projects_Description" xml:space="preserve">
+    <value>One project for each product or line: its defect types and its images.</value>
+  </data>
+  <data name="Dataset_Description" xml:space="preserve">
+    <value>The images of a project, the defect masks and the quality report of the dataset.</value>
+  </data>
+  <data name="Training_Description" xml:space="preserve">
+    <value>Training of the models and the versions obtained.</value>
+  </data>
+  <data name="Inspection_Description" xml:space="preserve">
+    <value>Inspection of products from a folder or from a live camera.</value>
+  </data>
+  <data name="History_Description" xml:space="preserve">
+    <value>Past inspections, with filters and export.</value>
+  </data>
+  <data name="Users_Description" xml:space="preserve">
+    <value>Accounts that can sign in to the application.</value>
+  </data>
+  <data name="Users_Add" xml:space="preserve">
+    <value>New user</value>
+  </data>
+  <data name="Users_ResetPassword" xml:space="preserve">
+    <value>Reset password</value>
+  </data>
+  <data name="Users_Unlock" xml:space="preserve">
+    <value>Unlock</value>
+  </data>
+  <data name="Users_Disable" xml:space="preserve">
+    <value>Disable</value>
+  </data>
+  <data name="Users_Enable" xml:space="preserve">
+    <value>Enable</value>
+  </data>
+  <data name="Users_You" xml:space="preserve">
+    <value>{0} (you)</value>
+  </data>
+  <data name="Users_Column_Username" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="Users_Column_Role" xml:space="preserve">
+    <value>Role</value>
+  </data>
+  <data name="Users_Column_Status" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="Users_Column_Created" xml:space="preserve">
+    <value>Created</value>
+  </data>
+  <data name="Users_Column_LastLogin" xml:space="preserve">
+    <value>Last sign-in</value>
+  </data>
+  <data name="Users_Status_Active" xml:space="preserve">
+    <value>Active</value>
+  </data>
+  <data name="Users_Status_Disabled" xml:space="preserve">
+    <value>Disabled</value>
+  </data>
+  <data name="Users_Status_Paused" xml:space="preserve">
+    <value>Sign-in paused ({0} min)</value>
+  </data>
+  <data name="Users_Create_Title" xml:space="preserve">
+    <value>New user</value>
+  </data>
+  <data name="Users_Create_Explanation" xml:space="preserve">
+    <value>The user signs in with this password and can change it in Settings.</value>
+  </data>
+  <data name="Users_Create_Button" xml:space="preserve">
+    <value>Create user</value>
+  </data>
+  <data name="Users_Reset_Title" xml:space="preserve">
+    <value>Reset the password of {0}</value>
+  </data>
+  <data name="Users_Reset_Explanation" xml:space="preserve">
+    <value>The user is signed out everywhere and signs in with the new password.</value>
+  </data>
+  <data name="Users_Reset_Button" xml:space="preserve">
+    <value>Set password</value>
+  </data>
+  <data name="Users_Disable_ConfirmTitle" xml:space="preserve">
+    <value>Disable account</value>
+  </data>
+  <data name="Users_Disable_ConfirmMessage" xml:space="preserve">
+    <value>{0} will be signed out and will not be able to sign in until the account is enabled again.</value>
+  </data>
+  <data name="Users_Msg_Created" xml:space="preserve">
+    <value>The user {0} was created.</value>
+  </data>
+  <data name="Users_Msg_Disabled" xml:space="preserve">
+    <value>The account {0} was disabled.</value>
+  </data>
+  <data name="Users_Msg_Enabled" xml:space="preserve">
+    <value>The account {0} was enabled.</value>
+  </data>
+  <data name="Users_Msg_PasswordReset" xml:space="preserve">
+    <value>The password of {0} was changed.</value>
+  </data>
+  <data name="Users_Msg_Unlocked" xml:space="preserve">
+    <value>The account {0} can sign in again.</value>
+  </data>
+  <data name="Users_Err_UsernameTaken" xml:space="preserve">
+    <value>This username is already used.</value>
+  </data>
+  <data name="Users_Err_NotFound" xml:space="preserve">
+    <value>The account no longer exists. The list was refreshed.</value>
+  </data>
+  <data name="Users_Err_OwnAccount" xml:space="preserve">
+    <value>You cannot do this to your own account.</value>
+  </data>
+  <data name="Language_English" xml:space="preserve">
+    <value>English</value>
+  </data>
+  <data name="Language_Romanian" xml:space="preserve">
+    <value>Română</value>
+  </data>
+  <data name="Theme_Light" xml:space="preserve">
+    <value>Light</value>
+  </data>
+  <data name="Theme_Dark" xml:space="preserve">
+    <value>Dark</value>
+  </data>
+  <data name="Settings_Description" xml:space="preserve">
+    <value>Your choices are saved to your account and apply wherever you sign in.</value>
+  </data>
+  <data name="Settings_Appearance" xml:space="preserve">
+    <value>Appearance</value>
+  </data>
+  <data name="Settings_Language" xml:space="preserve">
+    <value>Language</value>
+  </data>
+  <data name="Settings_Theme" xml:space="preserve">
+    <value>Theme</value>
+  </data>
+  <data name="Settings_AutoLockInfo" xml:space="preserve">
+    <value>The application locks after {0} minute(s) without activity.</value>
+  </data>
+  <data name="Settings_PreferencesNotSaved" xml:space="preserve">
+    <value>The choice was applied but could not be saved to your account.</value>
+  </data>
+  <data name="Settings_Password_Title" xml:space="preserve">
+    <value>Change password</value>
+  </data>
+  <data name="Settings_Password_Button" xml:space="preserve">
+    <value>Change password</value>
+  </data>
+  <data name="Settings_Password_Changed" xml:space="preserve">
+    <value>Your password was changed. Your other sessions were ended.</value>
+  </data>
+  <data name="Settings_Password_WrongCurrent" xml:space="preserve">
+    <value>The current password is incorrect.</value>
   </data>
 </root>

@@ -16,46 +16,97 @@
     <value>Inspecție vizuală</value>
   </data>
   <data name="Error_Generic" xml:space="preserve">
-    <value>Ceva nu a funcționat. Detaliile au fost salvate în jurnal.</value>
+    <value>A apărut o problemă. Detaliile au fost salvate în log.</value>
   </data>
   <data name="Error_Database" xml:space="preserve">
-    <value>Nu se poate accesa baza de date. Verifică dacă SQL Server rulează și încearcă din nou.</value>
+    <value>Baza de date nu poate fi accesată. Verifică dacă SQL Server este pornit și încearcă din nou.</value>
   </data>
   <data name="Error_Config" xml:space="preserve">
-    <value>Configurarea aplicației lipsește sau este invalidă. Detaliile au fost salvate în jurnal.</value>
+    <value>Configurarea aplicației lipsește sau este invalidă. Detaliile au fost salvate în log.</value>
   </data>
   <data name="Error_SchemaMismatch" xml:space="preserve">
-    <value>Baza de date trebuie actualizată înainte de pornirea aplicației. Rulează db/setup.ps1 și pornește din nou aplicația.</value>
+    <value>Baza de date trebuie actualizată înainte ca aplicația să poată porni. Rulează db/setup.ps1 și pornește aplicația din nou.</value>
+  </data>
+  <data name="Error_SessionEnded" xml:space="preserve">
+    <value>Sesiunea ta s-a încheiat. Autentifică-te din nou.</value>
+  </data>
+  <data name="Error_NotAuthorized" xml:space="preserve">
+    <value>Nu ai dreptul să faci această operație sau sesiunea ta s-a încheiat.</value>
+  </data>
+  <data name="Common_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Common_Cancel" xml:space="preserve">
+    <value>Anulează</value>
+  </data>
+  <data name="Common_Never" xml:space="preserve">
+    <value>Niciodată</value>
+  </data>
+  <data name="Common_Refresh" xml:space="preserve">
+    <value>Reîncarcă</value>
+  </data>
+  <data name="Validation_EmptyFields" xml:space="preserve">
+    <value>Completează toate câmpurile.</value>
+  </data>
+  <data name="Validation_PasswordsDoNotMatch" xml:space="preserve">
+    <value>Parolele nu coincid.</value>
+  </data>
+  <data name="Validation_InvalidUsername" xml:space="preserve">
+    <value>Numele de utilizator trebuie să aibă 3-50 de caractere și să conțină doar litere, cifre, punct, liniuță de subliniere sau cratimă.</value>
+  </data>
+  <data name="Validation_InvalidPassword" xml:space="preserve">
+    <value>Parola trebuie să aibă 10-128 de caractere și să fie diferită de numele de utilizator.</value>
+  </data>
+  <data name="Throttled_Minutes" xml:space="preserve">
+    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} minut(e).</value>
+  </data>
+  <data name="Throttled_Seconds" xml:space="preserve">
+    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} secundă(e).</value>
+  </data>
+  <data name="Throttled_Generic" xml:space="preserve">
+    <value>Prea multe încercări eșuate. Încearcă din nou mai târziu.</value>
+  </data>
+  <data name="Field_Username" xml:space="preserve">
+    <value>Nume de utilizator</value>
+  </data>
+  <data name="Field_Password" xml:space="preserve">
+    <value>Parolă</value>
+  </data>
+  <data name="Field_ConfirmPassword" xml:space="preserve">
+    <value>Confirmă parola</value>
+  </data>
+  <data name="Field_NewPassword" xml:space="preserve">
+    <value>Parola nouă</value>
+  </data>
+  <data name="Field_CurrentPassword" xml:space="preserve">
+    <value>Parola curentă</value>
+  </data>
+  <data name="Field_Role" xml:space="preserve">
+    <value>Rol</value>
   </data>
   <data name="Login_Title" xml:space="preserve">
     <value>Autentificare</value>
   </data>
-  <data name="Login_Username" xml:space="preserve">
-    <value>Utilizator</value>
-  </data>
-  <data name="Login_Password" xml:space="preserve">
-    <value>Parolă</value>
+  <data name="Login_Subtitle" xml:space="preserve">
+    <value>Introdu numele de utilizator și parola pentru a continua.</value>
   </data>
   <data name="Login_Button" xml:space="preserve">
-    <value>Autentifică-te</value>
-  </data>
-  <data name="Login_Busy" xml:space="preserve">
-    <value>Se verifică datele...</value>
+    <value>Intră în cont</value>
   </data>
   <data name="Login_EmptyFields" xml:space="preserve">
-    <value>Introdu utilizatorul și parola.</value>
+    <value>Introdu numele de utilizator și parola.</value>
   </data>
   <data name="Login_InvalidCredentials" xml:space="preserve">
-    <value>Utilizator sau parolă incorectă.</value>
+    <value>Nume de utilizator sau parolă incorectă.</value>
   </data>
-  <data name="Login_ThrottledMinutes" xml:space="preserve">
-    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} minut(e).</value>
+  <data name="Login_Notice_SessionEnded" xml:space="preserve">
+    <value>Sesiunea ta s-a încheiat. Autentifică-te din nou.</value>
   </data>
-  <data name="Login_ThrottledSeconds" xml:space="preserve">
-    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} secunde.</value>
+  <data name="Login_Notice_AdministratorCreated" xml:space="preserve">
+    <value>Contul de administrator a fost creat. Autentifică-te cu el.</value>
   </data>
-  <data name="Login_ThrottledGeneric" xml:space="preserve">
-    <value>Prea multe încercări eșuate. Încearcă din nou mai târziu.</value>
+  <data name="Login_Notice_AlreadyInitialized" xml:space="preserve">
+    <value>Există deja un administrator. Autentifică-te cu un cont existent.</value>
   </data>
   <data name="FirstAdmin_Title" xml:space="preserve">
     <value>Creează primul administrator</value>
@@ -63,49 +114,220 @@
   <data name="FirstAdmin_Explanation" xml:space="preserve">
     <value>Nu există încă niciun cont. Contul creat aici devine primul administrator și poate crea alți utilizatori.</value>
   </data>
-  <data name="FirstAdmin_Username" xml:space="preserve">
-    <value>Utilizator</value>
-  </data>
-  <data name="FirstAdmin_Password" xml:space="preserve">
-    <value>Parolă</value>
-  </data>
-  <data name="FirstAdmin_ConfirmPassword" xml:space="preserve">
-    <value>Confirmă parola</value>
-  </data>
   <data name="FirstAdmin_Button" xml:space="preserve">
     <value>Creează administratorul</value>
-  </data>
-  <data name="FirstAdmin_Busy" xml:space="preserve">
-    <value>Se creează contul...</value>
-  </data>
-  <data name="FirstAdmin_EmptyFields" xml:space="preserve">
-    <value>Completează toate câmpurile.</value>
-  </data>
-  <data name="FirstAdmin_PasswordsDoNotMatch" xml:space="preserve">
-    <value>Parolele nu coincid.</value>
-  </data>
-  <data name="FirstAdmin_InvalidUsername" xml:space="preserve">
-    <value>Utilizatorul trebuie să aibă 3-50 de caractere: doar litere, cifre, punct, liniuță jos sau cratimă.</value>
-  </data>
-  <data name="FirstAdmin_InvalidPassword" xml:space="preserve">
-    <value>Parola trebuie să aibă 10-128 de caractere și să fie diferită de utilizator.</value>
-  </data>
-  <data name="FirstAdmin_AlreadyInitialized" xml:space="preserve">
-    <value>Există deja un administrator. Autentifică-te cu un cont existent.</value>
-  </data>
-  <data name="Main_Title" xml:space="preserve">
-    <value>Inspecție vizuală</value>
-  </data>
-  <data name="Main_SignedInAs" xml:space="preserve">
-    <value>Autentificat ca {0} ({1})</value>
-  </data>
-  <data name="Main_SignOut" xml:space="preserve">
-    <value>Deconectare</value>
   </data>
   <data name="Role_Admin" xml:space="preserve">
     <value>Administrator</value>
   </data>
   <data name="Role_Operator" xml:space="preserve">
     <value>Operator</value>
+  </data>
+  <data name="Nav_Dashboard" xml:space="preserve">
+    <value>Panou</value>
+  </data>
+  <data name="Nav_Projects" xml:space="preserve">
+    <value>Proiecte</value>
+  </data>
+  <data name="Nav_Dataset" xml:space="preserve">
+    <value>Dataset</value>
+  </data>
+  <data name="Nav_Training" xml:space="preserve">
+    <value>Antrenare</value>
+  </data>
+  <data name="Nav_Inspection" xml:space="preserve">
+    <value>Inspecție</value>
+  </data>
+  <data name="Nav_History" xml:space="preserve">
+    <value>Istoric</value>
+  </data>
+  <data name="Nav_Users" xml:space="preserve">
+    <value>Utilizatori</value>
+  </data>
+  <data name="Nav_Settings" xml:space="preserve">
+    <value>Setări</value>
+  </data>
+  <data name="Shell_Lock" xml:space="preserve">
+    <value>Blochează</value>
+  </data>
+  <data name="Shell_SignOut" xml:space="preserve">
+    <value>Deconectare</value>
+  </data>
+  <data name="Lock_Title" xml:space="preserve">
+    <value>Blocat</value>
+  </data>
+  <data name="Lock_Explanation" xml:space="preserve">
+    <value>Introdu parola contului {0} pentru a continua.</value>
+  </data>
+  <data name="Lock_Unlock" xml:space="preserve">
+    <value>Deblochează</value>
+  </data>
+  <data name="Lock_EmptyPassword" xml:space="preserve">
+    <value>Introdu parola.</value>
+  </data>
+  <data name="Lock_InvalidPassword" xml:space="preserve">
+    <value>Parolă incorectă.</value>
+  </data>
+  <data name="Page_NotAvailableYet" xml:space="preserve">
+    <value>Această secțiune nu este încă disponibilă. Va fi adăugată într-o versiune următoare a aplicației.</value>
+  </data>
+  <data name="Dashboard_Welcome" xml:space="preserve">
+    <value>Bine ai venit, {0}</value>
+  </data>
+  <data name="Dashboard_Description" xml:space="preserve">
+    <value>Privire de ansamblu asupra sistemului de inspecție.</value>
+  </data>
+  <data name="Dashboard_Status" xml:space="preserve">
+    <value>Aici va fi afișată starea serverului ML și a plăcii grafice.</value>
+  </data>
+  <data name="Projects_Description" xml:space="preserve">
+    <value>Câte un proiect pentru fiecare produs sau linie: tipurile lui de defecte și imaginile lui.</value>
+  </data>
+  <data name="Dataset_Description" xml:space="preserve">
+    <value>Imaginile unui proiect, măștile de defecte și raportul de calitate al datasetului.</value>
+  </data>
+  <data name="Training_Description" xml:space="preserve">
+    <value>Antrenarea modelelor și versiunile obținute.</value>
+  </data>
+  <data name="Inspection_Description" xml:space="preserve">
+    <value>Inspecția produselor dintr-un folder sau de la o cameră live.</value>
+  </data>
+  <data name="History_Description" xml:space="preserve">
+    <value>Inspecțiile făcute, cu filtre și export.</value>
+  </data>
+  <data name="Users_Description" xml:space="preserve">
+    <value>Conturile care se pot autentifica în aplicație.</value>
+  </data>
+  <data name="Users_Add" xml:space="preserve">
+    <value>Utilizator nou</value>
+  </data>
+  <data name="Users_ResetPassword" xml:space="preserve">
+    <value>Resetează parola</value>
+  </data>
+  <data name="Users_Unlock" xml:space="preserve">
+    <value>Deblochează</value>
+  </data>
+  <data name="Users_Disable" xml:space="preserve">
+    <value>Dezactivează</value>
+  </data>
+  <data name="Users_Enable" xml:space="preserve">
+    <value>Activează</value>
+  </data>
+  <data name="Users_You" xml:space="preserve">
+    <value>{0} (tu)</value>
+  </data>
+  <data name="Users_Column_Username" xml:space="preserve">
+    <value>Nume de utilizator</value>
+  </data>
+  <data name="Users_Column_Role" xml:space="preserve">
+    <value>Rol</value>
+  </data>
+  <data name="Users_Column_Status" xml:space="preserve">
+    <value>Stare</value>
+  </data>
+  <data name="Users_Column_Created" xml:space="preserve">
+    <value>Creat</value>
+  </data>
+  <data name="Users_Column_LastLogin" xml:space="preserve">
+    <value>Ultima autentificare</value>
+  </data>
+  <data name="Users_Status_Active" xml:space="preserve">
+    <value>Activ</value>
+  </data>
+  <data name="Users_Status_Disabled" xml:space="preserve">
+    <value>Dezactivat</value>
+  </data>
+  <data name="Users_Status_Paused" xml:space="preserve">
+    <value>Autentificare în pauză ({0} min)</value>
+  </data>
+  <data name="Users_Create_Title" xml:space="preserve">
+    <value>Utilizator nou</value>
+  </data>
+  <data name="Users_Create_Explanation" xml:space="preserve">
+    <value>Utilizatorul se autentifică cu această parolă și o poate schimba din Setări.</value>
+  </data>
+  <data name="Users_Create_Button" xml:space="preserve">
+    <value>Creează utilizatorul</value>
+  </data>
+  <data name="Users_Reset_Title" xml:space="preserve">
+    <value>Resetează parola contului {0}</value>
+  </data>
+  <data name="Users_Reset_Explanation" xml:space="preserve">
+    <value>Utilizatorul este deconectat peste tot și se autentifică cu parola nouă.</value>
+  </data>
+  <data name="Users_Reset_Button" xml:space="preserve">
+    <value>Setează parola</value>
+  </data>
+  <data name="Users_Disable_ConfirmTitle" xml:space="preserve">
+    <value>Dezactivare cont</value>
+  </data>
+  <data name="Users_Disable_ConfirmMessage" xml:space="preserve">
+    <value>{0} va fi deconectat și nu se va mai putea autentifica până când contul este activat din nou.</value>
+  </data>
+  <data name="Users_Msg_Created" xml:space="preserve">
+    <value>Utilizatorul {0} a fost creat.</value>
+  </data>
+  <data name="Users_Msg_Disabled" xml:space="preserve">
+    <value>Contul {0} a fost dezactivat.</value>
+  </data>
+  <data name="Users_Msg_Enabled" xml:space="preserve">
+    <value>Contul {0} a fost activat.</value>
+  </data>
+  <data name="Users_Msg_PasswordReset" xml:space="preserve">
+    <value>Parola contului {0} a fost schimbată.</value>
+  </data>
+  <data name="Users_Msg_Unlocked" xml:space="preserve">
+    <value>Contul {0} se poate autentifica din nou.</value>
+  </data>
+  <data name="Users_Err_UsernameTaken" xml:space="preserve">
+    <value>Acest nume de utilizator este deja folosit.</value>
+  </data>
+  <data name="Users_Err_NotFound" xml:space="preserve">
+    <value>Contul nu mai există. Lista a fost reîncărcată.</value>
+  </data>
+  <data name="Users_Err_OwnAccount" xml:space="preserve">
+    <value>Nu poți face această operație pe propriul cont.</value>
+  </data>
+  <data name="Language_English" xml:space="preserve">
+    <value>English</value>
+  </data>
+  <data name="Language_Romanian" xml:space="preserve">
+    <value>Română</value>
+  </data>
+  <data name="Theme_Light" xml:space="preserve">
+    <value>Deschisă</value>
+  </data>
+  <data name="Theme_Dark" xml:space="preserve">
+    <value>Închisă</value>
+  </data>
+  <data name="Settings_Description" xml:space="preserve">
+    <value>Alegerile tale sunt salvate în contul tău și se aplică oriunde te autentifici.</value>
+  </data>
+  <data name="Settings_Appearance" xml:space="preserve">
+    <value>Aspect</value>
+  </data>
+  <data name="Settings_Language" xml:space="preserve">
+    <value>Limbă</value>
+  </data>
+  <data name="Settings_Theme" xml:space="preserve">
+    <value>Temă</value>
+  </data>
+  <data name="Settings_AutoLockInfo" xml:space="preserve">
+    <value>Aplicația se blochează după {0} minut(e) fără activitate.</value>
+  </data>
+  <data name="Settings_PreferencesNotSaved" xml:space="preserve">
+    <value>Alegerea a fost aplicată, dar nu a putut fi salvată în contul tău.</value>
+  </data>
+  <data name="Settings_Password_Title" xml:space="preserve">
+    <value>Schimbă parola</value>
+  </data>
+  <data name="Settings_Password_Button" xml:space="preserve">
+    <value>Schimbă parola</value>
+  </data>
+  <data name="Settings_Password_Changed" xml:space="preserve">
+    <value>Parola a fost schimbată. Celelalte sesiuni ale tale au fost închise.</value>
+  </data>
+  <data name="Settings_Password_WrongCurrent" xml:space="preserve">
+    <value>Parola curentă este incorectă.</value>
   </data>
 </root>

@@ -1,0 +1,125 @@
+<Page x:Class="Licenta.Views.UsersPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:loc="clr-namespace:Licenta.Resources"
+      xmlns:views="clr-namespace:Licenta.Views"
+      Title="{loc:Loc Nav_Users}">
+    <Grid Margin="32,16,32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Row="0" Grid.ColumnSpan="2">
+            <TextBlock Text="{loc:Loc Nav_Users}" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock Text="{loc:Loc Users_Description}" Style="{StaticResource PageDescriptionStyle}" />
+        </StackPanel>
+
+        <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,12">
+            <ui:Button x:Name="AddUserButton" Content="{loc:Loc Users_Add}" Appearance="Primary"
+                       Icon="{ui:SymbolIcon PersonAdd24}" Margin="0,0,8,4"
+                       Command="{Binding OpenCreateFormCommand}" />
+            <ui:Button x:Name="ToggleActiveButton" Content="{Binding ToggleActiveText, Mode=OneWay}"
+                       Icon="{ui:SymbolIcon PersonProhibited24}" Margin="0,0,8,4"
+                       Command="{Binding ToggleActiveCommand}" />
+            <ui:Button x:Name="ResetPasswordButton" Content="{loc:Loc Users_ResetPassword}"
+                       Icon="{ui:SymbolIcon KeyReset24}" Margin="0,0,8,4"
+                       Command="{Binding OpenResetFormCommand}" />
+            <ui:Button x:Name="UnlockButton" Content="{loc:Loc Users_Unlock}"
+                       Icon="{ui:SymbolIcon LockOpen24}" Margin="0,0,8,4"
+                       Command="{Binding UnlockCommand}" />
+            <ui:Button x:Name="RefreshButton" Content="{loc:Loc Common_Refresh}"
+                       Icon="{ui:SymbolIcon ArrowClockwise24}" Margin="0,0,8,4"
+                       Command="{Binding RefreshCommand}" />
+        </WrapPanel>
+
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+            <views:MessageBar x:Name="ErrorBar" Severity="Error" Margin="0,0,0,8"
+                        Message="{Binding ErrorMessage}" />
+            <views:MessageBar x:Name="InfoBar" Severity="Success" Margin="0,0,0,8"
+                        Message="{Binding InfoMessage}" />
+        </StackPanel>
+
+        <ProgressBar Grid.Row="3" Grid.ColumnSpan="2" IsIndeterminate="True" Margin="0,0,0,8"
+                     Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibility}}" />
+
+        <ui:DataGrid x:Name="UsersGrid" Grid.Row="4" Grid.Column="0"
+                     ItemsSource="{Binding Users}" SelectedItem="{Binding SelectedUser, Mode=TwoWay}"
+                     AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow"
+                     CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                     CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="None">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{loc:Loc Users_Column_Username}" Binding="{Binding DisplayName, Mode=OneWay}" Width="2*" MinWidth="180" />
+                <DataGridTextColumn Header="{loc:Loc Users_Column_Role}" Binding="{Binding RoleText, Mode=OneWay}" Width="Auto" MinWidth="120" />
+                <DataGridTextColumn Header="{loc:Loc Users_Column_Status}" Binding="{Binding StatusText, Mode=OneWay}" Width="Auto" MinWidth="110" />
+                <DataGridTextColumn Header="{loc:Loc Users_Column_Created}" Binding="{Binding CreatedText, Mode=OneWay}" Width="Auto" MinWidth="150" />
+                <DataGridTextColumn Header="{loc:Loc Users_Column_LastLogin}" Binding="{Binding LastLoginText, Mode=OneWay}" Width="Auto" MinWidth="150" />
+            </DataGrid.Columns>
+        </ui:DataGrid>
+
+        <!-- New account -->
+        <ui:Card x:Name="CreateForm" Grid.Row="4" Grid.Column="1" Width="320" Margin="16,0,0,0" VerticalAlignment="Top"
+                 Visibility="{Binding IsCreateFormOpen, Converter={StaticResource BooleanToVisibility}}">
+            <StackPanel>
+                <TextBlock Text="{loc:Loc Users_Create_Title}" Style="{StaticResource SectionTitleStyle}" />
+                <TextBlock Text="{loc:Loc Users_Create_Explanation}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                <TextBlock Text="{loc:Loc Field_Username}" Style="{StaticResource FieldLabelStyle}" />
+                <ui:TextBox x:Name="NewUsernameInput" MaxLength="50"
+                            Text="{Binding NewUsername, UpdateSourceTrigger=PropertyChanged}" />
+
+                <TextBlock Text="{loc:Loc Field_Role}" Style="{StaticResource FieldLabelStyle}" />
+                <ComboBox x:Name="NewRoleInput" ItemsSource="{Binding Roles}" DisplayMemberPath="Name"
+                          SelectedValuePath="Value" SelectedValue="{Binding NewRole, Mode=TwoWay}" />
+
+                <TextBlock Text="{loc:Loc Field_Password}" Style="{StaticResource FieldLabelStyle}" />
+                <PasswordBox x:Name="NewPasswordInput" MaxLength="128" />
+
+                <TextBlock Text="{loc:Loc Field_ConfirmPassword}" Style="{StaticResource FieldLabelStyle}" />
+                <PasswordBox x:Name="NewPasswordConfirmInput" MaxLength="128" />
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                    <ui:Button x:Name="CancelCreateButton" Content="{loc:Loc Common_Cancel}" Margin="0,0,8,0"
+                               Click="OnCancelFormClick" />
+                    <ui:Button x:Name="CreateUserButton" Content="{loc:Loc Users_Create_Button}" Appearance="Primary"
+                               IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBoolean}}"
+                               Click="OnCreateUserClick" />
+                </StackPanel>
+            </StackPanel>
+        </ui:Card>
+
+        <!-- Password reset -->
+        <ui:Card x:Name="ResetForm" Grid.Row="4" Grid.Column="1" Width="320" Margin="16,0,0,0" VerticalAlignment="Top"
+                 Visibility="{Binding IsResetFormOpen, Converter={StaticResource BooleanToVisibility}}">
+            <StackPanel>
+                <TextBlock x:Name="ResetTitleText" Text="{Binding ResetTitle, Mode=OneWay}" TextWrapping="Wrap"
+                           Style="{StaticResource SectionTitleStyle}" />
+                <TextBlock Text="{loc:Loc Users_Reset_Explanation}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                <TextBlock Text="{loc:Loc Field_NewPassword}" Style="{StaticResource FieldLabelStyle}" />
+                <PasswordBox x:Name="ResetPasswordInput" MaxLength="128" />
+
+                <TextBlock Text="{loc:Loc Field_ConfirmPassword}" Style="{StaticResource FieldLabelStyle}" />
+                <PasswordBox x:Name="ResetPasswordConfirmInput" MaxLength="128" />
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                    <ui:Button x:Name="CancelResetButton" Content="{loc:Loc Common_Cancel}" Margin="0,0,8,0"
+                               Click="OnCancelFormClick" />
+                    <ui:Button x:Name="ConfirmResetButton" Content="{loc:Loc Users_Reset_Button}" Appearance="Primary"
+                               IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBoolean}}"
+                               Click="OnResetPasswordClick" />
+                </StackPanel>
+            </StackPanel>
+        </ui:Card>
+    </Grid>
+</Page>

@@ -1,0 +1,14 @@
+<Page x:Class="Licenta.Views.HistoryPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:loc="clr-namespace:Licenta.Resources"
+      xmlns:views="clr-namespace:Licenta.Views"
+      Title="{loc:Loc Nav_History}">
+    <StackPanel Margin="32,16,32,24">
+        <TextBlock Text="{loc:Loc Nav_History}" Style="{StaticResource PageTitleStyle}" />
+        <TextBlock Text="{loc:Loc History_Description}" Style="{StaticResource PageDescriptionStyle}" />
+        <views:MessageBar Severity="Informational"
+                    Message="{loc:Loc Page_NotAvailableYet}" />
+    </StackPanel>
+</Page>

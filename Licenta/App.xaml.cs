@@ -6,8 +6,12 @@ using System.Windows.Threading;
 using Licenta.Core;
 using Licenta.Core.App;
 using Licenta.Core.Data;
+using Licenta.Core.Ui;
+using Licenta.Services;
+using Licenta.Views;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Serilog;
 
 namespace Licenta;
@@ -18,29 +22,26 @@ namespace Licenta;
 /// next opens. Shutdown is requested explicitly by <see cref="FailStartup"/> and by
 /// <see cref="WindowNavigator"/> when the last window is closed.
 /// </summary>
-[SuppressMessage("Design", "CA1001", Justification = "The token source is disposed in OnExit; Application is never disposed.")]
+[SuppressMessage("Design", "CA1001", Justification = "The token source and the host are disposed in OnExit; Application is never disposed.")]
 public partial class App : Application
 {
-    private const string DefaultLanguage = "en";
     private const int RetainedLogFiles = 14;
+    private static readonly TimeSpan HostStopTimeout = TimeSpan.FromSeconds(5);
 
     private readonly CancellationTokenSource _lifetime = new();
-    private ServiceProvider? _services;
+    private IHost? _host;
     private bool _startupComplete;
     private bool _errorDialogOpen;
     private bool _shuttingDown;
 
     /// <summary>
-    /// Deliberately not async: <see cref="CultureInfo.CurrentUICulture"/> is an AsyncLocal, so a
-    /// culture set inside an async method is dropped when that method returns and every later
-    /// event handler and window would fall back to the system language.
+    /// Deliberately not async: log, configuration, language, theme and services are ready before
+    /// the first await, so a failure in any of them is reported in a defined state.
     /// </summary>
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        // Until the configuration is read, the UI language is English.
-        ApplyCulture(DefaultLanguage);
         RegisterGlobalHandlers();
 
         IAppStateService? appState = Configure();
@@ -55,24 +56,37 @@ public partial class App : Application
         _shuttingDown = true;
         _lifetime.Cancel();
 
-        try
+        if (_host is { } host)
         {
-            _services?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Disposing the service provider failed");
+            _host = null;
+            try
+            {
+                // On a pool thread: nothing in the stop path may wait for this (UI) thread.
+                Task.Run(() => host.StopAsync(HostStopTimeout)).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Stopping the host failed");
+            }
+
+            try
+            {
+                host.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Disposing the host failed");
+            }
         }
 
-        _services = null;
         _lifetime.Dispose();
         Log.CloseAndFlush();
         base.OnExit(e);
     }
 
     /// <summary>
-    /// Synchronous part of the start-up: log, configuration, UI language, services. Returns null
-    /// after reporting the failure when the application cannot start.
+    /// Synchronous part of the start-up: log, configuration, services, language and theme.
+    /// Returns null after reporting the failure when the application cannot start.
     /// </summary>
     private IAppStateService? Configure()
     {
@@ -83,24 +97,25 @@ public partial class App : Application
         catch (Exception)
         {
             // No log is available: the user still gets the generic message.
-            FailStartup("Error_Generic");
+            FailStartup(TextKeys.ErrorGeneric);
             return null;
         }
 
         try
         {
-            IConfigurationRoot configuration = LoadConfiguration();
-            ApplyCulture(configuration["Ui:Language"]);
-            _services = BuildServices(configuration);
+            _host = BuildHost();
 
-            // Resolved here on purpose: the connection string is validated when the Core services
-            // are first created, and an invalid one must be reported as a configuration error.
-            return _services.GetRequiredService<IAppStateService>();
+            // Resolved here on purpose: the "Ui" section and the connection string are validated
+            // when these services are first created, and an invalid configuration must be
+            // reported as a configuration error.
+            var appearance = _host.Services.GetRequiredService<IAppearanceService>();
+            appearance.Apply(appearance.Defaults);
+            return _host.Services.GetRequiredService<IAppStateService>();
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Invalid configuration or service set-up");
-            FailStartup("Error_Config");
+            FailStartup(TextKeys.ErrorConfig);
             return null;
         }
     }
@@ -118,34 +133,37 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log.Error(ex, "Start-up failed");
-            FailStartup("Error_Generic");
+            FailStartup(TextKeys.ErrorGeneric);
         }
     }
 
     private async Task StartAsync(IAppStateService appState)
     {
+        IHost host = _host!;
+        await host.StartAsync(_lifetime.Token);
+
         DatabaseState state = await appState.GetDatabaseStateAsync(_lifetime.Token);
-        WindowNavigator navigator = _services!.GetRequiredService<WindowNavigator>();
+        WindowNavigator navigator = host.Services.GetRequiredService<WindowNavigator>();
 
         switch (state.Status)
         {
             case DatabaseStatus.Ready:
-                navigator.Show<LoginWindow>();
+                navigator.ShowLogin();
                 break;
             case DatabaseStatus.FirstRun:
-                navigator.Show<FirstAdminWindow>();
+                navigator.ShowFirstAdmin();
                 break;
             case DatabaseStatus.SchemaMismatch:
                 Log.Error("Database schema version {Version} does not match expected {Expected}", state.SchemaVersion, SchemaInfo.ExpectedVersion);
-                FailStartup("Error_SchemaMismatch");
+                FailStartup(TextKeys.ErrorSchemaMismatch);
                 return;
             case DatabaseStatus.Unreachable:
                 Log.Error("The database is unreachable at start-up");
-                FailStartup("Error_Database");
+                FailStartup(TextKeys.ErrorDatabase);
                 return;
             default:
                 Log.Error("Unknown database status {Status}", state.Status);
-                FailStartup("Error_Generic");
+                FailStartup(TextKeys.ErrorGeneric);
                 return;
         }
 
@@ -166,40 +184,67 @@ public partial class App : Application
             .CreateLogger();
     }
 
-    private static IConfigurationRoot LoadConfiguration()
+    /// <summary>
+    /// The host is used as the composition root (configuration, logging, dependency injection).
+    /// It is built empty on purpose: no environment variables, no command line, no console or
+    /// event-log providers. The only configuration sources are the two JSON files next to the
+    /// executable.
+    /// </summary>
+    private static IHost BuildHost()
     {
-        return new ConfigurationBuilder()
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            ContentRootPath = AppContext.BaseDirectory,
+        });
+
+        builder.Configuration
             .SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
-            .AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: false)
-            .Build();
-    }
+            .AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: false);
 
-    private static ServiceProvider BuildServices(IConfiguration configuration)
-    {
-        DatabaseOptions database = configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new DatabaseOptions();
+        DatabaseOptions database = builder.Configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new DatabaseOptions();
         if (string.IsNullOrWhiteSpace(database.ConnectionString))
         {
             throw new InvalidOperationException("Database:ConnectionString is not configured.");
         }
 
-        var services = new ServiceCollection();
-        services.AddLogging(builder => builder.AddSerilog(Log.Logger, dispose: false));
+        builder.Logging.AddSerilog(Log.Logger, dispose: false);
+
+        IServiceCollection services = builder.Services;
+        services.AddSingleton<IHostLifetime, WindowLifetime>();
+
         services.AddLicentaCore(o => o.ConnectionString = database.ConnectionString);
+        services.AddLicentaViewModels();
+        services.Configure<UiOptions>(builder.Configuration.GetSection(UiOptions.SectionName));
+
+        services.AddSingleton<Localizer>();
+        services.AddSingleton<ILocalizer>(static sp => sp.GetRequiredService<Localizer>());
+        services.AddSingleton<IAppearanceService, AppearanceService>();
         services.AddSingleton<WindowNavigator>();
-        services.AddTransient<LoginWindow>();
-        services.AddTransient<FirstAdminWindow>();
-        services.AddTransient<MainWindow>();
+        services.AddSingleton<IAppNavigator>(static sp => sp.GetRequiredService<WindowNavigator>());
 
-        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
-    }
+        // One scope per top-level window (see WindowNavigator).
+        services.AddScoped<DialogService>();
+        services.AddScoped<IDialogService>(static sp => sp.GetRequiredService<DialogService>());
+        services.AddScoped<LoginWindow>();
+        services.AddScoped<FirstAdminWindow>();
+        services.AddScoped<ShellWindow>();
+        services.AddScoped<DashboardPage>();
+        services.AddScoped<ProjectsPage>();
+        services.AddScoped<DatasetPage>();
+        services.AddScoped<TrainingPage>();
+        services.AddScoped<InspectionPage>();
+        services.AddScoped<HistoryPage>();
+        services.AddScoped<UsersPage>();
+        services.AddScoped<SettingsPage>();
 
-    private static void ApplyCulture(string? language)
-    {
-        string name = string.Equals(language, "ro", StringComparison.OrdinalIgnoreCase) ? "ro" : DefaultLanguage;
-        var culture = CultureInfo.GetCultureInfo(name);
-        CultureInfo.CurrentUICulture = culture;
-        CultureInfo.DefaultThreadCurrentUICulture = culture;
+        builder.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true,
+        }));
+
+        return builder.Build();
     }
 
     private void RegisterGlobalHandlers()
@@ -222,7 +267,7 @@ public partial class App : Application
         _errorDialogOpen = true;
         try
         {
-            Dialogs.ShowError("Error_Generic");
+            MessageWindow.ShowError(TextKeys.ErrorGeneric);
         }
         finally
         {
@@ -260,12 +305,23 @@ public partial class App : Application
         _shuttingDown = true;
         try
         {
-            Dialogs.ShowError(messageKey);
+            MessageWindow.ShowError(messageKey);
         }
         finally
         {
             // With OnExplicitShutdown the process would otherwise stay alive without a window.
             Shutdown();
         }
+    }
+
+    /// <summary>
+    /// Replaces the console lifetime the host registers by default: this is a window application,
+    /// its lifetime is the WPF application's, and Ctrl+C or console signals mean nothing to it.
+    /// </summary>
+    private sealed class WindowLifetime : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

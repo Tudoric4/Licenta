@@ -27,6 +27,9 @@ public sealed partial class Choice<T> : ObservableObject
 
     [ObservableProperty]
     public partial string Name { get; set; }
+
+    /// <summary>The name: what assistive technology reads for an entry of a selection list.</summary>
+    public override string ToString() => Name;
 }
 
 /// <summary>Texts shared by several view-models.</summary>
