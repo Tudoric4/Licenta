@@ -10,9 +10,31 @@ internal sealed class FakeMlServerLauncher : IMlServerLauncher
 {
     private readonly Lock _gate = new();
     private readonly List<Launch> _launches = [];
+    private int _maxAliveAtLaunch;
 
     /// <summary>True: a launch completes at once. False: it waits for <see cref="Launch.Complete"/> or <see cref="Launch.Fail"/>.</summary>
     public bool AutoComplete { get; set; } = true;
+
+    /// <summary>
+    /// True: a pending launch ignores the host's cancellation token and completes only when the
+    /// test says so, like a process that answered just as the application began to exit.
+    /// </summary>
+    public bool IgnoreCancellation { get; set; }
+
+    /// <summary>
+    /// The largest number of earlier processes that had not exited yet when a new launch was
+    /// requested. Anything above zero means two server processes were alive at the same time.
+    /// </summary>
+    public int MaxAliveAtLaunch
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _maxAliveAtLaunch;
+            }
+        }
+    }
 
     /// <summary>Thrown by every launch while set (after the launch was recorded).</summary>
     public Exception? Failure { get; set; }
@@ -40,6 +62,9 @@ internal sealed class FakeMlServerLauncher : IMlServerLauncher
         int number;
         lock (_gate)
         {
+            // A process only goes from alive to exited, so one seen alive here overlaps the new launch.
+            int alive = _launches.Count(l => l.Process is { HasExited: false });
+            _maxAliveAtLaunch = Math.Max(_maxAliveAtLaunch, alive);
             _launches.Add(launch);
             number = _launches.Count;
         }
@@ -54,7 +79,7 @@ internal sealed class FakeMlServerLauncher : IMlServerLauncher
             launch.Complete(number);
         }
 
-        return await launch.Task.WaitAsync(cancellationToken);
+        return IgnoreCancellation ? await launch.Task : await launch.Task.WaitAsync(cancellationToken);
     }
 
     /// <summary>Waits until at least <paramref name="count"/> launches were requested.</summary>
