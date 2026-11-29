@@ -1,19 +1,20 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-29, la finalul Pasului 0.
+Ultima actualizare: 2026-11-29, la finalul Pasului 0 (completat cu planul detaliat și uneltele).
 
 ## Unde suntem
 
-**Pasul 0 este terminat. Urmează Pasul 1, care nu a fost început** — se așteaptă acordul
-utilizatorului.
+**Pasul 0 este terminat. Urmează Pasul 1, care nu a fost început.** Pornește când
+utilizatorul spune „fă pasul 1” (protocolul este în skill-ul `pas`, specificația în
+`docs/plan.md`).
 
 | Pas | Conținut | Stare |
 |---|---|---|
 | 0 | Fundație: structură, `CLAUDE.md`, `memory.md`, skill, diagramă, review cod existent | gata |
-| 1 | Bază de date, roluri Admin/Operator, repararea login-ului (lista de mai jos) | neînceput |
-| 2 | Scheletul interfeței: WPF-UI, MVVM, navigare, dashboard pe roluri, limbă en/ro | neînceput |
-| 3 | Serverul Python (FastAPI), pornit automat din aplicație, încărcare GPU | neînceput |
+| 1 | Bază de date nouă, autentificare, roluri Admin/Operator, repararea login-ului | neînceput |
+| 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | neînceput |
+| 3 | Serverul Python (FastAPI), pornit automat din aplicație, GPU, contractul API | neînceput |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
 | 5 | Modulul de evaluare a datasetului | neînceput |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
@@ -23,21 +24,29 @@ utilizatorului.
 
 ## Ce s-a făcut la Pasul 0
 
-- Branch `pas-0-fundatie`, pornit din `master` (commit `343de15`).
-- Adăugate: `CLAUDE.md`, `memory.md`, `README.md`, `docs/flux-aplicatie.md` (schema în
-  Mermaid), skill-ul `.claude/skills/harta-proiect`, folderele `ml/` și `db/`.
-- `.gitignore` completat: configurare locală, mediu Python, date și ponderi de modele.
+- Branch `pas-0-fundatie`, pornit din `master` (commit `343de15`), adus apoi în `master`.
+- Reguli și orientare: `CLAUDE.md`, `memory.md`, `README.md`, skill-urile `harta-proiect`
+  (unde este fiecare fișier) și `pas` (cum se execută un pas).
+- `docs/plan.md`: specificația detaliată a pașilor 1–9 și deciziile de arhitectură.
+- `docs/flux-aplicatie.md`: schema în Mermaid, cu nodurile noi 0.5 și 1.4.
+- `tools/test-sql.sh` și `tools/check-mermaid/`: unelte de verificare pentru mediul cloud.
+- Folderele `ml/` și `db/`; `.gitignore` completat (configurare locală, Python, date, modele).
 - Codul aplicației **nu a fost modificat** la acest pas.
 
 Verificat în mediul cloud:
 - Proiectul existent se compilează pe Linux cu `EnableWindowsTargeting=true`: 0 erori,
-  0 avertismente (.NET SDK 10.0.115).
+  0 avertismente (.NET SDK 10.0.115, instalat cu `apt`).
 - Pachetele NuGet nu au vulnerabilități cunoscute. Există versiuni mai noi:
   `Microsoft.Data.SqlClient` 8.0.0 (acum 7.1.1); pentru `BCrypt.Net-Next` review-ul a
   semnalat 4.2.1 (acum 4.2.0), neverificat direct.
+- SQL Server 2022 Express pornește în container prin `tools/test-sql.sh` și răspunde la
+  interogări. Se va folosi pentru testele de integrare de la Pasul 1.
+- Diagrama Mermaid se randează corect. Prima variantă avea titlurile zonelor stricate
+  („0. …” era citit ca listă); a fost corectată, iar `tools/check-mermaid` prinde acum
+  această greșeală.
 
-Neverificat (nu se poate aici): pornirea aplicației, login-ul pe SQL Server real. Diagrama
-Mermaid nu a fost testată la randare; se verifică vizual pe GitHub.
+Neverificat (nu se poate în cloud): pornirea aplicației, login-ul pe SQL Server-ul de pe
+calculatorul utilizatorului.
 
 ## Review-ul codului existent (login)
 
@@ -93,37 +102,43 @@ nul). Tipurile coloanelor de dată sunt presupuneri.
 |---|---|
 | Se păstrează proiectul și numele `Licenta`; se adaugă `ml/`, `db/`, `docs/` | Există deja cod funcțional în repo |
 | .NET 10, WPF + WPF-UI, MVVM | Interfața trebuie să fie .NET; .NET 10 este versiunea deja folosită |
+| `Licenta.Core` fără WPF, cu servicii și view-model-uri | Doar codul fără WPF poate fi testat pe Linux |
+| `SqlClient` + proceduri stocate, fără ORM | Aplicația primește doar EXECUTE, fără drepturi pe tabele |
+| Migrări SQL numerotate, câte tabele cere fiecare pas | Nu se proiectează tabele pentru funcții care încă nu există |
+| Bază de date nouă, creată din scripturi | Scriptul vechi al tabelei `Users` s-a pierdut |
 | Server ML în Python (FastAPI) pe `127.0.0.1` | Modelele din schemă există doar în ecosistemul Python |
 | Fiecare produs / linie este un „proiect” separat | Aplicația trebuie să fie generală |
 | Engleză implicit, română din setări | Cerința utilizatorului |
 | Modele mici, antrenate pe rând, precizie mixtă | GPU țintă: RTX 4060 de laptop |
 | Set fix de test izolat și meta-model pe predicții out-of-fold | Altfel acuratețea măsurată iese fals de mare |
-| Un branch per pas, fără pull request | `master` rămâne curat până verifică utilizatorul |
+| Un branch per pas, apoi `master` adus la zi și push, fără a întreba | Utilizatorul vrea ca rezultatul să apară direct în repo |
 | Cod și comentarii noi în engleză | Decizia sesiunii, se poate schimba la cerere |
 
 ## Cerințe ale utilizatorului de ținut minte
 
-- Se lucrează pe pași; nu se trece la pasul următor fără acord.
+- Se lucrează pe pași. „Fă pasul N” pornește pasul N; la final se așteaptă o cerere nouă.
+- Commit și push automat la finalul fiecărei etape, inclusiv în `master`; utilizatorul nu
+  vrea să facă nimic manual în git.
 - Codul trebuie să fie foarte bine optimizat și foarte sigur (regulile sunt în `CLAUDE.md`).
 - Ținta de acuratețe este peste 99% dacă este posibil; nu se poate garanta dinainte.
 - Modulul de evaluare a datasetului (Pasul 5) verifică numărul și calitatea pozelor și
-  blochează antrenarea când datele sunt insuficiente. Praguri de pornire propuse,
-  configurabile per proiect: minim 100 poze OK, minim 30 pe fiecare tip de defect, minim 300
-  în setul de test.
+  blochează antrenarea când datele sunt insuficiente.
+- **Baza de date de pe calculatorul utilizatorului:** pe 2026-11-29 a autorizat ștergerea și
+  recrearea `LicentaDb` (conținea doar tabela `Users`). Autorizarea acoperă doar Pasul 1.
+  După ce baza conține date reale, nu se mai șterge fără o confirmare nouă.
+- Calculatorul utilizatorului: Windows 11, RTX 4060 de laptop, SQL Server Express
+  (`localhost\SQLEXPRESS`).
 
 ## Întrebări deschise pentru utilizator
 
-- Scriptul de creare al tabelei `Users` din SSMS (altfel se folosește varianta dedusă).
-- Cum a fost creat primul cont și cu ce rol.
 - Cele două conversații din claude.ai menționate de utilizator nu pot fi citite din sesiunea
   de cod; dacă au decizii importante, trebuie lipite aici.
+- Accesul la calculatorul utilizatorului (pentru interfață, GPU, SQL Server-ul lui) nu este
+  încă rezolvat: folderul proiectului nu este oferit sesiunilor cloud prin Remote Control.
+  Varianta sigură este o sesiune pornită direct pe calculatorul lui, în folderul repo-ului.
 
 ## Ce urmează: Pasul 1
 
-1. `db/`: scripturi SQL versionate pentru `Users` și restul tabelelor (proiecte, tipuri de
-   defecte, imagini, modele, inspecții, feedback, antrenări), cu proceduri stocate și
-   drepturi minime.
-2. Repararea celor 11 probleme de mai sus în `AuthService` și `LoginWindow`.
-3. Roluri Admin / Operator și sesiunea utilizatorului autentificat.
-4. Connection string în configurare, creare primul Admin, jurnal de autentificări.
-5. Teste automate pentru logica de autentificare.
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 1”. Pe scurt: bază de date
+nouă din scripturi, autentificare rescrisă peste proceduri stocate, roluri, primul Admin,
+teste de integrare pe SQL Server din container, repararea celor 11 probleme de mai sus.

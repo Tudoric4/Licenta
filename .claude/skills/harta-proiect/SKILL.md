@@ -20,6 +20,10 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `ml/` | Serverul Python de ML — gol până la Pasul 3 |
 | `db/` | Scripturile SQL Server — gol până la Pasul 1 |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
+| `docs/plan.md` | Specificația fiecărui pas și deciziile de arhitectură |
+| `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
+| `tools/check-mermaid/` | Verifică randarea diagramelor Mermaid dintr-un fișier Markdown |
+| `.claude/skills/pas/` | Protocolul de executare a unui pas („fă pasul N”) |
 | `CLAUDE.md` | Reguli de lucru, securitate, performanță, comenzi |
 | `memory.md` | La ce pas suntem, decizii, probleme cunoscute |
 | `README.md` | Prezentarea proiectului |
@@ -51,42 +55,33 @@ folosită acum este `dbo.Users`; scriptul ei nu este încă în repo.
 | Fereastra cu care pornește aplicația | `Licenta/App.xaml`, atributul `StartupUri` |
 | Un pachet NuGet | `Licenta/Licenta.csproj` |
 | Ce fișiere nu ajung în repo | `.gitignore`, secțiunea „Proiect Licenta” de la final |
-| Schema aplicației | `docs/flux-aplicatie.md` |
+| Schema aplicației | `docs/flux-aplicatie.md`, apoi `node tools/check-mermaid/check.js docs/flux-aplicatie.md` |
+| Ce conține un pas sau o decizie de arhitectură | `docs/plan.md` |
+| Cum se execută un pas (ordinea verificărilor, commit, push) | `.claude/skills/pas/SKILL.md` |
+| Regulile de lucru, securitate, performanță | `CLAUDE.md` |
 
 ## Unde vor sta lucrurile care încă nu există
 
-Orientativ, ca fișierele noi să ajungă de la început la locul lor. Se înlocuiește cu căile
-reale pe măsură ce apar.
+Orientativ, ca fișierele noi să ajungă de la început la locul lor; detaliile sunt în
+`docs/plan.md`. Se înlocuiește cu căile reale pe măsură ce apar.
 
 | Zonă | Loc planificat | Pas |
 |---|---|---|
-| Scripturi SQL, proceduri stocate | `db/` | 1 |
+| Migrări SQL, proceduri stocate, script de instalare | `db/migrations/`, `db/setup.ps1` | 1 |
+| Servicii, acces la date, sesiune (fără WPF) | `Licenta.Core/` | 1 |
+| Teste .NET | `Licenta.Tests/` | de la 1 |
 | Configurarea aplicației | `Licenta/appsettings.json` | 1 |
-| Pagini, view-model-uri, resurse de limbă | `Licenta/Views/`, `Licenta/ViewModels/`, `Licenta/Resources/` | 2 |
-| Server API, pornire, token | `ml/server/` | 3 |
-| Dataset, unealta Brush | `Licenta/Views/` și `ml/dataset/` | 4 |
+| Pagini și resurse de limbă | `Licenta/Views/`, `Licenta/Resources/` | 2 |
+| View-model-uri | `Licenta.Core/ViewModels/` | 2 |
+| Contractul API | `docs/api.md` | 3 |
+| Server API, joburi, token | `ml/server/` | 3 |
+| Pornirea serverului și clientul HTTP | `Licenta.Core/Ml/` | 3 |
 | Evaluarea datasetului | `ml/dataset_quality/` | 5 |
-| Antrenare și modele | `ml/training/`, `ml/models/` | 6 |
-| Inspecție, cameră | `Licenta/Services/` și `ml/inference/` | 7 |
+| Modele și antrenare | `ml/models/`, `ml/training/` | 6 |
+| Inferență | `ml/inference/` | 7 |
 | Re-antrenare, Champion / Challenger | `ml/retraining/` | 8 |
-| Teste | `Licenta.Tests/` și `ml/tests/` | de la 1 |
+| Teste Python | `ml/tests/` | de la 3 |
 
 ## Comenzi
 
-Build pe Windows:
-
-```bash
-dotnet build Licenta.slnx
-```
-
-Build în mediul cloud Linux (doar compilare):
-
-```bash
-EnableWindowsTargeting=true dotnet build Licenta.slnx
-```
-
-Verificarea pachetelor:
-
-```bash
-EnableWindowsTargeting=true dotnet list Licenta/Licenta.csproj package --vulnerable --include-transitive
-```
+Toate comenzile de build, test și verificare sunt în `CLAUDE.md`, secțiunea „Comenzi”.

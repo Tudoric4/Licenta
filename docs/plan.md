@@ -1,0 +1,394 @@
+# Planul proiectului, pas cu pas
+
+Acest fișier este specificația fiecărui pas. Este scris astfel încât o conversație nouă, care
+nu știe nimic despre proiect, să poată executa „fă pasul N” doar citind:
+`CLAUDE.md` → `memory.md` → secțiunea pasului de aici → skill-ul `harta-proiect`.
+
+Starea pașilor (făcut / nefăcut) **nu** stă aici, ci în `memory.md`. Dacă în timpul unui pas
+se ia o decizie diferită de ce scrie aici, se corectează și acest fișier în același commit.
+
+## Arhitectura, pe scurt
+
+```
+Licenta.slnx
+├─ Licenta/            aplicația WPF (net10.0-windows): ferestre, pagini, resurse, pornire
+├─ Licenta.Core/       bibliotecă fără WPF (net10.0): servicii, view-model-uri, acces la date
+├─ Licenta.Tests/      teste xUnit (net10.0): rulează și pe Linux
+├─ ml/                 serverul Python: API, dataset, antrenare, inferență
+├─ db/                 scripturi SQL versionate + scripturi de instalare
+├─ tools/              unelte pentru verificare în mediul cloud
+└─ docs/               plan, schemă, contract API, ghiduri
+```
+
+Decizii care se aplică la toți pașii:
+
+- **Tot ce nu depinde de WPF stă în `Licenta.Core`**, inclusiv view-model-urile. Motivul:
+  testele pot rula pe Linux doar pentru cod care nu are nevoie de Windows.
+- **Acces la date: `Microsoft.Data.SqlClient` + proceduri stocate, fără ORM.** Aplicația are
+  doar drept de EXECUTE pe schema `app`; nu are drepturi directe pe tabele.
+- **Scripturile SQL sunt migrări numerotate** (`db/migrations/001_….sql`, `002_….sql`).
+  Fiecare pas adaugă doar tabelele de care are nevoie. Tabela `dbo.SchemaVersion` ține
+  evidența; aplicația refuză să pornească dacă versiunea bazei de date nu se potrivește.
+- **Imaginile și modelele stau pe disc, metadatele în SQL.** Rădăcina datelor este
+  configurabilă (implicit `%ProgramData%\Licenta\data`), cu un folder per proiect.
+- **Aplicația vorbește cu serverul Python prin HTTP pe `127.0.0.1`**, port ales la pornire,
+  cu token trimis procesului prin variabilă de mediu, nu prin linia de comandă.
+- **Contractul API se scrie înaintea codului** (`docs/api.md`); modelele pydantic din Python
+  și DTO-urile din C# se scriu după el.
+- **Un singur job pe GPU la un moment dat** (8 GB VRAM): antrenarea și inspecția live nu
+  rulează simultan.
+- **Configurare:** `Licenta/appsettings.json` (în repo, fără secrete) plus
+  `appsettings.Local.json` (ignorat de git) pentru valorile de pe calculatorul local.
+- **Log:** fișiere rotative în `%LOCALAPPDATA%\Licenta\logs`, fără parole, hash-uri, token-uri.
+
+## Cum se împarte munca între modele
+
+| Model | Ce primește |
+|---|---|
+| Sesiunea principală | Proiectarea pasului, împărțirea în task-uri, integrarea, verificarea finală |
+| Opus | Contracte și interfețe, logica de securitate, pipeline-ul ML, review-ul independent de la final |
+| Sonnet | Implementarea modulelor deja specificate, pe fișiere care nu se suprapun |
+| Haiku | Cod repetitiv, resurse de limbă, documentație, căutări |
+
+Review-ul independent primește codul, nu concluziile. Constatările lui se verifică în cod
+înainte de a fi reparate sau raportate.
+
+## Ce se poate verifica și unde
+
+| Verificare | Mediul cloud (Linux) | Calculatorul utilizatorului (Windows) |
+|---|---|---|
+| Compilare .NET | da | da |
+| Teste `Licenta.Core` | da | da |
+| Scripturi SQL și proceduri, pe SQL Server Express real | da, în container (`tools/test-sql.sh`) | da |
+| Autentificare Windows la SQL Server | nu | da |
+| Pornirea interfeței WPF | nu | da |
+| Teste Python pe CPU, cu date mici | da | da |
+| Antrenare reală pe GPU, cameră live | nu | da |
+| Randarea diagramelor Mermaid | da (`tools/check-mermaid`) | — |
+
+Ce nu se poate verifica în mediul în care se lucrează se trece în `memory.md` la „de
+verificat pe Windows”, cu comenzile exacte.
+
+---
+
+## Pasul 0 — Fundația
+
+Făcut. Vezi `memory.md`.
+
+---
+
+## Pasul 1 — Bază de date, autentificare, roluri
+
+**Scop.** Login sigur și corect, cu rolurile Admin și Operator, pe o bază de date creată din
+scripturi aflate în repo. Se repară toate cele 11 probleme din review-ul din `memory.md`.
+
+**Baza de date existentă.** Utilizatorul a autorizat pe 2026-11-29 ștergerea și recrearea
+bazei `LicentaDb` de pe calculatorul lui (conținea doar tabela `Users`, iar scriptul ei s-a
+pierdut). Autorizarea acoperă doar acest pas. După ce baza conține date reale, nu se mai
+șterge fără o confirmare nouă.
+
+**Livrabile.**
+
+- `db/migrations/001_auth.sql`: `dbo.SchemaVersion`, `dbo.Users`, `dbo.LoginThrottle`,
+  `dbo.AuthAudit`, schema `app` cu procedurile de mai jos, rolul `licenta_app` cu EXECUTE pe
+  schema `app` și nimic altceva.
+- `db/setup.ps1`: creează baza și aplică migrările lipsă cu `sqlcmd`. Cu `-Reset` șterge
+  întâi baza existentă; cere confirmare tastată.
+- `db/tools/unlock-user.sql`: deblocare de urgență, rulată manual de administratorul bazei.
+- Proiectele `Licenta.Core` și `Licenta.Tests`, adăugate în `Licenta.slnx`.
+- `AuthService` mutat în `Licenta.Core`, rescris peste procedurile stocate.
+- `Licenta/appsettings.json` și încărcarea configurării.
+- Fereastră „Creare administrator” la prima pornire, când nu există niciun cont.
+- Sesiunea utilizatorului (`ISessionContext`): cine este autentificat și ce rol are.
+- Log în fișier și tratarea globală a excepțiilor.
+
+**Proiectarea autentificării.**
+
+- Parola se verifică în aplicație (SQL Server nu are BCrypt), pe fir de fundal.
+  `EnhancedHashPassword`, cost 12; la login se face re-hash dacă se schimbă costul.
+- Două proceduri:
+  `app.usp_Auth_Begin(@Username)` **numără încercarea înainte de verificare** și întoarce
+  hash-ul sau starea „blocat”; `app.usp_Auth_Complete(@AttemptId, @Success)` șterge contorul
+  la succes și scrie în jurnal. Numărarea înainte de verificare închide ocolirea limitei prin
+  cereri paralele.
+- Limita se ține în `dbo.LoginThrottle`, **pe numele tastat, indiferent dacă există contul**.
+  Astfel un cont real și unul inexistent se comportă identic și nu se poate afla ce conturi
+  există. Pentru cont inexistent se verifică tot un hash fals, ca timpul să fie același.
+- După 5 greșeli: pauză de 1 minut, care se dublează până la 15 minute. Greșelile expiră după
+  15 minute fără încercări. Nu există blocare permanentă, deci nimeni nu poate ține contul de
+  Admin blocat la nesfârșit.
+- Roluri: enum `Role { Admin, Operator }` și constrângere CHECK în tabel. Fără rol implicit.
+- Nume de utilizator: 3–50 caractere, respins dacă e mai lung (nu tăiat). După login se
+  folosește numele din baza de date, nu cel tastat.
+- Parolă: minim 10 caractere, maxim 128, diferită de numele de utilizator.
+- Crearea de conturi: doar de către un Admin autentificat; verificarea se face în serviciu și
+  în procedură. Excepție: primul Admin, creat de `app.usp_Users_CreateFirstAdmin`, care
+  reușește doar dacă tabela este goală.
+- Mesajele către utilizator sunt generice; detaliul excepției merge doar în log.
+- Conexiune: `Encrypt=True`. `TrustServerCertificate` vine din configurare (true doar pentru
+  SQL Express local).
+
+Limită de spus cinstit utilizatorului: pe calculatorul de dezvoltare contul lui Windows este
+administrator al SQL Server, deci restricția „doar EXECUTE” îl oprește pe un operator, nu pe
+el. Modelul se verifică în teste cu un cont de SQL fără drepturi.
+
+**Teste.**
+
+- Unitare: reguli de nume și parolă, calculul pauzei, maparea rezultatelor.
+- De integrare, pe SQL Server din container: login reușit, parolă greșită, cont inexistent,
+  blocare după 5 greșeli, expirarea greșelilor, 20 de încercări în paralel nu depășesc limita,
+  primul Admin se poate crea o singură dată, un cont cu rolul `licenta_app` nu poate face
+  SELECT sau UPDATE direct pe `dbo.Users`.
+
+**Gata când.** Build fără avertismente; toate testele trec în container; review independent
+fără constatări rămase; nicio problemă din cele 11 nu mai este prezentă.
+
+**De verificat pe Windows.** `db/setup.ps1 -Reset`, pornirea aplicației, crearea primului
+Admin, login corect și greșit, măsurarea timpului de login.
+
+---
+
+## Pasul 2 — Scheletul interfeței
+
+**Scop.** Fereastra principală cu navigare, pagini goale pentru toate zonele, roluri aplicate,
+două limbi.
+
+**Livrabile.**
+
+- Pachete: `WPF-UI`, `CommunityToolkit.Mvvm`, `Microsoft.Extensions.Hosting` (injectare de
+  dependențe). Versiuni fixate.
+- `Licenta/Views/`: Login (refăcut în stilul nou), Shell cu meniu lateral, Dashboard,
+  Projects, Dataset, Training, Inspection, History, Users, Settings.
+- `Licenta.Core/ViewModels/`: câte un view-model per pagină, fără tipuri WPF.
+- Navigare pe roluri: Operator vede Dashboard, Inspection, History, Settings. Admin vede tot.
+  Regula stă într-un singur loc (`NavigationPolicy`) și este testată.
+- Limbă: `Licenta/Resources/Strings.resx` (engleză) și `Strings.ro.resx`. Schimbarea din
+  Settings se aplică fără repornire și se păstrează per utilizator.
+- Pagina Users (doar Admin): listă, creare cont, dezactivare, resetare parolă, deblocare.
+- Logout și blocare automată după inactivitate (implicit 15 minute, configurabil).
+- Temă deschisă / închisă.
+- Toate textele din Pasul 1 scrise în cod se mută în resurse.
+
+**Teste.** `NavigationPolicy` pe ambele roluri; view-model-urile paginii Users; fiecare cheie
+din `Strings.resx` există și în `Strings.ro.resx`.
+
+**Gata când.** Niciun text vizibil nu mai este scris direct în XAML sau C#; build și teste
+curate.
+
+**De verificat pe Windows.** Navigarea cu ambele roluri, schimbarea limbii, blocarea la
+inactivitate, aspectul general.
+
+---
+
+## Pasul 3 — Serverul Python
+
+**Scop.** Aplicația pornește singură serverul ML, verifică GPU-ul și îl oprește la ieșire.
+
+**Livrabile.**
+
+- `docs/api.md`: contractul complet al API-ului pentru pașii 3–8, scris primul.
+- `ml/pyproject.toml` cu versiuni fixate; Python 3.11–3.13; `ml/requirements.lock`.
+- `ml/server/`: FastAPI + uvicorn, legat doar pe `127.0.0.1`.
+  Endpoint-uri la acest pas: `GET /health`, `GET /gpu` (nume, VRAM total și liber, CUDA),
+  `POST /shutdown`.
+- Autentificare: token aleatoriu de 256 biți generat de aplicație la fiecare pornire, primit
+  de server prin variabilă de mediu, verificat la fiecare cerere cu comparație în timp
+  constant. Fără token valid: 401.
+- Limite: dimensiune maximă a cererii; validarea oricărei căi primite (rămâne în rădăcina de
+  date).
+- Sistem de joburi (`POST` pornește, `GET /jobs/{id}` dă progresul, `DELETE` anulează), un
+  singur job pe GPU. Folosit de pașii 5, 6 și 8.
+- `Licenta.Core/Ml/MlServerHost`: pornește procesul, alege un port liber, așteaptă `/health`,
+  repornește la cădere, oprește tot arborele de procese la ieșire. Pe Windows procesul este
+  pus într-un Job Object, ca serverul să moară și dacă aplicația se închide forțat.
+- `Licenta.Core/Ml/MlClient`: client HTTP tipizat, cu timeout și anulare.
+- `ml/setup.ps1`: creează mediul virtual și instalează PyTorch cu CUDA.
+- Dashboard: starea serverului și a GPU-ului.
+
+**Teste.** Python: token lipsă sau greșit → 401; cale în afara rădăcinii → respinsă; job
+pornit, raportat, anulat. C#: `MlClient` pe un server fals; logica de repornire.
+
+**Gata când.** Testele Python trec pe CPU; build curat; review independent axat pe suprafața
+de atac a serverului.
+
+**De verificat pe Windows.** `ml/setup.ps1`, pornirea aplicației, GPU-ul apare în Dashboard,
+închiderea forțată a aplicației nu lasă procesul Python în urmă.
+
+---
+
+## Pasul 4 — Proiecte, dataset, unealta Brush
+
+**Scop.** Utilizatorul creează un proiect, adaugă poze bune, marchează defecte.
+
+**Livrabile.**
+
+- `db/migrations/`: `Projects`, `DefectTypes`, `Images`, `Annotations`.
+  `Images` ține: cale relativă, etichetă (OK / defect), sursă (fișier / cameră / feedback),
+  împărțire (antrenare / test), SHA-256, dimensiuni, cine și când.
+- Pagina Projects: creare, redenumire, arhivare; tipuri de defecte definite de utilizator.
+- Import: din fișiere sau folder, și captură din cameră (OpenCvSharp4). Se păstrează
+  originalul și o copie de lucru 512×512 obținută prin redimensionare cu păstrarea
+  proporțiilor și completare. Opțional, o zonă de interes (ROI) per proiect.
+- Unealta Brush: desen peste imagine pe un strat de mască, mărimea pensulei, radieră,
+  anulare / refacere, zoom și deplasare, alegerea tipului de defect. Masca se salvează ca PNG
+  cu un singur canal: 0 = fundal, k = al k-lea tip de defect.
+- **Setul fix de test:** la import, o parte din imagini (implicit 20%, stratificat pe
+  etichetă) este marcată „test” și blocată. Imaginile aproape identice merg împreună în
+  aceeași parte, ca să nu existe aceeași poză și în antrenare, și în test.
+- Validare la import: format real al fișierului, dimensiune maximă, nume de fișier curățat.
+
+Risc cunoscut, de discutat cu utilizatorul la acest pas: un defect foarte mic pe o poză mare
+poate dispărea la 512×512. Soluții posibile: ROI sau împărțirea imaginii în bucăți.
+
+**Teste.** Împărțirea antrenare / test este deterministă și stratificată; aproape-duplicatele
+rămân împreună; salvarea și reîncărcarea unei măști dă aceeași mască; fișiere invalide sunt
+respinse.
+
+**De verificat pe Windows.** Desenul cu Brush (fluență, anulare), captura din cameră, import
+de câteva sute de poze fără blocarea interfeței.
+
+---
+
+## Pasul 5 — Evaluarea datasetului
+
+**Scop.** Înainte de antrenare, aplicația spune dacă pozele sunt destule și bine făcute și ce
+anume lipsește. Cerință explicită a utilizatorului.
+
+**Livrabile.**
+
+- `ml/dataset_quality/`, cu patru grupe de verificări:
+  - *Cantitate:* poze OK, poze pe fiecare tip de defect, dezechilibru, mărimea setului de test.
+  - *Calitate:* neclaritate (varianța Laplacianului), sub / supraexpunere, rezoluție prea
+    mică sau inconsistentă, duplicate și aproape-duplicate, măști goale, minuscule sau
+    suspect de mari.
+  - *Diversitate:* cât de variate sunt pozele, măsurat în spațiul de trăsături al
+    backbone-ului folosit de PatchCore.
+  - *Estimare:* curbă de învățare pe 25 / 50 / 75 / 100% din date cu modelul cel mai ieftin
+    (PatchCore, cu validare încrucișată) și extrapolarea numărului de poze necesare pentru
+    ținta proiectului.
+- Rezultat: scor 0–100, verdict roșu / galben / verde, listă de recomandări concrete
+  („mai adaugă aproximativ 15 poze cu defectul «zgârietură»”), lista pozelor problematice.
+- Praguri implicite, configurabile per proiect: minim 100 poze OK, minim 30 pe fiecare tip de
+  defect, minim 300 în setul de test pentru ținta de 99% (regula celor trei: cu n poze și
+  zero greșeli se poate susține o rată de eroare de cel mult 3/n).
+- `db/migrations/`: `DatasetEvaluations`. Pagina Dataset arată raportul și istoricul.
+- Roșu blochează antrenarea. Galben o permite, cu avertisment înregistrat.
+
+**Teste.** Dataseturi sintetice construite special: prea puține poze, poze neclare, duplicate,
+măști goale, dezechilibru — fiecare trebuie prins și raportat cu recomandarea potrivită.
+
+**Gata când.** Fiecare verificare are un test care o declanșează și unul care nu.
+
+**De verificat pe Windows.** Rularea pe un dataset real; timpul de rulare pe GPU.
+
+---
+
+## Pasul 6 — Antrenarea inițială
+
+**Scop.** Din dataset rezultă modelul Champion v1, cu metrici măsurate cinstit.
+
+**Livrabile.**
+
+- `ml/models/`:
+  - **PatchCore** — implementare proprie, compactă, peste un backbone `timm` preantrenat,
+    antrenată doar pe poze OK.
+  - **SegFormer** — encoder preantrenat (varianta B0 sau B1), ajustat pentru segmentarea
+    tipurilor de defecte; vede contextul global.
+  - **U-Net++** — `segmentation_models_pytorch`, encoder ușor; vede detaliul local.
+  - **Meta-model** — regresie logistică peste scorurile celor trei (scor de anomalie,
+    probabilitate maximă și arie pe tip de defect), calibrată. Decide OK / DEFECT; tipul
+    defectului vine din segmentare.
+- `ml/training/`: antrenare pe rând, precizie mixtă, oprire timpurie, seed fix, anulare,
+  progres. **Predicții out-of-fold** (validare încrucișată în 5 părți) pentru meta-model.
+- Pragul de decizie se alege pe validare, pentru rata de defecte ratate cerută de proiect.
+- Evaluare **doar pe setul fix de test**: acuratețe, defecte ratate, rebuturi false, AUROC,
+  pe fiecare tip de defect, cu interval de încredere. „Peste 99%” se afișează doar dacă
+  limita de jos a intervalului o susține.
+- Ponderile se salvează ca `safetensors`; meta-modelul ca JSON (coeficienți), nu pickle.
+- `db/migrations/`: `Models` (versiune, stare champion / challenger / arhivat, metrici, căi,
+  SHA-256 al ponderilor), `TrainingRuns`.
+- Pagina Training: pornire, progres, anulare, raport final.
+
+**Validarea implementării.** PatchCore se rulează pe o categorie din setul public MVTec AD
+(folosit doar local, nu intră în repo). Dacă AUROC pe imagine iese sub 0,98, implementarea se
+consideră greșită și nu se merge mai departe.
+
+**Teste.** Pe CPU, cu imagini sintetice mici: fiecare model face un pas de antrenare și unul
+de inferență; nicio imagine de test nu ajunge în antrenare (test care verifică explicit);
+salvare și reîncărcare dau aceleași predicții.
+
+**De verificat pe Windows.** Antrenare completă pe GPU, consumul de VRAM, durata, metricile.
+
+---
+
+## Pasul 7 — Inspecția
+
+**Scop.** Operatorul inspectează poze dintr-un folder sau de la o cameră live și vede
+verdictul.
+
+**Livrabile.**
+
+- `ml/inference/`: modelul Champion al proiectului încărcat o dată în VRAM, încălzit;
+  endpoint de inferență pentru cale de fișier (folder) și pentru imagine trimisă în cerere
+  (cameră).
+- Pagina Inspection: alegerea sursei, verdict OK / DEFECT, tipul defectului, scor, overlay
+  peste imagine (desenat în WPF din masca primită), timp de răspuns.
+- Cameră: OpenCvSharp4, captură pe fir de fundal, cadrele vechi se aruncă dacă inferența
+  rămâne în urmă.
+- `db/migrations/`: `Inspections` (imagine, verdict, scoruri, versiunea modelului, utilizator,
+  moment).
+- Pagina History: filtre, detaliu, export CSV.
+
+**Teste.** Inferența pe o imagine sintetică dă aceeași ieșire ca la antrenare; folder cu
+fișiere invalide nu oprește lotul; istoricul se scrie o singură dată per imagine.
+
+**De verificat pe Windows.** Camera reală, timpul per imagine pe GPU, stabilitate la rulare
+îndelungată (memorie, VRAM).
+
+---
+
+## Pasul 8 — Feedback și re-antrenare automată
+
+**Scop.** Corecțiile operatorului îmbunătățesc modelul fără intervenție, dar fără riscul de a
+înlocui un model bun cu unul mai slab.
+
+**Livrabile.**
+
+- În Inspection: butoane OK / NOK pe fiecare rezultat și Brush rapid opțional.
+- `db/migrations/`: `FeedbackItems`. Imaginile confirmate intră **doar în antrenare**.
+- Prag N per proiect (implicit 50). Când se atinge, re-antrenarea este pusă în așteptare și
+  pornește când GPU-ul este liber (inspecția live oprită) sau la cererea unui Admin.
+- `ml/retraining/`: antrenează un Challenger, trece din nou prin evaluarea datasetului, îl
+  compară cu Championul pe același set fix de test.
+- Regula de promovare: Challengerul nu ratează mai multe defecte decât Championul **și** este
+  mai bun la scorul general. Altfel rămâne Championul. Rezultatul și raportul se scriu în SQL
+  în ambele cazuri.
+- Promovare: ponderile se înlocuiesc atomic, modelul se reîncarcă în VRAM, Championul vechi
+  se arhivează și poate fi readus de un Admin.
+- Extinderea setului de test este posibilă doar explicit, de către un Admin, și declanșează
+  reevaluarea Championului pe setul nou.
+
+**Teste.** Challenger mai slab nu este promovat; Challenger mai bun este; o imagine din
+feedback nu ajunge niciodată în test; promovare întreruptă la jumătate lasă Championul intact.
+
+**De verificat pe Windows.** Un ciclu complet: inspecție, feedback, re-antrenare, promovare.
+
+---
+
+## Pasul 9 — Finalizare
+
+**Scop.** Proiectul poate fi instalat, prezentat și predat.
+
+**Livrabile.**
+
+- Teste cap-coadă pe un dataset mic.
+- Trecere completă de securitate pe tot codul și verificarea tuturor dependențelor.
+- Măsurători de performanță reale: timp de login, timp per inspecție, durată de antrenare,
+  consum de VRAM.
+- `docs/instalare.md` (de la zero pe un calculator nou) și `docs/manual-utilizator.md`.
+- `docs/licenta/`: material pentru lucrarea scrisă — arhitectură, justificarea alegerilor,
+  rezultate, limite.
+- Build de release.
+
+**Gata când.** Un calculator curat poate fi adus în stare de funcționare urmând doar
+`docs/instalare.md`.

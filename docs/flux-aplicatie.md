@@ -10,7 +10,7 @@ odată cu codul. Față de schema inițială au fost adăugate două elemente, m
 
 ```mermaid
 flowchart TD
-    subgraph S0["0. Acces și inițializare aplicație (WPF + SQL Server)"]
+    subgraph S0["Etapa 0 — Acces și inițializare aplicație (WPF + SQL Server)"]
         A1["0.1 Ecran login<br/>(Admin / Operator)<br/>Verificare credențiale în SQL Server"]
         A2{"0.2 Autentificare<br/>validă?"}
         A3["0.3 Pornire automată server Python<br/>și încărcare GPU"]
@@ -25,7 +25,7 @@ flowchart TD
         A4 --> A5
     end
 
-    subgraph S1["1. Pregătire și antrenare inițială (rol: Admin)"]
+    subgraph S1["Etapa 1 — Pregătire și antrenare inițială (rol: Admin)"]
         B1["1.1 Încărcare produse bune (OK)"]
         B2["1.2 Adnotare defecte cu unealta Brush<br/>(mască la pixel + tip defect)"]
         B3[("1.3 Dataset propriu<br/>512×512, imagini + măști PNG")]
@@ -40,7 +40,7 @@ flowchart TD
         BX --> B1
     end
 
-    subgraph S2["2. Inspecție producție (rol: Operator / Admin)"]
+    subgraph S2["Etapa 2 — Inspecție producție (rol: Operator / Admin)"]
         C1["2.1 Sursă: folder (batch)<br/>sau cameră live (OpenCvSharp4)"]
         C2["2.2 Trimitere imagine"]
         subgraph ENS["2.3 Ansamblu hibrid activ (model Champion)"]
@@ -62,7 +62,7 @@ flowchart TD
         C4 --> C5
     end
 
-    subgraph S3["3. Feedback live și re-antrenare automată (Champion vs. Challenger)"]
+    subgraph S3["Etapa 3 — Feedback live și re-antrenare automată (Champion vs. Challenger)"]
         D1["3.1 Feedback operator pe linie<br/>butoane OK / NOK (+ Brush rapid opțional)"]
         D2[("3.2 Coadă imagini noi<br/>salvate în dataset + SQL")]
         D3{"3.3 S-au strâns<br/>N imagini noi?"}

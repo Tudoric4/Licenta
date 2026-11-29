@@ -13,15 +13,20 @@ un ansamblu de modele și inspectează produse, cu re-antrenare automată din fe
 1. Citește `memory.md` — spune exact la ce pas suntem, ce e gata și ce urmează.
 2. Pentru „unde e X” sau „ce fișier schimb pentru Y” folosește skill-ul `harta-proiect`
    (`.claude/skills/harta-proiect/SKILL.md`), nu recitit tot codul.
+3. Când utilizatorul spune „fă pasul N” (sau `/pas N`), urmează skill-ul `pas`
+   (`.claude/skills/pas/SKILL.md`). Specificația fiecărui pas este în `docs/plan.md`.
 
 ## Cum lucrăm
 
-- Se lucrează **pe pași**, în ordinea din `memory.md`. Nu începe pasul următor fără acordul
-  explicit al utilizatorului.
-- Un branch per pas: `pas-N-nume-scurt`. Fără pull request dacă nu e cerut.
+- Se lucrează **pe pași**, în ordinea din `memory.md`. Cererea „fă pasul N” este acordul
+  pentru pasul N și doar pentru el; nu începe pasul următor fără o cerere nouă.
+- Un branch per pas: `pas-N-nume-scurt`.
 - La finalul fiecărui pas, în această ordine: build, teste, review independent al codului
-  nou, actualizare `memory.md` și skill `harta-proiect`, commit, push, raport către utilizator
-  cu ce are de rulat el pe Windows.
+  nou, actualizare `memory.md` și skill `harta-proiect`, commit, aducerea lui `master` la
+  același commit (fast-forward), push pentru ambele, raport către utilizator.
+- **Commit și push se fac fără a mai întreba.** Utilizatorul a cerut explicit ca rezultatul
+  fiecărei etape să apară direct în repo, fără ca el să facă merge. Fără pull request dacă nu
+  e cerut. Nu se forțează niciodată un push și nu se rescrie istoria lui `master`.
 - Conversația cu utilizatorul este în română.
 - Cod, identificatori și comentarii noi: engleză. Textele din interfață stau doar în fișiere
   de resurse (engleză implicit, română selectabilă din setări), niciodată scrise direct în cod.
@@ -66,7 +71,7 @@ Pe Windows (mediul real al aplicației):
 dotnet build Licenta.slnx
 ```
 
-În mediul cloud Linux (doar compilare, aplicația nu poate fi pornită aici):
+În mediul cloud Linux, compilare și verificarea pachetelor:
 
 ```bash
 EnableWindowsTargeting=true dotnet build Licenta.slnx
@@ -76,9 +81,33 @@ EnableWindowsTargeting=true dotnet build Licenta.slnx
 EnableWindowsTargeting=true dotnet list Licenta/Licenta.csproj package --vulnerable --include-transitive
 ```
 
-## Limitele mediului cloud
+SQL Server Express de test, în container (pornește și Docker dacă e oprit):
 
-Linux, fără GPU, fără Windows, fără SQL Server. Aici se poate: compila partea .NET, rula
-testele Python pe CPU cu date mici. Nu se poate: porni interfața, rula SQL Server, antrena
-modelele reale. Acestea se verifică de către utilizator pe Windows, iar rezultatul se notează
-în `memory.md`. Nu se declară verificat ceva ce a fost doar compilat.
+```bash
+tools/test-sql.sh start
+```
+
+```bash
+eval "$(tools/test-sql.sh env)"
+```
+
+Verificarea unei diagrame Mermaid (o singură dată înainte: `npm ci` în `tools/check-mermaid`):
+
+```bash
+node tools/check-mermaid/check.js docs/flux-aplicatie.md
+```
+
+## Ce se poate verifica în mediul cloud
+
+Linux, fără GPU și fără Windows.
+
+- Se poate: compila partea .NET, rula testele din `Licenta.Tests`, rula scripturile SQL și
+  testele de integrare pe SQL Server Express real (în container), rula testele Python pe CPU
+  cu date mici, randa diagramele Mermaid.
+- Nu se poate: porni interfața WPF, folosi autentificarea Windows la SQL Server, antrena
+  modelele reale, folosi camera.
+
+Ce nu se poate verifica aici se verifică pe calculatorul utilizatorului și se notează în
+`memory.md`. Nu se declară verificat ceva ce a fost doar compilat.
+
+Dacă .NET SDK lipsește din container: `apt-get update && apt-get install -y dotnet-sdk-10.0`.

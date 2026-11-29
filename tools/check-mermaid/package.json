@@ -1,0 +1,8 @@
+{
+  "name": "check-mermaid",
+  "private": true,
+  "description": "Renders the Mermaid diagrams from a Markdown file to verify they are valid.",
+  "dependencies": {
+    "mermaid": "11.4.1"
+  }
+}
