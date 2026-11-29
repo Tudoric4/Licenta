@@ -30,7 +30,8 @@ public sealed class StorageOptionsValidator : IValidateOptions<StorageOptions>
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        if (string.IsNullOrWhiteSpace(options.DataRoot))
+        // Checked before expansion: on Windows the expansion silently cuts the text at a NUL.
+        if (string.IsNullOrWhiteSpace(options.DataRoot) || options.DataRoot.Contains('\0', StringComparison.Ordinal))
         {
             return ValidateOptionsResult.Fail(Failure);
         }

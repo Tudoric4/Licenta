@@ -1,0 +1,45 @@
+"""Uniform error bodies (docs/api.md, "Erori")."""
+
+from __future__ import annotations
+
+import json
+from typing import Final
+
+# Stable code -> (HTTP status, generic English message). Messages never contain received values.
+ERRORS: Final[dict[str, tuple[int, str]]] = {
+    "bad_host": (400, "Unexpected Host header."),
+    "unauthorized": (401, "Unauthorized."),
+    "not_found": (404, "The resource does not exist."),
+    "job_not_found": (404, "The job does not exist."),
+    "method_not_allowed": (405, "Method not allowed."),
+    "gpu_busy": (409, "Another job is already active."),
+    "payload_too_large": (413, "The request body is too large."),
+    "invalid_request": (422, "The request is invalid."),
+    "invalid_path": (422, "The path is not allowed."),
+    "unknown_job_kind": (422, "Unknown job kind."),
+    "internal_error": (500, "An unexpected error occurred."),
+    "shutting_down": (503, "The server is shutting down."),
+}
+
+
+class ApiError(Exception):
+    """Raised by endpoints; turned into the uniform error body by the app."""
+
+    def __init__(self, code: str) -> None:
+        if code not in ERRORS:
+            raise ValueError("unknown error code")
+        super().__init__(code)
+        self.code = code
+        self.status, self.message = ERRORS[code]
+
+
+def error_payload(code: str) -> dict[str, dict[str, str]]:
+    return {"error": {"code": code, "message": ERRORS[code][1]}}
+
+
+def error_body_bytes(code: str) -> bytes:
+    return json.dumps(error_payload(code), separators=(",", ":")).encode("utf-8")
+
+
+def status_of(code: str) -> int:
+    return ERRORS[code][0]

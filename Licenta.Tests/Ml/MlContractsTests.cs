@@ -327,6 +327,18 @@ public sealed class MlContractsTests
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(JobJson(state: text), MlJsonContext.Default.MlJob));
     }
 
+    [Theory]
+    [InlineData("1")]
+    [InlineData("99")]
+    [InlineData("\"1\"")]
+    [InlineData("null")]
+    public void A_state_that_is_a_number_is_rejected(string rawJsonValue)
+    {
+        string json = JobJson(state: "running").Replace("\"running\"", rawJsonValue, StringComparison.Ordinal);
+
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize(json, MlJsonContext.Default.MlJob));
+    }
+
     [Fact]
     public void Job_states_are_written_as_their_documented_strings()
     {

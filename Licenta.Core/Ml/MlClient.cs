@@ -94,9 +94,14 @@ public sealed class MlClient : IMlClient
         // The job is the reason the server keeps running; the lease is given up on every way out.
         using IMlServerLease lease = await _host.AcquireAsync(cancellationToken);
 
-        MlJob job = await StartJobAsync(kind, parameters, cancellationToken);
+        // Not cancellable once it is sent: a job created by a request that was abandoned half-way
+        // would keep the GPU busy with nobody knowing its id. The call is bounded by CallTimeout,
+        // and a cancellation that arrived meanwhile is honoured right below, by id.
+        cancellationToken.ThrowIfCancellationRequested();
+        MlJob job = await StartJobAsync(kind, parameters, CancellationToken.None);
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(job);
             while (!job.IsFinished)
             {
@@ -119,7 +124,7 @@ public sealed class MlClient : IMlClient
 
     /// <summary>What the server sends is checked like any other input before the application relies on it.</summary>
     private static MlJob Validated(MlJob job) =>
-        MlApi.IsValidJobId(job.Id) && double.IsFinite(job.Progress)
+        MlApi.IsValidJobId(job.Id) && double.IsFinite(job.Progress) && Enum.IsDefined(job.State)
             ? job with { Progress = Math.Clamp(job.Progress, 0d, 1d) }
             : throw new MlServerException(MlErrorKind.InvalidResponse);
 

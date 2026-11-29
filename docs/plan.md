@@ -14,7 +14,7 @@ Licenta.slnx
 ├─ Licenta/            aplicația WPF (net10.0-windows): ferestre, pagini, resurse, pornire
 ├─ Licenta.Core/       bibliotecă fără WPF (net10.0): servicii, view-model-uri, acces la date
 ├─ Licenta.Tests/      teste xUnit (net10.0): rulează și pe Linux
-├─ ml/                 serverul Python: API, dataset, antrenare, inferență
+├─ ml/                 serverul Python (pachetul licenta_ml): API, dataset, antrenare, inferență
 ├─ db/                 scripturi SQL versionate + scripturi de instalare
 ├─ tools/              unelte pentru verificare în mediul cloud
 └─ docs/               plan, schemă, contract API, ghiduri
@@ -36,8 +36,9 @@ Decizii care se aplică la toți pașii:
   evidența; aplicația refuză să pornească dacă versiunea bazei de date nu se potrivește.
 - **Imaginile și modelele stau pe disc, metadatele în SQL.** Rădăcina datelor este
   configurabilă (implicit `%ProgramData%\Licenta\data`), cu un folder per proiect.
-- **Aplicația vorbește cu serverul Python prin HTTP pe `127.0.0.1`**, port ales la pornire,
-  cu token trimis procesului prin variabilă de mediu, nu prin linia de comandă.
+- **Aplicația vorbește cu serverul Python prin HTTP pe `127.0.0.1`**, pe un port ales de
+  server la fiecare pornire, cu token trimis procesului prin variabilă de mediu, nu prin linia
+  de comandă.
 - **Serverul ML pornește la cerere** (antrenare, evaluare, inspecție) și se oprește singur după
   o perioadă fără activitate și la ieșirea din aplicație (detalii la Pasul 3).
 - **Contractul API se scrie înaintea codului** (`docs/api.md`); modelele pydantic din Python
@@ -254,8 +255,11 @@ CUDA: informațiile despre placă se citesc prin NVML (biblioteca de monitorizar
 **Livrabile.**
 
 - `docs/api.md`: contractul complet al API-ului pentru pașii 3–8, scris primul.
-- `ml/pyproject.toml` cu versiuni fixate; Python 3.11–3.13; `ml/requirements.lock`.
-- `ml/server/`: FastAPI + uvicorn, legat doar pe `127.0.0.1`.
+- `ml/pyproject.toml` cu versiuni fixate; Python 3.11–3.13; `ml/requirements.lock` (serverul
+  și testele) și `ml/requirements-torch.lock` (PyTorch cu CUDA), ambele cu hash-uri.
+- `ml/licenta_ml/server/`: FastAPI + uvicorn, legat doar pe `127.0.0.1`. Tot codul Python stă
+  într-un singur pachet, `licenta_ml`, instalat în mediul virtual; modulele pașilor următori
+  sunt subpachete ale lui (`licenta_ml/dataset_quality`, `licenta_ml/models` etc.).
   Endpoint-uri la acest pas: `GET /health`, `GET /gpu` (nume, VRAM total și liber, versiunea
   driverului și CUDA, prin NVML), `POST /shutdown`.
 - Autentificare: token aleatoriu de 256 biți generat de aplicație la fiecare pornire a
@@ -266,18 +270,28 @@ CUDA: informațiile despre placă se citesc prin NVML (biblioteca de monitorizar
 - Sistem de joburi (`POST` pornește, `GET /jobs/{id}` dă progresul, `DELETE` anulează), un
   singur job pe GPU. Folosit de pașii 5, 6 și 8.
 - `Licenta.Core/Ml/MlServerHost`: ciclul de viață de mai sus. Stări: oprit, pornește, pornit,
-  se oprește, eroare; schimbările de stare sunt anunțate (pentru Dashboard). Alege un port
-  liber, așteaptă `/health` cu timeout, oprește tot arborele de procese. Ceasul și pornirea
-  procesului sunt injectate, ca temporizatorul și repornirea să poată fi testate fără Python
-  și fără așteptare reală.
+  se oprește, eroare; schimbările de stare sunt anunțate (pentru Dashboard). Ceasul și pornirea
+  procesului (`IMlServerLauncher`) sunt injectate, ca temporizatorul și repornirea să poată fi
+  testate fără Python și fără așteptare reală.
+- `Licenta.Core/Ml/ProcessMlServerLauncher`: pornește procesul, așteaptă `/health` cu timeout,
+  oprește tot arborele de procese. **Portul îl alege serverul**, nu aplicația: îl leagă cu
+  folosire exclusivă și îl scrie pe ieșirea standard, de unde îl citește aplicația. Dacă
+  aplicația ar alege un port liber dinainte, alt proces l-ar putea ocupa până pornește
+  serverul și ar primi token-ul la prima cerere.
 - `Licenta.Core/Ml/MlClient`: client HTTP tipizat, cu timeout și anulare; cere serverul de la
   `MlServerHost` înaintea fiecărei operații.
 - `ml/setup.ps1`: creează mediul virtual și instalează PyTorch cu CUDA.
 - Dashboard: starea serverului (oprit / pornește / pornit / eroare) și ultimele informații
-  despre GPU, cu un buton „Verifică mediul ML” care pornește serverul, citește `/gpu` și apoi
-  îl lasă să se oprească singur după inactivitate. Dashboard-ul nu pornește serverul doar
-  pentru că a fost deschis.
-- `appsettings.json`: `Ml:IdleShutdownMinutes`, validat la pornire.
+  despre GPU, cu un buton „Verifică mediul ML” care pornește serverul, citește `/gpu`, rulează
+  jobul `environment_check` (PyTorch instalat? poate folosi placa?) și apoi lasă serverul să
+  se oprească singur după inactivitate. Dashboard-ul nu pornește serverul doar pentru că a
+  fost deschis.
+- `environment_check` este primul tip de job și singurul de la acest pas: prin el se verifică
+  rezultatul lui `ml/setup.ps1` și tot prin el sistemul de joburi este folosit cap-coadă.
+- `appsettings.json`: `Ml:IdleShutdownMinutes`, `Ml:StartupTimeoutSeconds`, `Ml:ServerDirectory`
+  (folderul `ml`, relativ la executabil; valoarea din repo este cea pentru rularea din
+  folderul de build) și `Storage:DataRoot` (rădăcina de date, transmisă serverului). Toate
+  sunt validate la pornire.
 
 **Teste.** Python: token lipsă sau greșit → 401; cale în afara rădăcinii → respinsă; job
 pornit, raportat, anulat; `/health` și `/gpu` nu importă PyTorch. C#: `MlClient` pe un server
@@ -337,7 +351,7 @@ anume lipsește. Cerință explicită a utilizatorului.
 
 **Livrabile.**
 
-- `ml/dataset_quality/`, cu patru grupe de verificări:
+- `ml/licenta_ml/dataset_quality/`, cu patru grupe de verificări:
   - *Cantitate:* poze OK, poze pe fiecare tip de defect, dezechilibru, mărimea setului de test.
   - *Calitate:* neclaritate (varianța Laplacianului), sub / supraexpunere, rezoluție prea
     mică sau inconsistentă, duplicate și aproape-duplicate, măști goale, minuscule sau
@@ -370,7 +384,7 @@ măști goale, dezechilibru — fiecare trebuie prins și raportat cu recomandar
 
 **Livrabile.**
 
-- `ml/models/`:
+- `ml/licenta_ml/models/`:
   - **PatchCore** — implementare proprie, compactă, peste un backbone `timm` preantrenat,
     antrenată doar pe poze OK.
   - **SegFormer** — encoder preantrenat (varianta B0 sau B1), ajustat pentru segmentarea
@@ -379,7 +393,7 @@ măști goale, dezechilibru — fiecare trebuie prins și raportat cu recomandar
   - **Meta-model** — regresie logistică peste scorurile celor trei (scor de anomalie,
     probabilitate maximă și arie pe tip de defect), calibrată. Decide OK / DEFECT; tipul
     defectului vine din segmentare.
-- `ml/training/`: antrenare pe rând, precizie mixtă, oprire timpurie, seed fix, anulare,
+- `ml/licenta_ml/training/`: antrenare pe rând, precizie mixtă, oprire timpurie, seed fix, anulare,
   progres. **Predicții out-of-fold** (validare încrucișată în 5 părți) pentru meta-model.
 - Pragul de decizie se alege pe validare, pentru rata de defecte ratate cerută de proiect.
 - Evaluare **doar pe setul fix de test**: acuratețe, defecte ratate, rebuturi false, AUROC,
@@ -409,7 +423,7 @@ verdictul.
 
 **Livrabile.**
 
-- `ml/inference/`: modelul Champion al proiectului încărcat o dată în VRAM, încălzit;
+- `ml/licenta_ml/inference/`: modelul Champion al proiectului încărcat o dată în VRAM, încălzit;
   endpoint de inferență pentru cale de fișier (folder) și pentru imagine trimisă în cerere
   (cameră).
 - Pagina Inspection: alegerea sursei, verdict OK / DEFECT, tipul defectului, scor, overlay
@@ -439,7 +453,7 @@ fișiere invalide nu oprește lotul; istoricul se scrie o singură dată per ima
 - `db/migrations/`: `FeedbackItems`. Imaginile confirmate intră **doar în antrenare**.
 - Prag N per proiect (implicit 50). Când se atinge, re-antrenarea este pusă în așteptare și
   pornește când GPU-ul este liber (inspecția live oprită) sau la cererea unui Admin.
-- `ml/retraining/`: antrenează un Challenger, trece din nou prin evaluarea datasetului, îl
+- `ml/licenta_ml/retraining/`: antrenează un Challenger, trece din nou prin evaluarea datasetului, îl
   compară cu Championul pe același set fix de test.
 - Regula de promovare: Challengerul nu ratează mai multe defecte decât Championul **și** este
   mai bun la scorul general. Altfel rămâne Championul. Rezultatul și raportul se scriu în SQL

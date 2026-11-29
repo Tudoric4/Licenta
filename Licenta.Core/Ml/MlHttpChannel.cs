@@ -82,6 +82,12 @@ public sealed class MlHttpChannel : IDisposable
                 throw await CreateFailureAsync(response, limited.Token).ConfigureAwait(false);
             }
 
+            if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+            {
+                // The contract answers in JSON only; anything else did not come from the server's own code.
+                throw new MlServerException(MlErrorKind.InvalidResponse);
+            }
+
             TResponse? body = await response.Content.ReadFromJsonAsync(responseType, limited.Token).ConfigureAwait(false);
             return body ?? throw new MlServerException(MlErrorKind.InvalidResponse);
         }

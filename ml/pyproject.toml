@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "licenta-ml"
+version = "0.3.0"
+description = "Local ML server of the Licenta visual inspection application."
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "fastapi==0.165.0",
+    "uvicorn==0.55.0",
+    "pydantic==2.14.4",
+    "nvidia-ml-py==13.615.71",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "httpx==0.29.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["licenta_ml*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+# Starlette 1.10 recommends httpx2 for its TestClient; httpx still works and is what is pinned.
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]

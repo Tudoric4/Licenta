@@ -61,7 +61,7 @@ public sealed record MlGpuInfo(
     int? TemperatureC,
     int? UtilizationPercent);
 
-[JsonConverter(typeof(JsonStringEnumConverter<MlJobState>))]
+[JsonConverter(typeof(MlJobStateConverter))]
 public enum MlJobState
 {
     [JsonStringEnumMemberName("queued")]
@@ -79,6 +79,12 @@ public enum MlJobState
     [JsonStringEnumMemberName("cancelled")]
     Cancelled,
 }
+
+/// <summary>
+/// Reads a job state only from one of the five names of the contract. The stock converter also
+/// accepts numbers, which would let an undefined state through as "not finished".
+/// </summary>
+internal sealed class MlJobStateConverter() : JsonStringEnumConverter<MlJobState>(namingPolicy: null, allowIntegerValues: false);
 
 /// <summary>Error of a failed job or of a refused request. Only <see cref="Code"/> is stable; the message is for the log.</summary>
 public sealed record MlError(string Code, string Message);

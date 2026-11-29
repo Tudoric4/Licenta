@@ -131,6 +131,20 @@ public sealed class MlHttpChannelTests : IDisposable
         Assert.Equal(new MlHealth("ok", 1, "0.3.0", 12.4, false, null), health);
     }
 
+    [Theory]
+    [InlineData("text/html")]
+    [InlineData("text/plain")]
+    [InlineData("application/octet-stream")]
+    public async Task A_200_answer_that_is_not_declared_as_json_is_an_invalid_response(string contentType)
+    {
+        // Valid JSON in the body, but the contract answers only as application/json.
+        _handler.Enqueue(HttpStatusCode.OK, HealthJson, contentType);
+
+        MlServerException ex = await FailureAsync();
+
+        Assert.Equal(MlErrorKind.InvalidResponse, ex.Kind);
+    }
+
     [Fact]
     public async Task The_request_goes_to_the_base_address_plus_the_relative_path()
     {

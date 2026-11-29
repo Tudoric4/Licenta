@@ -583,17 +583,50 @@ public sealed class MlClientTests : IDisposable
     }
 
     [Fact]
-    public async Task Cancelling_the_start_request_throws_and_gives_the_lease_back()
+    public async Task Cancelling_while_the_start_request_is_in_flight_still_cancels_the_job_the_server_created()
     {
-        _handler.EnqueueNever();
+        // The server answers the POST only after the caller has given up: the job exists, and
+        // without its id nobody could cancel it. RunJobAsync must wait for the id and cancel by it.
+        var answer = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _handler.Fallback = (request, _) => request.Method == HttpMethod.Post
+            ? answer.Task
+            : Task.FromResult(FakeMlHttpHandler.Json(HttpStatusCode.Accepted, JobJson("cancelled", "0")));
         using var cts = new CancellationTokenSource();
 
         Task<MlJob> run = _client.RunJobAsync(MlApi.EnvironmentCheckJob, null, null, cts.Token);
         await TestWait.UntilAsync(() => _handler.RequestCount == 1, "the start request");
         await cts.CancelAsync();
+        Assert.False(run.IsCompleted, "The start request must not be abandoned once it was sent.");
+        answer.SetResult(FakeMlHttpHandler.Json(HttpStatusCode.Accepted, JobJson("queued", "0")));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
 
+        Assert.Equal(["POST", "DELETE"], _handler.Requests.Select(r => r.Method.Method));
+        Assert.EndsWith("/jobs/" + Id, _handler.Requests[1].Uri.AbsolutePath, StringComparison.Ordinal);
+        AssertNoLeaseLeft();
+    }
+
+    [Fact]
+    public async Task A_token_cancelled_before_the_start_sends_nothing()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _client.RunJobAsync(MlApi.EnvironmentCheckJob, null, null, cts.Token));
+
+        Assert.Equal(0, _handler.RequestCount);
+        AssertNoLeaseLeft();
+    }
+
+    [Fact]
+    public async Task A_job_state_outside_the_contract_is_an_invalid_response_not_an_endless_poll()
+    {
+        // A number instead of one of the five names would otherwise read as "not finished" for ever.
+        Answer(HttpStatusCode.Accepted, JobJson("queued", "0").Replace("\"queued\"", "99", StringComparison.Ordinal));
+
+        var ex = await Assert.ThrowsAsync<MlServerException>(() => _client.StartJobAsync(MlApi.EnvironmentCheckJob));
+
+        Assert.Equal(MlErrorKind.InvalidResponse, ex.Kind);
         AssertNoLeaseLeft();
     }
 

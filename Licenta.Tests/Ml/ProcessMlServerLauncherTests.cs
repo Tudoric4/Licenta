@@ -80,7 +80,8 @@ public sealed class ProcessMlServerLauncherTests : IDisposable
     [InlineData("noise\nLICENTA_ML_READY port=80")]
     public void Anything_else_is_not_a_ready_line(string line)
     {
-        Assert.False(ProcessMlServerLauncher.TryParseReadyLine(line, out _));
+        Assert.False(ProcessMlServerLauncher.TryParseReadyLine(line, out int port));
+        Assert.Equal(0, port);
     }
 
     // ----- interpreter path

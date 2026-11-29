@@ -22,9 +22,10 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `Licenta.Core/` | Servicii, view-model-uri și acces la date, fără WPF (`net10.0`) |
 | `Licenta.Tests/` | Teste xUnit, unitare și de integrare |
 | `db/` | Migrări SQL, script de instalare, unelte pentru administratorul bazei |
-| `ml/` | Serverul Python de ML — gol până la Pasul 3 |
+| `ml/` | Serverul Python de ML: pachetul `licenta_ml`, testele lui, mediul virtual (`.venv`, ignorat de git) |
 | `docs/plan.md` | Specificația fiecărui pas și deciziile de arhitectură |
 | `docs/auth.md` | Proiectarea autentificării și contractul SQL ↔ C# |
+| `docs/api.md` | Contractul dintre aplicație și serverul ML: pornirea procesului, token, endpoint-uri, erori, joburi |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
 | `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
 | `tools/test-sql.ps1` | Pregătește o instanță LocalDB pentru testele de integrare pe Windows |
@@ -63,6 +64,31 @@ curent al oricărei proceduri din `app` se citește din 002, nu din 001.
 O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
 nou, `003_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
 
+## Serverul ML (`ml/`)
+
+Contractul este `docs/api.md`; orice schimbare de endpoint, cod de eroare sau variabilă de
+mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
+
+| Fișier | Rol |
+|---|---|
+| `pyproject.toml` | Pachetul `licenta-ml`: dependențele directe (versiuni exacte), configurarea pytest |
+| `requirements.lock` | Toate dependențele serverului și ale testelor, cu hash-uri (generat cu `pip-compile`) |
+| `requirements-torch.lock` | PyTorch cu CUDA pentru Windows și dependențele lui, cu hash-uri |
+| `setup.ps1` | Creează `ml\.venv` și instalează totul; `-SkipTorch`, `-Recreate` |
+| `README.md` | Instalare, rularea testelor, cum este pornit serverul |
+| `licenta_ml/server/main.py` | Punctul de intrare (`python -m licenta_ml.server`): setări, socketul pe `127.0.0.1`, linia `LICENTA_ML_READY`, uvicorn, coduri de ieșire |
+| `licenta_ml/server/config.py` | Citește și validează variabilele de mediu; scoate token-ul din mediu |
+| `licenta_ml/server/security.py` | Filtrul aplicat fiecărei cereri: token (timp constant), antetul `Host`, limita de corp |
+| `licenta_ml/server/app.py` | `create_app`: rutele și transformarea oricărei erori în corpul uniform |
+| `licenta_ml/server/errors.py` | Tabelul codurilor de eroare (cod → stare HTTP și mesaj generic) |
+| `licenta_ml/server/schemas.py` | Modelele pydantic ale cererilor și răspunsurilor |
+| `licenta_ml/server/gpu.py` | `/gpu`: citirea plăcii prin NVML, fără PyTorch |
+| `licenta_ml/server/jobs.py` | `JobManager`: un singur job activ, progres, anulare, ultimele 20 păstrate |
+| `licenta_ml/server/job_kinds.py` | Tipurile de joburi înregistrate; acum doar `environment_check` |
+| `licenta_ml/server/lifecycle.py` | Oprirea ordonată (`/shutdown`, semnale) și urmărirea intrării standard (aplicația a dispărut) |
+| `licenta_ml/server/paths.py` | `resolve_in_root`: validarea căilor relative la rădăcina de date |
+| `tests/` | Teste pytest: securitate, `/health` și `/gpu`, joburi, căi, setări, procesul real pornit ca de aplicație, „fără import de torch” |
+
 ## Servicii și view-model-uri (`Licenta.Core/`)
 
 | Fișier | Rol |
@@ -85,7 +111,8 @@ nou, `003_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește 
 | `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii, deconectarea |
 | `ViewModels/UsersViewModel.cs` | Pagina Users |
 | `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii |
-| `ViewModels/PlaceholderPages.cs` | View-model-urile paginilor încă goale: Dashboard, Projects, Dataset, Training, Inspection, History |
+| `ViewModels/DashboardViewModel.cs` | Pagina Dashboard: starea serverului ML și verificarea mediului ML (placa grafică prin NVML, PyTorch prin jobul `environment_check`) |
+| `ViewModels/PlaceholderPages.cs` | View-model-urile paginilor încă goale: Projects, Dataset, Training, Inspection, History. Training și Inspection pornesc serverul ML din timp (`Prestart`) |
 | `ViewModels/Common.cs` | `PageViewModel` (baza paginilor), `Choice<T>`, mesajul comun de „prea multe încercări” |
 | `Data/IAuthRepository.cs`, `Data/SqlAuthRepository.cs` | Apelurile către procedurile din migrarea 001; singurul loc cu `SqlClient` |
 | `Data/IUserAdminRepository.cs`, `Data/SqlAuthRepository.Admin.cs` | Apelurile către procedurile din migrarea 002 |
@@ -95,8 +122,18 @@ nou, `003_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește 
 | `Security/IPasswordHasher.cs`, `Security/BCryptPasswordHasher.cs` | BCrypt pe fir de fundal |
 | `Security/BcryptCost.cs` | Costul BCrypt acceptat (10–16) |
 | `App/IAppStateService.cs`, `App/AppStateService.cs` | Starea bazei la pornire; `SchemaInfo.ExpectedVersion` |
+| `Ml/IMlServerHost.cs` | Contractele serverului ML în C#: stările (`MlServerState`), „motivul” (`IMlServerLease`), `IMlServerHost`, și ce pornește efectiv un proces (`IMlServerLauncher`, `IMlServerProcess`) |
+| `Ml/MlServerHost.cs` | **Ciclul de viață al serverului ML**: pornire la cerere, numărarea motivelor, temporizatorul de inactivitate, repornirea la cădere și limita ei, oprirea la ieșire |
+| `Ml/ProcessMlServerLauncher.cs` | Pornește procesul Python: token nou, variabile de mediu, citirea portului de pe ieșirea standard, primul `/health`, oprirea arborelui de procese; `BoundedLineReader` |
+| `Ml/WindowsJobObject.cs` | Job Object-ul care oprește serverul odată cu aplicația, oricum s-ar închide ea |
+| `Ml/MlHttpChannel.cs` | Singurul loc care trimite HTTP către server: antetul cu token, limite de timp și de mărime, erorile → `MlServerException` |
+| `Ml/MlClient.cs` | `IMlClient`: câte o metodă per endpoint; `RunJobAsync` pornește un job și îl urmărește până la capăt |
+| `Ml/MlContracts.cs` | Tipurile din `docs/api.md` (`MlHealth`, `MlGpuInfo`, `MlJob`, `MlEnvironmentReport`) și serializarea lor JSON |
+| `Ml/MlServerException.cs` | `MlErrorKind` și excepția care ajunge la view-model-uri |
+| `Ml/MlOptions.cs` | Secțiunea `Ml` din configurare (minute până la oprire, folderul serverului, timp maxim de pornire) și validarea ei |
+| `Storage/StorageOptions.cs` | Secțiunea `Storage` din configurare: rădăcina de date și validarea ei |
 | `Logging/CoreLog.cs` | Toate mesajele de log din Core |
-| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
+| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii), `AddLicentaMl` (serverul ML, singleton) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
 
 ## Aplicația WPF (`Licenta/`)
 
@@ -110,17 +147,19 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Services/AppearanceService.cs` | Aplică limba și tema în toată aplicația |
 | `Services/Localizer.cs` | Textele pentru view-model-uri (`ILocalizer`) |
 | `Services/DialogService.cs` | Dialogurile de confirmare din fereastra principală |
+| `Services/MlServerShutdown.cs` | Oprește serverul ML când se oprește hostul aplicației |
 | `Views/LoginWindow.xaml` | Login |
 | `Views/FirstAdminWindow.xaml` | Crearea primului administrator |
 | `Views/ShellWindow.xaml`, `.xaml.cs` | Fereastra principală: bara de titlu cu utilizatorul, meniul lateral, ecranul de blocare; legătura dintre pagini și `AppPage` (`PageMap`) |
-| `Views/DashboardPage.xaml` … `Views/HistoryPage.xaml` | Paginile încă goale |
+| `Views/DashboardPage.xaml` | Pagina Dashboard: cardul „Mediul ML” |
+| `Views/ProjectsPage.xaml` … `Views/HistoryPage.xaml` | Paginile încă goale |
 | `Views/UsersPage.xaml`, `Views/SettingsPage.xaml` | Paginile Users și Settings |
 | `Views/MessageWindow.xaml` | Mesajele de la pornire și de eroare neașteptată (primește doar chei de resurse) |
 | `Views/MessageBar.cs` | Bara de mesaj din pagini, vizibilă și pentru cititoarele de ecran |
 | `Views/Converters.cs` | Convertoarele folosite în XAML |
 | `Resources/Strings.resx`, `Strings.ro.resx` | Textele din interfață, engleză și română |
 | `Resources/Texts.cs`, `Resources/LocExtension.cs` | `Texts.Get("Cheie")` în C#, `{loc:Loc Cheie}` în XAML; limba curentă |
-| `appsettings.json` | Configurarea: connection string, limbă, temă, minute până la blocare |
+| `appsettings.json` | Configurarea: connection string, limbă, temă, minute până la blocare, serverul ML (`Ml`), rădăcina de date (`Storage`) |
 | `Licenta.csproj` | Pachetele proiectului (fără versiuni; ele sunt în `Directory.Packages.props`) |
 | `AssemblyInfo.cs` | Tema WPF și limba neutră a resurselor |
 
@@ -143,8 +182,12 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Integration/UserAdminIntegrationTests.cs` | Procedurile din migrarea 002 pe SQL Server real, inclusiv doi administratori care se dezactivează simultan |
 | `Integration/UserAdminHardeningIntegrationTests.cs` | Constatările review-ului: interblocări, apeluri într-o tranzacție a apelantului, deblocarea propriului cont |
 | `Integration/SqlTestDatabase.cs` | Baza de test, contul cu drepturi minime, atributele `SqlFact` / `SqlTheory` |
+| `Integration/MlServerIntegrationTests.cs` | Partea C# cu serverul Python real (pornire la cerere, token, job, oprire la inactivitate); rulează doar cu `LICENTA_TEST_ML` setat; atributul `MlFact` |
+| `Ml/MlServerHostTests.cs` | Ciclul de viață al serverului ML, cu lansator și ceas false |
+| `Ml/` (restul) | Clientul și canalul HTTP pe un server fals, contractele JSON, opțiunile, lansatorul (fără proces), înregistrarea serviciilor |
+| `Storage/StorageOptionsTests.cs` | Validarea rădăcinii de date |
 | `Integration/CapturingAuthRepository.cs` | Reține ce trimite clientul, pentru testul cu planurile |
-| `Fakes/` | Servicii, depozite, localizator, navigator și ceas false |
+| `Fakes/` | Servicii, depozite, localizator, navigator și ceas false; pentru ML: `FakeMlServerHost`, `FakeMlClient`, `FakeMlServerLauncher` (cu `FakeMlServerProcess`) |
 
 ## Vreau să schimb… → merg la…
 
@@ -160,6 +203,18 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Blocarea la inactivitate | Durata: `Ui:AutoLockMinutes` în `appsettings.json` (1–60). Logica: `ShellViewModel` (`LockIfIdle`, `UnlockAsync`, `RunWatchAsync`). Ce se consideră activitate: `OnPreProcessInput` din `Views/ShellWindow.xaml.cs` |
 | Cât de des se verifică sesiunea pe server | `ShellViewModel.WatchInterval` și `SessionCheckEveryTicks` |
 | Ce face login-ul, logout-ul, crearea de conturi | `Licenta.Core/Auth/AuthService.cs` |
+| După câte minute fără activitate se oprește serverul ML | `Ml:IdleShutdownMinutes` în `appsettings.json` (1–120) |
+| Unde este căutat serverul ML (folderul cu `.venv`) | `Ml:ServerDirectory` în `appsettings.json`; relativ la executabil |
+| Cât poate dura pornirea serverului ML | `Ml:StartupTimeoutSeconds` (5–300) |
+| Unde stau imaginile și modelele pe disc | `Storage:DataRoot` în `appsettings.json` |
+| Când pornește, când se oprește și când este repornit serverul ML | `Licenta.Core/Ml/MlServerHost.cs`; limita de căderi: `MaxFailuresInWindow`, `FailureWindow` |
+| Cum este pornit procesul Python (argumente, variabile de mediu, token) | `Licenta.Core/Ml/ProcessMlServerLauncher.cs` și `ml/licenta_ml/server/config.py`; întâi `docs/api.md` |
+| Un endpoint nou al serverului ML | `docs/api.md`, apoi `ml/licenta_ml/server/app.py` și `schemas.py`, apoi `Ml/MlContracts.cs` (tipul și `MlJsonContext`) și `Ml/MlClient.cs` |
+| Un tip nou de job | `docs/api.md`, apoi o funcție și un model de parametri înregistrate în `ml/licenta_ml/server/job_kinds.py`; din C# se pornește cu `IMlClient.RunJobAsync` |
+| Un cod de eroare nou al serverului ML | `docs/api.md`, `ml/licenta_ml/server/errors.py`, maparea din `MlHttpChannel.CreateFailureAsync`; mesajul pentru utilizator: `TextKeys.ForMlError` |
+| Ce pagini pornesc serverul ML din timp | `OnNavigatedToAsync` din view-model-ul paginii (`ViewModels/PlaceholderPages.cs`): apel `IMlServerHost.Prestart()` |
+| Ce arată și ce verifică Dashboard-ul | `Licenta.Core/ViewModels/DashboardViewModel.cs`; aspectul în `Licenta/Views/DashboardPage.xaml` |
+| O dependență Python | `ml/pyproject.toml` (versiune exactă), apoi regenerarea `ml/requirements.lock` cu `pip-compile --generate-hashes` și `pip-audit` |
 | Un rol nou | `Auth/Role.cs`, `Auth/RoleNames.cs`, constrângerea `CK_Users_Role` și verificările de rol din proceduri |
 | Connection string-ul | `Licenta/appsettings.json`; local, `appsettings.Local.json` lângă executabil (ignorat de git) |
 | Ce conexiuni sunt acceptate | `Licenta.Core/Data/DatabaseOptionsValidator.cs` |
@@ -186,14 +241,10 @@ Orientativ, ca fișierele noi să ajungă de la început la locul lor; detaliile
 
 | Zonă | Loc planificat | Pas |
 |---|---|---|
-| Contractul API | `docs/api.md` | 3 |
-| Server API, joburi, token | `ml/server/` | 3 |
-| Pornirea serverului și clientul HTTP | `Licenta.Core/Ml/` | 3 |
-| Evaluarea datasetului | `ml/dataset_quality/` | 5 |
-| Modele și antrenare | `ml/models/`, `ml/training/` | 6 |
-| Inferență | `ml/inference/` | 7 |
-| Re-antrenare, Champion / Challenger | `ml/retraining/` | 8 |
-| Teste Python | `ml/tests/` | de la 3 |
+| Evaluarea datasetului | `ml/licenta_ml/dataset_quality/` | 5 |
+| Modele și antrenare | `ml/licenta_ml/models/`, `ml/licenta_ml/training/` | 6 |
+| Inferență | `ml/licenta_ml/inference/` | 7 |
+| Re-antrenare, Champion / Challenger | `ml/licenta_ml/retraining/` | 8 |
 
 ## Comenzi
 

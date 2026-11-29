@@ -209,8 +209,10 @@ public sealed class MlServerHost : IMlServerHost, IAsyncDisposable, IDisposable
                 return _startTask ??= RestartAfterStopAsync(_stopTask!);
 
             default:
-                statusChanged = true;
-                return BeginStartLocked();
+                MlServerStatus before = _status;
+                Task<MlServerConnection> start = BeginStartLocked();
+                statusChanged = _status != before;
+                return start;
         }
     }
 

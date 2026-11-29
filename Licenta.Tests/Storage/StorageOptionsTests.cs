@@ -79,6 +79,16 @@ public sealed class StorageOptionsTests
     }
 
     [Fact]
+    public void A_nul_character_is_rejected_instead_of_cutting_the_path()
+    {
+        // On Windows the expansion of environment variables stops at a NUL: without the check
+        // the text after it would be dropped silently and a different folder would be accepted.
+        string path = Path.Combine(Path.GetTempPath(), "licenta-data") + "\0" + Path.DirectorySeparatorChar + "elsewhere";
+
+        Assert.True(_validator.Validate(null, new StorageOptions { DataRoot = path }).Failed);
+    }
+
+    [Fact]
     public void An_absolute_sub_folder_is_accepted()
     {
         string path = Path.Combine(Path.GetTempPath(), "licenta-data");

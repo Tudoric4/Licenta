@@ -138,10 +138,16 @@ public sealed class ProcessMlServerLauncher : IMlServerLauncher, IDisposable
         }
 
         ReadOnlySpan<char> digits = line.AsSpan(ReadyPrefix.Length);
-        return digits.Length is > 0 and <= 5
+        if (digits.Length is > 0 and <= 5
             && digits.IndexOfAnyExceptInRange('0', '9') < 0
-            && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out port)
-            && port is > 0 and <= 65535;
+            && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed)
+            && parsed is > 0 and <= 65535)
+        {
+            port = parsed;
+            return true;
+        }
+
+        return false;
     }
 
     private Process StartProcess(string python, string token)

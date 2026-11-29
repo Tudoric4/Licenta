@@ -115,6 +115,26 @@ Server Express). Comanda setează și `LICENTA_TEST_SQL` în fereastra curentă 
 . .\tools\test-sql.ps1 start
 ```
 
+Mediul Python al serverului ML pe Windows (`ml\.venv`; cu `-SkipTorch` fără PyTorch, rapid):
+
+```powershell
+.\ml\setup.ps1
+```
+
+Testele Python, din folderul `ml` (pe Linux: `.venv/bin/python`; instalarea este în `ml/README.md`):
+
+```bash
+.venv/Scripts/python -I -m pytest
+```
+
+Testele C# care pornesc serverul Python real rulează doar când `LICENTA_TEST_ML` conține calea
+folderului `ml` cu mediul instalat; altfel apar ca „skipped”. Un pas care atinge serverul ML
+sau `Licenta.Core/Ml` nu este verificat până când ele nu au rulat efectiv:
+
+```powershell
+$env:LICENTA_TEST_ML = (Resolve-Path .\ml).Path
+```
+
 Verificarea unei diagrame Mermaid (o singură dată înainte: `npm ci` în `tools/check-mermaid`):
 
 ```bash
