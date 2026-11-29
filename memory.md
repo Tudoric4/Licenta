@@ -24,6 +24,48 @@ este în skill-ul `pas`, specificația în `docs/plan.md`).
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
 
+## Pasul 3 — în lucru: unde am rămas (2026-11-30)
+
+Branch `pas-3-server-python`, împins pe GitHub, **neadus în `master`**. Sesiunea s-a oprit la
+limita de utilizare, după review-ul independent și după reparațiile lui din cod.
+
+Făcut și verificat pe Windows:
+
+- `docs/api.md` (contractul), serverul Python `ml/licenta_ml/server` (token, antet `Host`,
+  limită de corp, `/health`, `/gpu` prin NVML, `/shutdown`, joburi, `environment_check`),
+  `ml/setup.ps1` rulat complet (PyTorch 2.15.0+cu132, `cuda available: True`).
+- `Licenta.Core/Ml` (`MlServerHost`, `ProcessMlServerLauncher`, `MlHttpChannel`, `MlClient`),
+  Dashboard cu „Verifică mediul ML”, pornire din timp pe Training și Inspection.
+- Teste: C# 1024 trec, 53 sărite (doar cele SQL, pentru că `LICENTA_TEST_SQL` nu era setat),
+  inclusiv 4 care pornesc serverul Python real (`LICENTA_TEST_ML`); Python 212 trec, 5 sărite
+  (4 de legături simbolice, fără drept pe acest cont; una care cere lipsa PyTorch).
+- Aplicația pornită pe baza de probă `LicentaVerify`: fără proces Python după login; verificarea
+  arată RTX 4060 și PyTorch; după un minut de inactivitate procesul dispare și VRAM-ul revine;
+  închiderea forțată și cea normală nu lasă procese; cădere cu și fără „motiv”; anulare; română;
+  mesajul pentru mediu neinstalat.
+- Măsurat: pornire la cald 0,6–0,7 s (la rece, după repornirea calculatorului: nemăsurat);
+  doar serverul circa 47–84 MB RAM, 0 VRAM; cu PyTorch încărcat circa 550 MB RAM, 0 VRAM; cu
+  context CUDA circa 680–780 MB RAM și circa 100 MiB VRAM.
+- Review independent: nimic critic. Reparat: conexiunile fără cerere completă sunt închise după
+  5 s și orice cerere refuzată își pierde conexiunea; un job care nu mai poate fi urmărit este
+  anulat; liniile de log venite de la server sunt limitate; testul Python instabil.
+
+**Rămas de făcut pentru închiderea pasului:**
+
+1. `docs/api.md`: secțiune „Limite cunoscute” (un alt utilizator local poate ține serverul
+   ocupat deschizând mereu conexiuni noi; clientul nu autentifică serverul), erorile `400` /
+   `503` text simplu date de uvicorn înaintea filtrului, exemplele cu `cu132` / `13.2`,
+   precizarea că lansatorul mediului virtual păstrează token-ul în mediul lui.
+2. `docs/plan.md`, Pasul 4: rădăcina de date din `%ProgramData%` poate fi creată și scrisă de
+   orice cont Windows; trebuie creată cu drepturi restrânse și verificat proprietarul
+   (constatare medie a review-ului, de rezolvat înainte de primul fișier scris acolo).
+3. `ml/setup.ps1`: actualizarea `pip` nu este verificată prin hash (singura descărcare așa).
+4. Rulat toată suita și cu `LICENTA_TEST_SQL` (LocalDB), apoi din nou testele Python.
+5. Restul acestui fișier (decizii, „Ce urmează: Pasul 4”), apoi `master` adus la zi și push.
+6. Curățenie: baza de probă `LicentaVerify` de pe `localhost\SQLEXPRESS`, fișierul
+   `Licenta\bin\Debug\net10.0-windows\appsettings.Local.json` (arată spre un folder gol),
+   worktree-urile din `.claude/worktrees` și branch-urile locale `worktree-agent-*`.
+
 ## Ce s-a făcut la Pasul 2
 
 Branch `pas-2-schelet-interfata`, adus în `master`. Lucrat într-o sesiune pornită direct pe

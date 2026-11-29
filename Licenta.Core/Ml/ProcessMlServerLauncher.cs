@@ -37,6 +37,11 @@ public sealed class ProcessMlServerLauncher : IMlServerLauncher, IDisposable
     private const int TokenBytes = 32;
     private const int MaxLineLength = 1024;
 
+    /// <summary>Lines of server output that reach the log within one <see cref="OutputWindow"/>.</summary>
+    private const int MaxOutputLinesPerWindow = 200;
+
+    private static readonly TimeSpan OutputWindow = TimeSpan.FromMinutes(1);
+
     private static readonly TimeSpan HealthTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ShutdownCallTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan KillWait = TimeSpan.FromSeconds(5);
@@ -239,6 +244,7 @@ public sealed class ProcessMlServerLauncher : IMlServerLauncher, IDisposable
         private readonly TaskCompletionSource<int> _port = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Task _stdoutPump;
         private readonly Task _stderrPump;
+        private readonly OutputThrottle _output = new(MaxOutputLinesPerWindow, OutputWindow, Stopwatch.Frequency);
         private MlServerConnection? _connection;
         private int _disposed;
 
@@ -408,15 +414,35 @@ public sealed class ProcessMlServerLauncher : IMlServerLauncher, IDisposable
                 var reader = new BoundedLineReader(Process.StandardError, MaxLineLength);
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
-                    if (line.Length > 0 && _logger.IsEnabled(LogLevel.Information))
+                    if (line.Length == 0 || !_logger.IsEnabled(LogLevel.Information))
                     {
-                        _logger.MlServerOutput(Clean(line));
+                        continue;
+                    }
+
+                    // Requests without the token also make the server write lines: what reaches
+                    // the log of the application is bounded, whatever is sent to the port.
+                    if (_output.TryAccept(Stopwatch.GetTimestamp(), out int droppedBefore))
+                    {
+                        if (droppedBefore > 0)
+                        {
+                            _logger.MlServerOutputDropped(droppedBefore);
+                        }
+
+                        string text = Clean(line);
+                        _logger.MlServerOutput(text);
                     }
                 }
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
             {
                 // The pipe broke: the process is gone.
+            }
+            finally
+            {
+                if (_output.Dropped > 0)
+                {
+                    _logger.MlServerOutputDropped(_output.Dropped);
+                }
             }
         }
 
@@ -435,6 +461,45 @@ public sealed class ProcessMlServerLauncher : IMlServerLauncher, IDisposable
                 }
             });
         }
+    }
+}
+
+/// <summary>
+/// Lets through at most a fixed number of items per time window and counts the rest. Timestamps
+/// are passed in (ticks of any monotonic clock), so the limit can be tested without waiting.
+/// </summary>
+internal sealed class OutputThrottle(int maxPerWindow, TimeSpan window, long ticksPerSecond)
+{
+    private readonly long _windowTicks = (long)(window.TotalSeconds * ticksPerSecond);
+    private long _windowStart = long.MinValue;
+    private int _accepted;
+
+    /// <summary>Items refused since the last accepted one.</summary>
+    public int Dropped { get; private set; }
+
+    /// <summary>
+    /// True when the item may pass; <paramref name="droppedBefore"/> then says how many were
+    /// refused since the previous accepted one, so the gap can be reported once.
+    /// </summary>
+    public bool TryAccept(long timestamp, out int droppedBefore)
+    {
+        droppedBefore = 0;
+        if (_windowStart == long.MinValue || timestamp - _windowStart >= _windowTicks)
+        {
+            _windowStart = timestamp;
+            _accepted = 0;
+        }
+
+        if (_accepted >= maxPerWindow)
+        {
+            Dropped++;
+            return false;
+        }
+
+        _accepted++;
+        droppedBefore = Dropped;
+        Dropped = 0;
+        return true;
     }
 }
 

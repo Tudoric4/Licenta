@@ -67,11 +67,13 @@ class SecurityMiddleware:
             return
 
         headers: list[tuple[bytes, bytes]] = scope.get("headers", [])
+        # A refused request also ends its connection: whoever has no token cannot keep one of
+        # the server's connection slots, not even by leaving a request body unfinished.
         if not self._authorized(headers):
-            await send_error(send, "unauthorized")
+            await send_error(send, "unauthorized", close=True)
             return
         if not self._host_ok(headers):
-            await send_error(send, "bad_host")
+            await send_error(send, "bad_host", close=True)
             return
 
         content_length = _single_header(headers, b"content-length")

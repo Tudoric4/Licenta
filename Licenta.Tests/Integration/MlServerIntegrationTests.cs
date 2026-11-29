@@ -144,7 +144,7 @@ public sealed class MlServerIntegrationTests : IDisposable
     }
 
     [MlFact]
-    public async Task Each_process_gets_a_new_port_and_the_idle_shutdown_stops_the_real_process()
+    public async Task Each_process_gets_a_new_token_and_the_idle_shutdown_stops_the_real_process()
     {
         var clock = new ManualTimeProvider();
         await using ServiceProvider services = BuildServices(clock);
@@ -152,9 +152,11 @@ public sealed class MlServerIntegrationTests : IDisposable
         using var limit = new CancellationTokenSource(Limit);
 
         Uri first;
+        string firstToken;
         using (IMlServerLease lease = await host.AcquireAsync(limit.Token))
         {
             first = lease.Connection.BaseAddress;
+            firstToken = lease.Connection.Token;
         }
 
         // Nothing holds the server any more: the idle period ends, the process must go away.
@@ -165,7 +167,18 @@ public sealed class MlServerIntegrationTests : IDisposable
         using (IMlServerLease lease = await host.AcquireAsync(limit.Token))
         {
             Assert.Equal(MlServerState.Running, host.Status.State);
-            Assert.NotEqual(first, lease.Connection.BaseAddress);
+
+            // The port may be handed out again by the system; the token never repeats.
+            Assert.Equal(64, lease.Connection.Token.Length);
+            Assert.NotEqual(firstToken, lease.Connection.Token);
+
+            // The token of the first process means nothing to the second one.
+            using var handler = new SocketsHttpHandler { UseProxy = false };
+            using var http = new HttpClient(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(lease.Connection.BaseAddress, "health"));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", firstToken);
+            using HttpResponseMessage stale = await http.SendAsync(request, limit.Token);
+            Assert.Equal(HttpStatusCode.Unauthorized, stale.StatusCode);
         }
 
         await host.ShutdownAsync(limit.Token);

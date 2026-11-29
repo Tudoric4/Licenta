@@ -631,10 +631,12 @@ public sealed class MlClientTests : IDisposable
     }
 
     [Fact]
-    public async Task A_poll_that_fails_propagates_and_releases_the_lease()
+    public async Task A_poll_that_fails_cancels_the_job_then_propagates_and_releases_the_lease()
     {
+        // The job cannot be followed any more; it must not stay behind holding the GPU.
         Answer(HttpStatusCode.Accepted, JobJson("queued", "0"));
         Answer(HttpStatusCode.InternalServerError, """{"error":{"code":"internal_error","message":"x"}}""");
+        Answer(HttpStatusCode.Accepted, JobJson("cancelled", "0"));
 
         Task<MlJob> run = _client.RunJobAsync(MlApi.EnvironmentCheckJob);
         await PollNowAsync(0);
@@ -642,7 +644,25 @@ public sealed class MlClientTests : IDisposable
         var ex = await Assert.ThrowsAsync<MlServerException>(() => run);
 
         Assert.Equal(MlErrorKind.ServerError, ex.Kind);
-        Assert.Equal(["POST", "GET"], _handler.Requests.Select(r => r.Method.Method));
+        Assert.Equal(["POST", "GET", "DELETE"], _handler.Requests.Select(r => r.Method.Method));
+        Assert.EndsWith("/jobs/" + Id, _handler.Requests[2].Uri.AbsolutePath, StringComparison.Ordinal);
+        AssertNoLeaseLeft();
+    }
+
+    [Fact]
+    public async Task A_poll_that_fails_still_reports_its_own_error_when_the_cancel_fails_too()
+    {
+        Answer(HttpStatusCode.Accepted, JobJson("queued", "0"));
+        _handler.EnqueueException(new HttpRequestException("connection refused"));
+        _handler.EnqueueException(new HttpRequestException("connection refused"));
+
+        Task<MlJob> run = _client.RunJobAsync(MlApi.EnvironmentCheckJob);
+        await PollNowAsync(0);
+
+        var ex = await Assert.ThrowsAsync<MlServerException>(() => run);
+
+        Assert.Equal(MlErrorKind.Unavailable, ex.Kind);
+        Assert.Equal(["POST", "GET", "DELETE"], _handler.Requests.Select(r => r.Method.Method));
         AssertNoLeaseLeft();
     }
 

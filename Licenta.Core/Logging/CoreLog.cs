@@ -137,6 +137,9 @@ internal static partial class CoreLog
     [LoggerMessage(EventId = 4010, Level = LogLevel.Information, Message = "ML server: {Line}")]
     public static partial void MlServerOutput(this ILogger logger, string line);
 
+    [LoggerMessage(EventId = 4015, Level = LogLevel.Warning, Message = "{Count} line(s) of ML server output were not logged (too many in a short time).")]
+    public static partial void MlServerOutputDropped(this ILogger logger, int count);
+
     [LoggerMessage(EventId = 4011, Level = LogLevel.Warning, Message = "The ML server process could not be placed in a job object; it still stops when its standard input closes.")]
     public static partial void MlServerJobObjectFailed(this ILogger logger, Exception exception);
 

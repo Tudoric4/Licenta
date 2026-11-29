@@ -84,6 +84,38 @@ public sealed class ProcessMlServerLauncherTests : IDisposable
         Assert.Equal(0, port);
     }
 
+    // ----- output throttle
+
+    [Fact]
+    public void The_throttle_lets_through_only_the_limit_within_one_window()
+    {
+        var throttle = new OutputThrottle(maxPerWindow: 3, TimeSpan.FromSeconds(10), ticksPerSecond: 1000);
+
+        bool[] accepted = [.. Enumerable.Range(0, 10).Select(i => throttle.TryAccept(i, out _))];
+
+        Assert.Equal([true, true, true, false, false, false, false, false, false, false], accepted);
+        Assert.Equal(7, throttle.Dropped);
+    }
+
+    [Fact]
+    public void A_new_window_accepts_again_and_reports_once_how_many_were_dropped()
+    {
+        var throttle = new OutputThrottle(maxPerWindow: 2, TimeSpan.FromSeconds(10), ticksPerSecond: 1000);
+        Assert.True(throttle.TryAccept(0, out int none));
+        Assert.Equal(0, none);
+        Assert.True(throttle.TryAccept(1, out _));
+        Assert.False(throttle.TryAccept(2, out _));
+        Assert.False(throttle.TryAccept(9_999, out _));
+
+        // Exactly one window after the first item: a new window starts.
+        Assert.True(throttle.TryAccept(10_000, out int dropped));
+        Assert.Equal(2, dropped);
+        Assert.Equal(0, throttle.Dropped);
+        Assert.True(throttle.TryAccept(10_001, out int nothingMore));
+        Assert.Equal(0, nothingMore);
+        Assert.False(throttle.TryAccept(10_002, out _));
+    }
+
     // ----- interpreter path
 
     [Fact]

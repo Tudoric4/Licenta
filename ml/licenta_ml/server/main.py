@@ -88,6 +88,7 @@ def _serve(settings: Settings, sock: socket.socket, ready_fd: int) -> int:
 
     from licenta_ml.server.app import create_app
     from licenta_ml.server.lifecycle import Lifecycle, watch_parent_stdin
+    from licenta_ml.server.protocol import HeadTimeoutH11Protocol
 
     port = int(sock.getsockname()[1])
     app = create_app(settings, port=port)
@@ -102,7 +103,7 @@ def _serve(settings: Settings, sock: socket.socket, ready_fd: int) -> int:
         proxy_headers=False,
         ws="none",
         lifespan="off",
-        http="h11",
+        http=HeadTimeoutH11Protocol,
         loop="asyncio",
         timeout_graceful_shutdown=3,
         timeout_keep_alive=5,

@@ -201,7 +201,12 @@ def test_streamed_oversize_body_on_real_server(server: ServerProcess) -> None:
             response = None
         if response is not None:
             assert response.status == 413
-            assert json.loads(response.read())["error"]["code"] == "payload_too_large"
+            try:
+                payload = response.read()
+            except ConnectionError:
+                payload = None  # the reset arrived between the response head and its body
+            if payload is not None:
+                assert json.loads(payload)["error"]["code"] == "payload_too_large"
     finally:
         connection.close()
     status, _ = server.request("GET", "/health")
@@ -300,3 +305,52 @@ def test_relative_data_root_exits_with_code_2(tmp_path: Path) -> None:
         assert token not in started.stderr_text()
     finally:
         _stop(started)
+
+
+def _read_until_closed(connection: socket.socket, seconds: float) -> tuple[bytes, bool]:
+    """Reads until the peer closes or the time is up. Returns the bytes and whether it closed."""
+    connection.settimeout(seconds)
+    received = b""
+    try:
+        while True:
+            chunk = connection.recv(4096)
+            if not chunk:
+                return received, True
+            received += chunk
+    except TimeoutError:
+        return received, False
+    except ConnectionError:
+        return received, True
+
+
+def test_refused_request_also_loses_its_connection(server: ServerProcess) -> None:
+    # No token, and a body that never arrives: the 401 must not leave the connection open.
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as connection:
+        connection.sendall(
+            f"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1:{server.port}\r\n"
+            "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{".encode("ascii")
+        )
+        received, closed = _read_until_closed(connection, 5)
+    assert received.startswith(b"HTTP/1.1 401 ")
+    assert b"connection: close" in received.lower()
+    assert closed, "the server kept a refused connection open"
+
+
+def test_connections_without_a_request_are_dropped_and_the_owner_is_served(
+    server: ServerProcess,
+) -> None:
+    from licenta_ml.server.protocol import HEAD_TIMEOUT_SECONDS
+
+    # More silent connections than the server has slots, half of them with an unfinished head.
+    connections = [socket.create_connection(("127.0.0.1", server.port), timeout=5) for _ in range(80)]
+    try:
+        for connection in connections[::2]:
+            connection.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.")
+        time.sleep(HEAD_TIMEOUT_SECONDS + 1.5)
+        closed = [_read_until_closed(connection, 0.2)[1] for connection in connections]
+        assert all(closed), f"{closed.count(False)} idle connections were still open"
+        status, _ = server.request("GET", "/health")
+        assert status == 200
+    finally:
+        for connection in connections:
+            connection.close()

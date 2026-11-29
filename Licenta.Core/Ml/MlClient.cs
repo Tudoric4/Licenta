@@ -117,6 +117,15 @@ public sealed class MlClient : IMlClient
             await CancelQuietlyAsync(job.Id);
             throw;
         }
+        catch (MlServerException ex) when (ex.Kind != MlErrorKind.NotFound)
+        {
+            // (A job the server no longer knows has nothing left to cancel.)
+            // The job can no longer be followed (a poll timed out or was refused). Leaving it
+            // running would keep the GPU busy with nobody waiting for it, while the lease that
+            // keeps the server alive for it is given up below.
+            await CancelQuietlyAsync(job.Id);
+            throw;
+        }
     }
 
     private static string JobPath(string jobId) =>
