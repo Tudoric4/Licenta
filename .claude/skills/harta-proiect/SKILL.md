@@ -119,6 +119,7 @@ nou, `002_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește 
 | Ce conexiuni sunt acceptate | `Licenta.Core/Data/DatabaseOptionsValidator.cs` |
 | Un text din interfață | `Licenta/Resources/Strings.resx` și `Strings.ro.resx`, aceeași cheie în ambele |
 | Limba implicită | `Ui:Language` în `appsettings.json` (`en` sau `ro`) |
+| Cum se aplică limba la pornire | `Licenta/App.xaml.cs`, metodele `Configure` și `ApplyCulture` (doar din cod sincron, nu dintr-o metodă `async`) |
 | Aspectul ferestrei de login sau al celei de prim Admin | `Licenta/LoginWindow.xaml`, `Licenta/FirstAdminWindow.xaml` |
 | Ce se întâmplă la pornire (bază inaccesibilă, prima rulare) | `Licenta/App.xaml.cs`, metoda `StartAsync` |
 | Unde și cât se păstrează logul | `Licenta/App.xaml.cs`, metoda `InitializeLogging` |

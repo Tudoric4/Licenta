@@ -30,7 +30,12 @@ public partial class App : Application
     private bool _errorDialogOpen;
     private bool _shuttingDown;
 
-    protected override async void OnStartup(StartupEventArgs e)
+    /// <summary>
+    /// Deliberately not async: <see cref="CultureInfo.CurrentUICulture"/> is an AsyncLocal, so a
+    /// culture set inside an async method is dropped when that method returns and every later
+    /// event handler and window would fall back to the system language.
+    /// </summary>
+    protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
@@ -38,18 +43,10 @@ public partial class App : Application
         ApplyCulture(DefaultLanguage);
         RegisterGlobalHandlers();
 
-        try
+        IAppStateService? appState = Configure();
+        if (appState is not null)
         {
-            await StartAsync();
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-            // The application is exiting.
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Start-up failed");
-            FailStartup("Error_Generic");
+            ShowFirstWindow(appState);
         }
     }
 
@@ -73,7 +70,11 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private async Task StartAsync()
+    /// <summary>
+    /// Synchronous part of the start-up: log, configuration, UI language, services. Returns null
+    /// after reporting the failure when the application cannot start.
+    /// </summary>
+    private IAppStateService? Configure()
     {
         try
         {
@@ -83,10 +84,9 @@ public partial class App : Application
         {
             // No log is available: the user still gets the generic message.
             FailStartup("Error_Generic");
-            return;
+            return null;
         }
 
-        IAppStateService appState;
         try
         {
             IConfigurationRoot configuration = LoadConfiguration();
@@ -95,17 +95,37 @@ public partial class App : Application
 
             // Resolved here on purpose: the connection string is validated when the Core services
             // are first created, and an invalid one must be reported as a configuration error.
-            appState = _services.GetRequiredService<IAppStateService>();
+            return _services.GetRequiredService<IAppStateService>();
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Invalid configuration or service set-up");
             FailStartup("Error_Config");
-            return;
+            return null;
         }
+    }
 
+    private async void ShowFirstWindow(IAppStateService appState)
+    {
+        try
+        {
+            await StartAsync(appState);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            // The application is exiting.
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Start-up failed");
+            FailStartup("Error_Generic");
+        }
+    }
+
+    private async Task StartAsync(IAppStateService appState)
+    {
         DatabaseState state = await appState.GetDatabaseStateAsync(_lifetime.Token);
-        WindowNavigator navigator = _services.GetRequiredService<WindowNavigator>();
+        WindowNavigator navigator = _services!.GetRequiredService<WindowNavigator>();
 
         switch (state.Status)
         {
@@ -238,7 +258,14 @@ public partial class App : Application
         }
 
         _shuttingDown = true;
-        Dialogs.ShowError(messageKey);
-        Shutdown();
+        try
+        {
+            Dialogs.ShowError(messageKey);
+        }
+        finally
+        {
+            // With OnExplicitShutdown the process would otherwise stay alive without a window.
+            Shutdown();
+        }
     }
 }

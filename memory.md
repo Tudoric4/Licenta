@@ -5,16 +5,17 @@ Ultima actualizare: 2026-11-29, după verificarea Pasului 1 pe Windows.
 
 ## Unde suntem
 
-**Pasul 1 este terminat în cod, verificat în mediul cloud și verificat pe Windows, cu două
-lucruri rămase deschise** (vezi „Verificarea pe Windows”): un bug la limba română și recrearea
-bazei reale `LicentaDb`, pe care o rulează utilizatorul. Urmează Pasul 2, care pornește când
+**Pasul 1 este terminat în cod, verificat în mediul cloud și verificat pe Windows.** Bug-ul de
+limbă găsit la verificare a fost reparat și reverificat. Rămâne un singur lucru deschis (vezi
+„Verificarea pe Windows”): recrearea bazei reale `LicentaDb`, pe care o rulează utilizatorul.
+Urmează Pasul 2, care pornește când
 utilizatorul spune „fă pasul 2” (protocolul este în skill-ul `pas`, specificația în
 `docs/plan.md`).
 
 | Pas | Conținut | Stare |
 |---|---|---|
 | 0 | Fundație: structură, reguli, plan, skill-uri, diagramă, review cod existent | gata |
-| 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows, bug de limbă deschis |
+| 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | neînceput |
 | 3 | Serverul Python (FastAPI), pornit automat din aplicație, GPU, contractul API | neînceput |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
@@ -47,27 +48,43 @@ cont de test și poate fi ștearsă oricând.
 | 3 | Majuscule | Login cu `verifyadmin` reușește, iar fereastra arată `VerifyAdmin`, cum a fost creat |
 | 3 | Focus și Enter | Cursorul este în câmpul de utilizator la deschidere și după deconectare. Tasta Enter apasă butonul |
 | 3 | Fereastra nu îngheață | Login-ul durează circa 350 ms; în acest timp apelurile de UI Automation către fereastră răspund în sub 2 ms și bara de progres este afișată, deci firul de interfață nu este blocat |
-| 4 | Limba română | **Pică.** Vezi bug-ul de mai jos |
+| 4 | Limba română | La prima rulare a picat (vezi bug-ul de mai jos). După reparație trece: login, mesaje de eroare, fereastra principală, login-ul după deconectare și mesajele de la pornire sunt în română; în engleză totul rămâne în engleză |
 | 5 | Logul | Există în `%LOCALAPPDATA%\Licenta\logs`. Nu conține parole, hash-uri sau numele tastat la eșecuri (doar „Login failed.”). Nici tabelele bazei nu conțin numele tastat sau parole |
 | 6 | Baza de date inaccesibilă | Cu o instanță inexistentă în connection string: după 5 secunde apare „Cannot reach the database…”, fără altă fereastră, apoi procesul se închide; detaliul este doar în log. Oprirea reală a serviciului SQL Server nu a fost încercată (cere drepturi de administrator) |
 
 Verificat în plus: cu `LicentaDb` cea veche (fără `dbo.SchemaVersion`) aplicația arată „The
 database must be updated… Run db/setup.ps1” și se închide.
 
+### Bug găsit și reparat: în română doar prima fereastră era tradusă
+
+Cu `Ui:Language = ro`, fereastra deschisă la pornire avea textele din XAML în română, dar
+mesajele de eroare din cod apăreau în engleză („Fill in all the fields.”, „Too many failed
+attempts…”), iar ferestrele deschise ulterior (fereastra principală, login-ul după
+deconectare) erau complet în engleză.
+
+Cauza: `App.ApplyCulture` era apelată din metode `async` (`OnStartup`, `StartAsync`).
+`CultureInfo.CurrentUICulture` este o valoare `AsyncLocal`, deci schimbarea se pierdea la
+ieșirea din metoda `async`, iar WPF rescria pe firul de interfață cultura sistemului (`en-US`
+pe acest calculator). Doar codul rulat în continuarea lui `StartAsync` vedea cultura setată.
+Pe un Windows în română efectul ar fi fost invers.
+
+Reparație (`Licenta/App.xaml.cs`): `OnStartup` nu mai este `async`. Logul, configurarea, limba
+și serviciile se pregătesc în metoda sincronă `Configure()`; doar verificarea bazei de date și
+prima fereastră au rămas pe calea asincronă. Reverificat pe Windows în ambele limbi, inclusiv
+mesajele de la pornire pentru bază inaccesibilă, configurare invalidă și schemă veche.
+**De ținut minte la Pasul 2:** limba se schimbă doar din cod sincron, pe firul de interfață.
+Cazul invers (Windows în română, aplicația în engleză) nu a putut fi încercat aici.
+
+Modificarea a trecut printr-un review independent (subagent Opus): fără probleme la reparație.
+A semnalat un caz vechi din `FailStartup`: dacă afișarea mesajului de eroare ar fi eșuat,
+`Shutdown()` nu mai era apelat și procesul rămânea pornit fără fereastră. Acum `Shutdown()`
+este într-un `finally`. După aceasta: build 0 erori, 0 avertismente; 182 de teste trec, 24
+sărite; niciun pachet vulnerabil. De reținut din review: `CultureInfo.CurrentCulture`
+(formatul numerelor și al datelor) urmează în continuare sistemul, nu limba aplicației.
+
 ### Rămas deschis
 
-1. **Bug: în română doar prima fereastră este tradusă.** Cu `Ui:Language = ro`, fereastra
-   deschisă la pornire are textele din XAML în română, dar mesajele de eroare din cod apar în
-   engleză („Fill in all the fields.”, „Too many failed attempts…”), iar ferestrele deschise
-   ulterior (fereastra principală, login-ul după deconectare) sunt complet în engleză.
-   Cauza: `App.ApplyCulture` este apelată din metode `async` (`OnStartup`, `StartAsync`).
-   `CultureInfo.CurrentUICulture` este o valoare `AsyncLocal`, deci schimbarea se pierde la
-   ieșirea din metoda `async`, iar WPF rescrie pe firul de interfață cultura pe care o avea
-   înainte (cea a sistemului, `en-US` pe acest calculator). Doar codul rulat în continuarea
-   lui `StartAsync` vede cultura setată. Pe un Windows în română efectul ar fi invers: modul
-   engleză ar arăta ferestrele următoare în română. Reparație: cultura se aplică într-o metodă
-   sincronă, înainte de primul `await`.
-2. **`LicentaDb` nu a fost recreată.** Comanda de ștergere a fost blocată de verificarea de
+1. **`LicentaDb` nu a fost recreată.** Comanda de ștergere a fost blocată de verificarea de
    siguranță a sesiunii locale, deși utilizatorul o autorizase. O rulează utilizatorul, din
    rădăcina repo-ului (cere tastarea numelui bazei):
 
@@ -77,9 +94,9 @@ database must be updated… Run db/setup.ps1” și se închide.
 
    După ea, `dotnet run --project Licenta` deschide fereastra de prim administrator. Confirmarea
    tastată de la `-Reset` rămâne astfel neverificată pe PowerShell 5.1 până la această rulare.
-3. Baza de probă `LicentaVerify` a rămas pe SQL Server-ul utilizatorului; se șterge după ce
-   bug-ul de limbă este reparat și reverificat.
-4. Căsuțele de mesaj (`MessageBox`) au aspectul clasic de Windows, fără stiluri vizuale. Doar
+2. Baza de probă `LicentaVerify` a rămas pe SQL Server-ul utilizatorului; nu mai este
+   necesară și poate fi ștearsă din SSMS.
+3. Căsuțele de mesaj (`MessageBox`) au aspectul clasic de Windows, fără stiluri vizuale. Doar
    estetic; dispare la Pasul 2, odată cu WPF-UI.
 
 De ce testele de integrare nu rulează pe Windows fără pregătire: ele creează un cont SQL cu
