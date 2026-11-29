@@ -198,13 +198,12 @@ este într-un `finally`. După aceasta: build 0 erori, 0 avertismente; 182 de te
 sărite; niciun pachet vulnerabil. De reținut din review: `CultureInfo.CurrentCulture`
 (formatul numerelor și al datelor) urmează în continuare sistemul, nu limba aplicației.
 
-### Rămas deschis
+### Baza reală
 
-**Primul administrator al bazei reale nu este creat.** `LicentaDb` a fost recreată pe
-2026-11-29 și adusă la schema 2 pe 2026-11-30, la închiderea Pasului 2 (doar migrarea 002, fără ștergere).
-Nu are niciun cont: cu configurarea implicită aplicația deschide „Create the first
-administrator”; contul îl creează utilizatorul, cu parola lui. **Baza este cea reală: nu se
-șterge fără o confirmare nouă.**
+`LicentaDb` a fost recreată pe 2026-11-29 și adusă la schema 2 pe 2026-11-30, la închiderea
+Pasului 2, cu `db\setup.ps1` (doar migrarea 002, fără ștergere). În acel moment avea deja un
+cont, creat de utilizator după Pasul 1; contul a rămas neatins, iar aplicația pornește pe ea
+direct la ecranul de login. **Baza este cea reală: nu se șterge fără o confirmare nouă.**
 
 ## Ce s-a făcut la Pasul 1
 
