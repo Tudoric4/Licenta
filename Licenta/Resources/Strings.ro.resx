@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="App_Title" xml:space="preserve">
+    <value>Inspecție vizuală</value>
+  </data>
+  <data name="Error_Generic" xml:space="preserve">
+    <value>Ceva nu a funcționat. Detaliile au fost salvate în jurnal.</value>
+  </data>
+  <data name="Error_Database" xml:space="preserve">
+    <value>Nu se poate accesa baza de date. Verifică dacă SQL Server rulează și încearcă din nou.</value>
+  </data>
+  <data name="Error_Config" xml:space="preserve">
+    <value>Configurarea aplicației lipsește sau este invalidă. Detaliile au fost salvate în jurnal.</value>
+  </data>
+  <data name="Error_SchemaMismatch" xml:space="preserve">
+    <value>Baza de date trebuie actualizată înainte de pornirea aplicației. Rulează db/setup.ps1 și pornește din nou aplicația.</value>
+  </data>
+  <data name="Login_Title" xml:space="preserve">
+    <value>Autentificare</value>
+  </data>
+  <data name="Login_Username" xml:space="preserve">
+    <value>Utilizator</value>
+  </data>
+  <data name="Login_Password" xml:space="preserve">
+    <value>Parolă</value>
+  </data>
+  <data name="Login_Button" xml:space="preserve">
+    <value>Autentifică-te</value>
+  </data>
+  <data name="Login_Busy" xml:space="preserve">
+    <value>Se verifică datele...</value>
+  </data>
+  <data name="Login_EmptyFields" xml:space="preserve">
+    <value>Introdu utilizatorul și parola.</value>
+  </data>
+  <data name="Login_InvalidCredentials" xml:space="preserve">
+    <value>Utilizator sau parolă incorectă.</value>
+  </data>
+  <data name="Login_ThrottledMinutes" xml:space="preserve">
+    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} minut(e).</value>
+  </data>
+  <data name="Login_ThrottledSeconds" xml:space="preserve">
+    <value>Prea multe încercări eșuate. Încearcă din nou peste {0} secunde.</value>
+  </data>
+  <data name="Login_ThrottledGeneric" xml:space="preserve">
+    <value>Prea multe încercări eșuate. Încearcă din nou mai târziu.</value>
+  </data>
+  <data name="FirstAdmin_Title" xml:space="preserve">
+    <value>Creează primul administrator</value>
+  </data>
+  <data name="FirstAdmin_Explanation" xml:space="preserve">
+    <value>Nu există încă niciun cont. Contul creat aici devine primul administrator și poate crea alți utilizatori.</value>
+  </data>
+  <data name="FirstAdmin_Username" xml:space="preserve">
+    <value>Utilizator</value>
+  </data>
+  <data name="FirstAdmin_Password" xml:space="preserve">
+    <value>Parolă</value>
+  </data>
+  <data name="FirstAdmin_ConfirmPassword" xml:space="preserve">
+    <value>Confirmă parola</value>
+  </data>
+  <data name="FirstAdmin_Button" xml:space="preserve">
+    <value>Creează administratorul</value>
+  </data>
+  <data name="FirstAdmin_Busy" xml:space="preserve">
+    <value>Se creează contul...</value>
+  </data>
+  <data name="FirstAdmin_EmptyFields" xml:space="preserve">
+    <value>Completează toate câmpurile.</value>
+  </data>
+  <data name="FirstAdmin_PasswordsDoNotMatch" xml:space="preserve">
+    <value>Parolele nu coincid.</value>
+  </data>
+  <data name="FirstAdmin_InvalidUsername" xml:space="preserve">
+    <value>Utilizatorul trebuie să aibă 3-50 de caractere: doar litere, cifre, punct, liniuță jos sau cratimă.</value>
+  </data>
+  <data name="FirstAdmin_InvalidPassword" xml:space="preserve">
+    <value>Parola trebuie să aibă 10-128 de caractere și să fie diferită de utilizator.</value>
+  </data>
+  <data name="FirstAdmin_AlreadyInitialized" xml:space="preserve">
+    <value>Există deja un administrator. Autentifică-te cu un cont existent.</value>
+  </data>
+  <data name="Main_Title" xml:space="preserve">
+    <value>Inspecție vizuală</value>
+  </data>
+  <data name="Main_SignedInAs" xml:space="preserve">
+    <value>Autentificat ca {0} ({1})</value>
+  </data>
+  <data name="Main_SignOut" xml:space="preserve">
+    <value>Deconectare</value>
+  </data>
+  <data name="Role_Admin" xml:space="preserve">
+    <value>Administrator</value>
+  </data>
+  <data name="Role_Operator" xml:space="preserve">
+    <value>Operator</value>
+  </data>
+</root>

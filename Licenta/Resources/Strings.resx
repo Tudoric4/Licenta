@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="App_Title" xml:space="preserve">
+    <value>Visual Inspection</value>
+  </data>
+  <data name="Error_Generic" xml:space="preserve">
+    <value>Something went wrong. The details were saved to the log.</value>
+  </data>
+  <data name="Error_Database" xml:space="preserve">
+    <value>Cannot reach the database. Check that SQL Server is running and try again.</value>
+  </data>
+  <data name="Error_Config" xml:space="preserve">
+    <value>The application configuration is missing or invalid. The details were saved to the log.</value>
+  </data>
+  <data name="Error_SchemaMismatch" xml:space="preserve">
+    <value>The database must be updated before the application can start. Run db/setup.ps1 and start the application again.</value>
+  </data>
+  <data name="Login_Title" xml:space="preserve">
+    <value>Sign in</value>
+  </data>
+  <data name="Login_Username" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="Login_Password" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="Login_Button" xml:space="preserve">
+    <value>Sign in</value>
+  </data>
+  <data name="Login_Busy" xml:space="preserve">
+    <value>Signing in...</value>
+  </data>
+  <data name="Login_EmptyFields" xml:space="preserve">
+    <value>Enter your username and password.</value>
+  </data>
+  <data name="Login_InvalidCredentials" xml:space="preserve">
+    <value>Incorrect username or password.</value>
+  </data>
+  <data name="Login_ThrottledMinutes" xml:space="preserve">
+    <value>Too many failed attempts. Try again in {0} minute(s).</value>
+  </data>
+  <data name="Login_ThrottledSeconds" xml:space="preserve">
+    <value>Too many failed attempts. Try again in {0} second(s).</value>
+  </data>
+  <data name="Login_ThrottledGeneric" xml:space="preserve">
+    <value>Too many failed attempts. Try again later.</value>
+  </data>
+  <data name="FirstAdmin_Title" xml:space="preserve">
+    <value>Create the first administrator</value>
+  </data>
+  <data name="FirstAdmin_Explanation" xml:space="preserve">
+    <value>No accounts exist yet. The account you create here becomes the first administrator and can create other users.</value>
+  </data>
+  <data name="FirstAdmin_Username" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="FirstAdmin_Password" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="FirstAdmin_ConfirmPassword" xml:space="preserve">
+    <value>Confirm password</value>
+  </data>
+  <data name="FirstAdmin_Button" xml:space="preserve">
+    <value>Create administrator</value>
+  </data>
+  <data name="FirstAdmin_Busy" xml:space="preserve">
+    <value>Creating the account...</value>
+  </data>
+  <data name="FirstAdmin_EmptyFields" xml:space="preserve">
+    <value>Fill in all the fields.</value>
+  </data>
+  <data name="FirstAdmin_PasswordsDoNotMatch" xml:space="preserve">
+    <value>The passwords do not match.</value>
+  </data>
+  <data name="FirstAdmin_InvalidUsername" xml:space="preserve">
+    <value>The username must be 3-50 characters long and contain only letters, digits, dot, underscore or hyphen.</value>
+  </data>
+  <data name="FirstAdmin_InvalidPassword" xml:space="preserve">
+    <value>The password must be 10-128 characters long and different from the username.</value>
+  </data>
+  <data name="FirstAdmin_AlreadyInitialized" xml:space="preserve">
+    <value>An administrator already exists. Sign in with an existing account.</value>
+  </data>
+  <data name="Main_Title" xml:space="preserve">
+    <value>Visual Inspection</value>
+  </data>
+  <data name="Main_SignedInAs" xml:space="preserve">
+    <value>Signed in as {0} ({1})</value>
+  </data>
+  <data name="Main_SignOut" xml:space="preserve">
+    <value>Sign out</value>
+  </data>
+  <data name="Role_Admin" xml:space="preserve">
+    <value>Administrator</value>
+  </data>
+  <data name="Role_Operator" xml:space="preserve">
+    <value>Operator</value>
+  </data>
+</root>

@@ -1,12 +1,16 @@
 ﻿<Window x:Class="Licenta.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Licenta"
-        mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
-
-    </Grid>
+        xmlns:loc="clr-namespace:Licenta.Resources"
+        Title="{loc:Loc Main_Title}" Height="450" Width="800"
+        WindowStartupLocation="CenterScreen"
+        Loaded="Window_Loaded">
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+            <TextBlock x:Name="lblUser" VerticalAlignment="Center" FontSize="14"/>
+            <Button x:Name="btnSignOut" Content="{loc:Loc Main_SignOut}" Margin="16,0,0,0"
+                    Padding="12,4" Click="BtnSignOut_Click"/>
+        </StackPanel>
+        <Grid/>
+    </DockPanel>
 </Window>
