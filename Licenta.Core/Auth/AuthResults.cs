@@ -27,6 +27,20 @@ public enum CreateUserStatus
     AlreadyInitialized,
 }
 
+/// <summary>Outcome of <see cref="IAuthService.CheckSessionAsync"/>.</summary>
+public enum SessionCheck
+{
+    Valid,
+
+    /// <summary>
+    /// The server no longer accepts the session (expired, revoked, account disabled or changed).
+    /// The local session has been cleared.
+    /// </summary>
+    Ended,
+
+    NotSignedIn,
+}
+
 public enum ChangePasswordStatus
 {
     Changed,

@@ -1,6 +1,6 @@
 # Autentificare și sesiuni — proiectare și contract
 
-Document de referință pentru Pasul 1. Partea SQL (`db/migrations/001_auth.sql`) și partea C#
+Document de referință pentru Pasul 1, completat la Pasul 2. Partea SQL (`db/migrations/`) și partea C#
 (`Licenta.Core/Auth`) se scriu după acest contract. Dacă una dintre ele trebuie să devieze,
 se corectează întâi documentul.
 
@@ -160,6 +160,72 @@ Detalii de comportament:
 Permisiuni: `CREATE ROLE licenta_app`, `GRANT EXECUTE ON SCHEMA::app TO licenta_app`. Nimic
 altceva.
 
+## Administrarea utilizatorilor și preferințe (Pasul 2)
+
+Migrarea `db/migrations/002_users_admin.sql`. Regulile de mai sus rămân neschimbate: parametri
+copiați în variabile locale, secrete doar ca hash, fără SQL dinamic, rolul citit din sesiune.
+
+Modificări de schemă:
+
+- `CK_AuthAudit_EventType` primește în plus `UserDeactivated`, `UserActivated`,
+  `PasswordReset`, `UserUnlocked`.
+- Tabel nou `dbo.UserPreferences`: `UserId` (PK, FK către `Users`), `Language` varchar(5)
+  (`en` sau `ro`), `Theme` varchar(10) (`Light` sau `Dark`), `UpdatedAt`. Cel mult un rând per
+  utilizator, deci creșterea este limitată de numărul de conturi.
+
+Procedură ajutătoare `internal.usp_Session_RequireAdmin` (`@TokenHash`, `@Now`, ieșiri
+`@ActorId`, `@ActorKey`): întoarce utilizatorul sesiunii doar dacă sesiunea este validă și are
+rolul `Admin`; atunci actualizează și `LastSeenAt`. Pentru o sesiune validă fără rol de Admin
+scrie `UnauthorizedCall` (cel mult o dată pe minut per utilizator), la fel ca
+`usp_Users_Create`. Primește hash-ul token-ului, niciodată token-ul.
+
+Proceduri noi în schema `app`:
+
+| Procedură | Parametri | Rezultat |
+|---|---|---|
+| `usp_Users_List` | `@SessionToken` binary(32) | Primul set: un rând cu `Status` tinyint (0 reușit, 1 neautorizat). Doar pentru 0, al doilea set, ordonat după nume: `UserId` int, `Username` nvarchar(50), `Role` varchar(20), `IsActive` bit, `CreatedAt` datetime2(3), `LastLoginAt` datetime2(3) (poate fi nul), `PausedSeconds` int (secunde rămase din pauza de login; nul dacă nu este în pauză) |
+| `usp_Users_SetActive` | `@SessionToken` binary(32), `@UserId` int, `@IsActive` bit | `Status` tinyint: 0 făcut, 1 neautorizat, 2 utilizator inexistent, 3 nu se aplică propriului cont, 4 date invalide |
+| `usp_Users_ResetPassword` | `@SessionToken` binary(32), `@UserId` int, `@Salt` varchar(29), `@Proof` varchar(100) | `Status` tinyint: 0 făcut, 1 neautorizat, 2 utilizator inexistent, 3 nu se aplică propriului cont, 4 date invalide |
+| `usp_Users_Unlock` | `@SessionToken` binary(32), `@UserId` int | `Status` tinyint: 0 făcut, 1 neautorizat, 2 utilizator inexistent |
+| `usp_Preferences_Get` | `@SessionToken` binary(32) | Un rând dacă sesiunea este validă: `Language` varchar(5), `Theme` varchar(10) (ambele nule dacă utilizatorul nu a salvat nimic); zero rânduri altfel |
+| `usp_Preferences_Set` | `@SessionToken` binary(32), `@Language` varchar(5), `@Theme` varchar(10) | `Status` tinyint: 0 salvat, 1 neautorizat, 2 date invalide |
+
+Detalii de comportament:
+
+- Primele patru cer o sesiune validă cu rolul `Admin`; cele două de preferințe cer doar o
+  sesiune validă și lucrează numai pe contul sesiunii.
+- Ordinea verificărilor: autorizarea, apoi validitatea datelor, apoi „propriul cont”, apoi
+  existența utilizatorului.
+- **Un Admin nu își poate dezactiva contul și nu își poate reseta parola pe această cale.**
+  Parola proprie se schimbă doar cu `usp_Users_SetOwnPassword`, care cere parola curentă: un
+  token furat nu ajunge. Regula garantează și că rămâne mereu cel puțin un Admin activ.
+- `usp_Users_SetActive` și `usp_Users_ResetPassword` verifică din nou, în tranzacție și sub
+  blocare, că apelantul mai este un Admin activ. Altfel doi administratori care se dezactivează
+  unul pe altul în același moment ar putea reuși amândoi.
+- Ordinea blocărilor, ca să nu apară interblocări: rândul din `LoginThrottle` al contului
+  țintă (ca la login), apoi rândurile din `Users` ale apelantului și ale țintei, în ordinea
+  crescătoare a `UserId`, apoi `Sessions`.
+- `usp_Users_SetActive` cu valoarea pe care contul o are deja întoarce 0 și nu scrie nimic. La
+  dezactivare, sesiunile contului sunt revocate, deci o reactivare nu le readuce la viață.
+- `usp_Users_ResetPassword`: aceleași reguli de salt și dovadă ca la crearea contului. Revocă
+  toate sesiunile contului țintă și îi șterge contorul de încercări. Merge și pentru un cont
+  dezactivat.
+- `usp_Users_Unlock` șterge contorul de încercări al numelui (pauza și nivelul). Este permisă și
+  pe propriul cont. Scrie în jurnal doar dacă exista un contor.
+- `usp_Users_List` întoarce toate conturile; pauza se calculează în interogare din
+  `LoginThrottle`, fără ca `EnumerationSecret` să ajungă într-o variabilă sau la client.
+- `usp_Preferences_Set` acceptă doar valorile enumerate mai sus (comparație binară).
+
+Partea C#: `IUserAdminService` (`Licenta.Core/Users`) și `IUserPreferencesService`
+(`Licenta.Core/Ui`). `IAuthService.CheckSessionAsync` întreabă serverul, prin
+`usp_Session_Get`, dacă sesiunea mai este validă; interfața o apelează periodic, cât timp
+aplicația nu este blocată, și scoate utilizatorul la ecranul de login când sesiunea a fost
+revocată (cont dezactivat, parolă resetată) sau a expirat.
+
+Blocarea la inactivitate din interfață nu închide sesiunea de pe server. Deblocarea este un
+login nou cu parola utilizatorului curent (aceleași limite de încercări), care înlocuiește
+sesiunea veche.
+
 ## Partea C#
 
 Interfețele publice sunt în `Licenta.Core/Auth` și `Licenta.Core/App` și sunt deja scrise;
@@ -187,8 +253,9 @@ implementarea se face fără a le schimba semnătura.
 - **Un cont poate fi ținut în pauză.** Limita este pe nume, deci cine repetă încercările
   (de la ecranul de login sau apelând direct procedura) poate pune din nou pauza imediat ce
   expiră, iar utilizatorul real nu apucă să intre. Este prețul protecției împotriva ghicirii
-  parolei. Ieșirea: `db/tools/unlock-user.sql`, rulat de administratorul bazei de date;
-  deblocarea din aplicație, de către un Admin, vine la Pasul 2.
+  parolei. Ieșirea: un Admin deblochează contul din pagina Users (`usp_Users_Unlock`). Dacă
+  singurul Admin este cel ținut în pauză și nu este autentificat, rămâne
+  `db/tools/unlock-user.sql`, rulat de administratorul bazei de date.
 - **`proof` ține loc de parolă până la schimbarea ei.** Cine o interceptează o dată se poate
   autentifica. De aceea nu trebuie să ajungă nicăieri: conexiune criptată cu certificat
   verificat în rețea, nicio scriere în log, nicio apariție în interogări.
@@ -208,5 +275,9 @@ implementarea se face fără a le schimba semnătura.
   Pe calculatorul de dezvoltare, acesta este chiar contul dezvoltatorului.
 - Regula de parolă este aplicată de client; un client modificat își poate pune singur o parolă
   slabă pe propriul cont.
-- Sesiunea expiră pe server după `SessionIdleMinutes` fără activitate; interfața află abia la
-  următorul apel. Blocarea la inactivitate din interfață vine la Pasul 2.
+- **Parola pusă de un Admin îi este cunoscută acelui Admin** (la crearea contului și la
+  resetare). Nu există încă obligația de a o schimba la primul login; utilizatorul o poate
+  schimba din Settings.
+- Blocarea la inactivitate este făcută de interfață (implicit după 15 minute). Un client
+  modificat o poate ocoli; limita reală rămâne expirarea sesiunii pe server, după
+  `SessionIdleMinutes`.

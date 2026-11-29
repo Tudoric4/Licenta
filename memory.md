@@ -16,7 +16,7 @@ utilizatorul spune „fă pasul 2” (protocolul este în skill-ul `pas`, specif
 |---|---|---|
 | 0 | Fundație: structură, reguli, plan, skill-uri, diagramă, review cod existent | gata |
 | 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
-| 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | neînceput |
+| 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | în lucru (branch `pas-2-schelet-interfata`) |
 | 3 | Serverul Python (FastAPI), pornit automat din aplicație, GPU, contractul API | neînceput |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
 | 5 | Modulul de evaluare a datasetului | neînceput |

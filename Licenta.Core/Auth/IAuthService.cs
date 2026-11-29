@@ -14,6 +14,12 @@ public interface IAuthService
     /// <summary>Ends the current session on the server and clears <see cref="ISessionContext"/>. Safe to call when signed out.</summary>
     Task LogoutAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Asks the server whether the current session is still valid and keeps it alive. When it
+    /// is not, the local session is cleared (<see cref="ISessionContext.Changed"/> is raised).
+    /// </summary>
+    Task<SessionCheck> CheckSessionAsync(CancellationToken cancellationToken = default);
+
     /// <summary>Creates the first administrator. Succeeds only while no user exists.</summary>
     Task<CreateUserStatus> CreateFirstAdminAsync(string username, string password, CancellationToken cancellationToken = default);
 

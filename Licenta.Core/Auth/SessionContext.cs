@@ -79,6 +79,30 @@ internal sealed class SessionContext : ISessionContext
         return token;
     }
 
+    /// <summary>
+    /// Clears the current user only if the current token equals <paramref name="expectedToken"/>.
+    /// Returns the removed token (the caller owns it and must zero it), or null when the session
+    /// was already replaced or ended.
+    /// </summary>
+    public byte[]? SignOutIfCurrent(ReadOnlySpan<byte> expectedToken)
+    {
+        byte[]? token;
+        lock (_gate)
+        {
+            if (_token is null || !CryptographicOperations.FixedTimeEquals(_token, expectedToken))
+            {
+                return null;
+            }
+
+            token = _token;
+            _token = null;
+            _user = null;
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+        return token;
+    }
+
     /// <summary>A copy of the token, or null when signed out. The caller must zero the copy.</summary>
     public byte[]? CopyToken()
     {

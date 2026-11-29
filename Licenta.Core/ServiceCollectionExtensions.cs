@@ -2,6 +2,8 @@ using Licenta.Core.App;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Security;
+using Licenta.Core.Ui;
+using Licenta.Core.Users;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -12,7 +14,8 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the Core services as singletons: <see cref="Auth.IAuthService"/>,
-    /// <see cref="Auth.ISessionContext"/> and <see cref="App.IAppStateService"/>.
+    /// <see cref="Auth.ISessionContext"/>, <see cref="App.IAppStateService"/>,
+    /// <see cref="Users.IUserAdminService"/> and <see cref="Ui.IUserPreferencesService"/>.
     /// The caller must also register logging.
     /// </summary>
     /// <remarks>
@@ -32,13 +35,19 @@ public static class ServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<DatabaseOptions>, DatabaseOptionsValidator>());
 
         services.TryAddSingleton<SqlConnectionFactory>();
-        services.TryAddSingleton<IAuthRepository, SqlAuthRepository>();
+        // One repository object behind three interfaces (it is stateless apart from the factory).
+        services.TryAddSingleton<SqlAuthRepository>();
+        services.TryAddSingleton<IAuthRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
+        services.TryAddSingleton<IUserAdminRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
+        services.TryAddSingleton<IPreferencesRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IPasswordHasher, BCryptPasswordHasher>();
 
         services.TryAddSingleton<SessionContext>();
         services.TryAddSingleton<ISessionContext>(static sp => sp.GetRequiredService<SessionContext>());
         services.TryAddSingleton<IAuthService, AuthService>();
         services.TryAddSingleton<IAppStateService, AppStateService>();
+        services.TryAddSingleton<IUserAdminService, UserAdminService>();
+        services.TryAddSingleton<IUserPreferencesService, UserPreferencesService>();
 
         return services;
     }

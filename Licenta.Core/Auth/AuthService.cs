@@ -101,6 +101,46 @@ internal sealed class AuthService : IAuthService
         }
     }
 
+    public async Task<SessionCheck> CheckSessionAsync(CancellationToken cancellationToken = default)
+    {
+        if (_session.CopySession() is not { } current)
+        {
+            return SessionCheck.NotSignedIn;
+        }
+
+        try
+        {
+            var server = await _repository.GetSessionAsync(current.Token, cancellationToken).ConfigureAwait(false);
+            if (server is not null && server.User == current.User)
+            {
+                return SessionCheck.Valid;
+            }
+
+            // Only the session that was checked is dropped: a new login may have replaced it meanwhile.
+            var dropped = _session.SignOutIfCurrent(current.Token);
+            if (dropped is null)
+            {
+                return _session.IsAuthenticated ? SessionCheck.Valid : SessionCheck.NotSignedIn;
+            }
+
+            SessionContext.Zero(dropped);
+            _logger.SessionEnded(current.User.UserId);
+
+            if (server is not null)
+            {
+                // Still valid on the server but for different account data (for example the role
+                // changed): end it there too, so the token cannot be used any more.
+                await RevokeAsync((byte[])current.Token.Clone(), cancellationToken).ConfigureAwait(false);
+            }
+
+            return SessionCheck.Ended;
+        }
+        finally
+        {
+            SessionContext.Zero(current.Token);
+        }
+    }
+
     public async Task<CreateUserStatus> CreateFirstAdminAsync(string username, string password, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(username);

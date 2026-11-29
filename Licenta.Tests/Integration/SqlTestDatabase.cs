@@ -7,6 +7,7 @@ using Licenta.Tests.Fakes;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Licenta.Tests.Integration;
 
@@ -83,7 +84,8 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
                 UserID = loginName,
                 Password = password,
                 IntegratedSecurity = false,
-                Encrypt = SqlConnectionEncryptOption.Mandatory,
+                // LocalDB (Windows development machines) cannot encrypt; see IsLocalDb.
+                Encrypt = IsLocalDb(serverConnectionString) ? SqlConnectionEncryptOption.Optional : SqlConnectionEncryptOption.Mandatory,
                 TrustServerCertificate = true,
             }.ConnectionString);
 
@@ -116,6 +118,15 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
         Environment.GetEnvironmentVariable("LICENTA_TEST_MIGRATIONS_DIR") is { Length: > 0 } dir
             ? dir
             : Path.Combine(FindRepositoryRoot(), "db", "migrations");
+
+    /// <summary>
+    /// True for a SQL Server LocalDB instance (<c>(localdb)\Name</c>). LocalDB is reachable only
+    /// from the same machine, over shared memory or a local pipe, and has no TLS support, so the
+    /// test connections to it are not encrypted. The application itself never accepts this:
+    /// <see cref="DatabaseOptionsValidator"/> still rejects an unencrypted connection string.
+    /// </summary>
+    public static bool IsLocalDb(string connectionString) =>
+        new SqlConnectionStringBuilder(connectionString).DataSource.TrimStart().StartsWith("(localdb)", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Services wired exactly as in the application, against the low-privilege login.</summary>
     public TestApp CreateApp(Action<IServiceCollection>? configure = null) => new(AppConnectionString, configure);
@@ -381,6 +392,13 @@ internal sealed class TestApp : IDisposable
         var services = new ServiceCollection();
         services.AddLogging(b => b.ClearProviders().AddProvider(Logs).SetMinimumLevel(LogLevel.Trace));
         configure?.Invoke(services);
+        if (SqlTestDatabase.IsLocalDb(connectionString))
+        {
+            // Options.Create skips DatabaseOptionsValidator, which (rightly) refuses the
+            // unencrypted connection LocalDB needs. Registered first, so Core's TryAdd keeps it.
+            services.AddSingleton(new SqlConnectionFactory(Options.Create(new DatabaseOptions { ConnectionString = connectionString })));
+        }
+
         services.AddLicentaCore(o => o.ConnectionString = connectionString);
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
     }

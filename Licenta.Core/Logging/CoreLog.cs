@@ -66,6 +66,24 @@ internal static partial class CoreLog
     [LoggerMessage(EventId = 1040, Level = LogLevel.Warning, Message = "The database rejected input that passed local validation in {Operation}.")]
     public static partial void ServerRejectedValidatedInput(this ILogger logger, string operation);
 
+    [LoggerMessage(EventId = 1050, Level = LogLevel.Warning, Message = "{Operation} refused: the caller is not an administrator or the session has ended (user {ActorUserId}).")]
+    public static partial void UserAdminNotAuthorized(this ILogger logger, string operation, int? actorUserId);
+
+    [LoggerMessage(EventId = 1051, Level = LogLevel.Information, Message = "User {UserId} set active = {IsActive} by user {ActorUserId}.")]
+    public static partial void UserActiveChanged(this ILogger logger, int userId, bool isActive, int actorUserId);
+
+    [LoggerMessage(EventId = 1052, Level = LogLevel.Information, Message = "Password of user {UserId} reset by user {ActorUserId}.")]
+    public static partial void UserPasswordReset(this ILogger logger, int userId, int actorUserId);
+
+    [LoggerMessage(EventId = 1053, Level = LogLevel.Information, Message = "Login pause of user {UserId} cleared by user {ActorUserId}.")]
+    public static partial void UserUnlocked(this ILogger logger, int userId, int actorUserId);
+
+    [LoggerMessage(EventId = 1060, Level = LogLevel.Warning, Message = "The session of user {UserId} is no longer valid on the server; signed out locally.")]
+    public static partial void SessionEnded(this ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 1061, Level = LogLevel.Warning, Message = "Preferences not saved: the session is no longer valid.")]
+    public static partial void PreferencesNotAuthorized(this ILogger logger);
+
     [LoggerMessage(EventId = 2001, Level = LogLevel.Error, Message = "The database could not be reached or queried.")]
     public static partial void DatabaseUnreachable(this ILogger logger, Exception exception);
 
