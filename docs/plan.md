@@ -125,7 +125,13 @@ dintre partea SQL și partea C#. Pe scurt:
 - Limita se ține pe numele tastat, indiferent dacă există contul, iar pentru un nume
   inexistent se întoarce un salt fals, dar stabil. Astfel nu se poate afla ce conturi există.
 - După 5 încercări: pauză de 1 minut, care se dublează până la 15 minute. Încercările expiră
-  după 15 minute. Nu există blocare permanentă.
+  după 15 minute. Nu există blocare definitivă, dar cine repetă încercările poate ține un cont
+  în pauză; ieșirea este deblocarea de către administratorul bazei de date (acum) sau de către
+  un Admin din aplicație (Pasul 2).
+- Dovada parolei și token-urile de sesiune nu apar în nicio interogare, ca SQL Server să nu le
+  rețină în planurile de execuție; un test verifică asta.
+- Jurnalul primește rânduri doar pentru evenimente legate de un cont existent sau de o sesiune
+  validă, ca să nu poată fi umplut de oricine poate apela procedurile.
 - Roluri: enum `Role { Admin, Operator }` și constrângere CHECK în tabel. Fără rol implicit.
 - Nume de utilizator: 3–50 caractere din `A-Z a-z 0-9 . _ -`, respins dacă e mai lung (nu
   tăiat). După login se folosește numele din baza de date, nu cel tastat.
