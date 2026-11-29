@@ -4,8 +4,8 @@ namespace Licenta.Tests.Security;
 
 public sealed class BCryptPasswordHasherTests
 {
-    // Low cost keeps the unit tests fast; the integration tests exercise cost 12.
-    private const int Cost = 4;
+    // The lowest allowed cost keeps the unit tests fast; the integration tests exercise cost 12.
+    private const int Cost = 10;
 
     private readonly BCryptPasswordHasher _hasher = new();
 
@@ -21,8 +21,10 @@ public sealed class BCryptPasswordHasherTests
     }
 
     [Theory]
-    [InlineData(3)]
-    [InlineData(32)]
+    [InlineData(4)]
+    [InlineData(9)]
+    [InlineData(17)]
+    [InlineData(31)]
     public void Salt_rejects_out_of_range_cost(int cost) =>
         Assert.Throws<ArgumentOutOfRangeException>(() => _hasher.GenerateSalt(cost));
 
@@ -35,7 +37,7 @@ public sealed class BCryptPasswordHasherTests
 
         Assert.Equal(60, proof.Length);
         Assert.StartsWith(salt, proof, StringComparison.Ordinal);
-        Assert.Matches(@"^\$2a\$04\$[./A-Za-z0-9]{53}$", proof);
+        Assert.Matches(@"^\$2a\$10\$[./A-Za-z0-9]{53}$", proof);
     }
 
     [Fact]
@@ -93,6 +95,21 @@ public sealed class BCryptPasswordHasherTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => _hasher.ComputeProofAsync("correct horse battery", _hasher.GenerateSalt(Cost), cts.Token));
+    }
+
+    [Theory]
+    [InlineData("$2a$31$abcdefghijklmnopqrstuv")] // would pin a CPU core for days
+    [InlineData("$2a$17$abcdefghijklmnopqrstuv")]
+    [InlineData("$2a$09$abcdefghijklmnopqrstuv")]
+    [InlineData("$2a$04$abcdefghijklmnopqrstuv")]
+    [InlineData("$2a$99$abcdefghijklmnopqrstuv")] // BCrypt itself would throw SaltParseException
+    [InlineData("$2a$1x$abcdefghijklmnopqrstuv")]
+    [InlineData("$2a$12$short")]
+    [InlineData("")]
+    public void Proof_refuses_out_of_range_or_malformed_salt_without_starting_work(string salt)
+    {
+        // Thrown synchronously by the call itself: no Task is created, so no BCrypt work starts.
+        Assert.Throws<ArgumentException>(() => { _ = _hasher.ComputeProofAsync("correct horse battery", salt, CancellationToken.None); });
     }
 
     [Fact]

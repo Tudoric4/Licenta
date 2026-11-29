@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Licenta.Core.Auth;
+using Licenta.Core.Security;
 using Microsoft.Data.SqlClient;
 
 namespace Licenta.Core.Data;
@@ -166,14 +167,14 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
             cancellationToken);
     }
 
-    public Task<SetOwnPasswordDbStatus> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken)
+    public Task<SetOwnPasswordRecord> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken)
     {
         var tokenParameter = Token(sessionToken);
         ArgumentNullException.ThrowIfNull(currentProof);
         ArgumentNullException.ThrowIfNull(newSalt);
         ArgumentNullException.ThrowIfNull(newProof);
 
-        return RunStatusAsync<SetOwnPasswordDbStatus>(
+        return RunAsync(
             SetOwnPasswordProcedure,
             p =>
             {
@@ -182,6 +183,10 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
                 p.Add(VarChar("@NewSalt", SaltLength, newSalt));
                 p.Add(VarChar("@NewProof", ProofParameterLength, newProof));
             },
+            static reader => new SetOwnPasswordRecord(
+                ToEnum<SetOwnPasswordDbStatus>(Required(reader, "Status", static (r, i) => r.GetByte(i))),
+                Optional(reader, "RetryAfterSeconds", static (r, i) => r.GetInt32(i))),
+            RowMode.Required,
             cancellationToken);
     }
 
@@ -321,13 +326,15 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
         return status;
     }
 
+    // A value outside the cost range is a contract violation: it must never reach BCrypt
+    // (cost 31 would pin a CPU core for days, uncancellable).
     internal static int ValidWorkFactor(byte value) =>
-        value is >= Security.BCryptPasswordHasher.MinWorkFactor and <= Security.BCryptPasswordHasher.MaxWorkFactor
-            ? value
-            : throw new InvalidDataException("BcryptWorkFactor is out of range.");
+        BcryptCost.IsAllowed(value) ? value : throw new InvalidDataException("BcryptWorkFactor is out of range.");
 
     internal static string ValidSalt(string salt) =>
-        SaltPattern().IsMatch(salt) ? salt : throw new InvalidDataException("The salt does not have the BCrypt format.");
+        SaltPattern().IsMatch(salt) && BcryptCost.TryGetAllowedCost(salt, out _)
+            ? salt
+            : throw new InvalidDataException("The salt does not have the BCrypt format or its cost is out of range.");
 
     private static string ValidUsername(string username) =>
         username.Length is > 0 and <= UsernameRules.MaxLength ? username : throw new InvalidDataException("Username is out of range.");

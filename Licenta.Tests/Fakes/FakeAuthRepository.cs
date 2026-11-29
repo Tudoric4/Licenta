@@ -22,6 +22,8 @@ internal sealed class FakeAuthRepository : IAuthRepository
 
     public SetOwnPasswordDbStatus SetOwnPasswordStatus { get; set; } = SetOwnPasswordDbStatus.Changed;
 
+    public int? SetOwnPasswordRetryAfterSeconds { get; set; }
+
     public Exception? SetOwnPasswordException { get; set; }
 
     public Exception? LogoutException { get; set; }
@@ -95,13 +97,13 @@ internal sealed class FakeAuthRepository : IAuthRepository
         return Task.FromResult(CreateUserStatus);
     }
 
-    public Task<SetOwnPasswordDbStatus> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken)
+    public Task<SetOwnPasswordRecord> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken)
     {
         Record(nameof(SetOwnPasswordAsync));
         LastSetOwnPassword = (currentProof, newSalt, newProof);
         return SetOwnPasswordException is null
-            ? Task.FromResult(SetOwnPasswordStatus)
-            : Task.FromException<SetOwnPasswordDbStatus>(SetOwnPasswordException);
+            ? Task.FromResult(new SetOwnPasswordRecord(SetOwnPasswordStatus, SetOwnPasswordRetryAfterSeconds))
+            : Task.FromException<SetOwnPasswordRecord>(SetOwnPasswordException);
     }
 
     private void Record(string call)

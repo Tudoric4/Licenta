@@ -208,6 +208,20 @@ DECLARE @sql nvarchar(max) = N'CREATE DATABASE ' + QUOTENAME(@db) + N';';
 EXEC sys.sp_executesql @sql;
 '@ @{ db = $Database }
         Write-Host "Database '$Database' created."
+
+        # Defence in depth: Query Store persists plans, with sniffed parameter values, in the
+        # database file. The procedures never pass secrets to queries, but turn it off anyway.
+        # Not supported everywhere (older versions, some editions): warn and continue.
+        try {
+            Invoke-Sql $master @'
+DECLARE @sql nvarchar(max) = N'ALTER DATABASE ' + QUOTENAME(@db) + N' SET QUERY_STORE = OFF;';
+EXEC sys.sp_executesql @sql;
+'@ @{ db = $Database }
+            Write-Host 'Query Store turned off for the database.'
+        }
+        catch {
+            Write-Host "WARNING: could not turn Query Store off: $(Get-ErrorText $_)" -ForegroundColor Yellow
+        }
     }
 }
 catch {

@@ -33,4 +33,10 @@ public enum ChangePasswordStatus
     InvalidCurrentPassword,
     InvalidNewPassword,
     NotAuthorized,
+
+    /// <summary>
+    /// The account is paused after too many failed attempts (login or current password); the
+    /// change was not checked. Try again later.
+    /// </summary>
+    Throttled,
 }

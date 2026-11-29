@@ -5,22 +5,22 @@ namespace Licenta.Core.Logging;
 
 /// <summary>
 /// Source-generated log messages. Never pass passwords, salts, proofs, hashes or tokens here.
-/// Usernames are logged only after they passed <see cref="UsernameRules"/>, so they contain
-/// only <c>A-Z a-z 0-9 . _ -</c> (no line breaks or markup).
+/// A typed username is never logged before the database has confirmed the account: it may be a
+/// password typed into the wrong field. Names come from the database (login success) or from an
+/// account the database has just created; they contain only <c>A-Z a-z 0-9 . _ -</c>.
 /// </summary>
 internal static partial class CoreLog
 {
     [LoggerMessage(EventId = 1001, Level = LogLevel.Information, Message = "Login succeeded for {Username} (user {UserId}, role {Role}).")]
     public static partial void LoginSucceeded(this ILogger logger, string username, int userId, Role role);
 
-    [LoggerMessage(EventId = 1002, Level = LogLevel.Warning, Message = "Login failed for {Username}.")]
-    public static partial void LoginFailed(this ILogger logger, string username);
+    // No username in the failure events: the typed name is unconfirmed and may be a password.
+    [LoggerMessage(EventId = 1002, Level = LogLevel.Warning, Message = "Login failed.")]
+    public static partial void LoginFailed(this ILogger logger);
 
-    [LoggerMessage(EventId = 1003, Level = LogLevel.Warning, Message = "Login throttled for {Username}; retry after {RetryAfterSeconds} s.")]
-    public static partial void LoginThrottled(this ILogger logger, string username, int? retryAfterSeconds);
+    [LoggerMessage(EventId = 1003, Level = LogLevel.Warning, Message = "Login throttled; retry after {RetryAfterSeconds} s.")]
+    public static partial void LoginThrottled(this ILogger logger, int? retryAfterSeconds);
 
-    // The typed value is deliberately not logged: a username that breaks the rules is often a
-    // password typed into the wrong field.
     [LoggerMessage(EventId = 1004, Level = LogLevel.Warning, Message = "Login rejected locally: the username does not have a valid format.")]
     public static partial void LoginRejectedLocally(this ILogger logger);
 
@@ -56,6 +56,9 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 1031, Level = LogLevel.Warning, Message = "Password change for user {UserId} refused: wrong current password.")]
     public static partial void PasswordChangeWrongCurrent(this ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 1033, Level = LogLevel.Warning, Message = "Password change for user {UserId} refused: the account is paused; retry after {RetryAfterSeconds} s.")]
+    public static partial void PasswordChangeThrottled(this ILogger logger, int userId, int? retryAfterSeconds);
 
     [LoggerMessage(EventId = 1032, Level = LogLevel.Warning, Message = "Password change refused: the session is no longer valid.")]
     public static partial void PasswordChangeNotAuthorized(this ILogger logger);

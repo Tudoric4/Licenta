@@ -38,12 +38,13 @@ internal enum SetOwnPasswordDbStatus : byte
     Unauthorized = 1,
     WrongCurrentPassword = 2,
     InvalidInput = 3,
+    Paused = 4,
 }
 
-/// <summary>Result of <c>app.usp_App_GetState</c>.</summary>
+/// <summary>Result of <c>app.usp_App_GetState</c>. The work factor is already checked to be within the allowed cost range.</summary>
 internal sealed record AppStateRecord(int SchemaVersion, bool HasUsers, int BcryptWorkFactor);
 
-/// <summary>Result of <c>app.usp_Auth_Begin</c>. AttemptId and Salt are set only for <see cref="BeginLoginStatus.Continue"/>.</summary>
+/// <summary>Result of <c>app.usp_Auth_Begin</c>. AttemptId and Salt are set only for <see cref="BeginLoginStatus.Continue"/>; the salt's cost is already checked.</summary>
 internal sealed record BeginLoginRecord(BeginLoginStatus Status, Guid? AttemptId, string? Salt, int? RetryAfterSeconds);
 
 /// <summary>
@@ -56,6 +57,9 @@ internal sealed record CompleteLoginRecord(
     AuthenticatedUser? User,
     bool NeedsRehash,
     int? RetryAfterSeconds);
+
+/// <summary>Result of <c>app.usp_Users_SetOwnPassword</c>. RetryAfterSeconds is set for Paused, and for WrongCurrentPassword when that failure started a pause.</summary>
+internal sealed record SetOwnPasswordRecord(SetOwnPasswordDbStatus Status, int? RetryAfterSeconds);
 
 /// <summary>A valid session, from <c>app.usp_Session_Get</c>.</summary>
 internal sealed record SessionRecord(AuthenticatedUser User, string PasswordSalt);
@@ -82,5 +86,5 @@ internal interface IAuthRepository
 
     Task<CreateUserDbStatus> CreateUserAsync(byte[] sessionToken, string username, Role role, string salt, string proof, CancellationToken cancellationToken);
 
-    Task<SetOwnPasswordDbStatus> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken);
+    Task<SetOwnPasswordRecord> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken);
 }

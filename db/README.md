@@ -25,6 +25,9 @@ that is an administrator of the SQL Server instance. No `sqlcmd` is needed.
 - Each migration runs in one transaction. If it fails, it is rolled back and the script exits
   with a non-zero code.
 - `-Reset` asks you to type the database name; `-Force` skips that (for scripts only).
+- A newly created database gets Query Store turned off (defence in depth: plans can hold
+  parameter values; the procedures never pass secrets to queries anyway). Where the server
+  does not support this, the script warns and continues.
 - `-ConnectionString` replaces `-Server` and Windows authentication (automated tests with SQL
   authentication). It must point to `master`; it is never printed.
 - The default connection is encrypted with `TrustServerCertificate=True`, because a local SQL
@@ -52,6 +55,8 @@ Do not grant anything else to `licenta_app`, and do not make application users `
   `INSERT INTO dbo.SchemaVersion (Version, Description) VALUES (NNN, N'...')`. The runner
   refuses a migration that does not record its version.
 - Stored procedures: `SET NOCOUNT ON; SET XACT_ABORT ON;`, parameterized only, no dynamic SQL.
+- Copy every parameter into a local variable first (secrets only as `SHA2_256` hashes) and use
+  only the locals in queries and calls: sniffed parameter values are stored in plans.
 
 ## Unlocking a username
 

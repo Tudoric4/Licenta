@@ -4,20 +4,18 @@ namespace Licenta.Core.Security;
 
 /// <summary>
 /// BCrypt.Net-Next in "enhanced entropy" mode: the password is pre-hashed with SHA-384, so
-/// passwords longer than BCrypt's 72-byte limit are not truncated.
+/// passwords longer than BCrypt's 72-byte limit are not truncated. Only costs in
+/// <see cref="BcryptCost.Min"/>–<see cref="BcryptCost.Max"/> ever reach BCrypt.
 /// </summary>
 internal sealed class BCryptPasswordHasher : IPasswordHasher
 {
-    /// <summary>Range accepted by BCrypt.Net-Next.</summary>
-    public const int MinWorkFactor = 4;
-    public const int MaxWorkFactor = 31;
-
+    public const int SaltLength = 29;
     public const int ProofLength = 60;
 
     public string GenerateSalt(int workFactor)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(workFactor, MinWorkFactor);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(workFactor, MaxWorkFactor);
+        ArgumentOutOfRangeException.ThrowIfLessThan(workFactor, BcryptCost.Min);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(workFactor, BcryptCost.Max);
 
         // 'a' is the library default; stated explicitly because the database accepts $2a$, $2b$, $2y$.
         return BCrypt.Net.BCrypt.GenerateSalt(workFactor, 'a');
@@ -27,6 +25,13 @@ internal sealed class BCryptPasswordHasher : IPasswordHasher
     {
         ArgumentNullException.ThrowIfNull(password);
         ArgumentNullException.ThrowIfNull(salt);
+
+        // Checked on the caller's thread, before any work is scheduled: a hostile cost must
+        // never start an uninterruptible computation.
+        if (salt.Length != SaltLength || !BcryptCost.TryGetAllowedCost(salt, out _))
+        {
+            throw new ArgumentException("The salt does not have the expected format or cost.", nameof(salt));
+        }
 
         // BCrypt is CPU-bound for hundreds of milliseconds at cost 12; never run it on the caller
         // (a WPF UI thread). The token only prevents the start: BCrypt itself is not interruptible.

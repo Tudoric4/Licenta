@@ -172,11 +172,16 @@ public sealed class AuthServiceTests : IDisposable
         Assert.True(_logs.Contains(1007));
     }
 
-    [Fact]
-    public async Task Rehash_rejected_by_server_does_not_fail_the_login()
+    [Theory]
+    [InlineData((byte)SetOwnPasswordDbStatus.InvalidInput)]
+    [InlineData((byte)SetOwnPasswordDbStatus.Paused)]
+    [InlineData((byte)SetOwnPasswordDbStatus.Unauthorized)]
+    [InlineData((byte)SetOwnPasswordDbStatus.WrongCurrentPassword)]
+    public async Task Rehash_rejected_by_server_does_not_fail_the_login(byte status)
     {
         _repository.Complete = FakeAuthRepository.Success(new AuthenticatedUser(3, "someone", Role.Operator), needsRehash: true);
-        _repository.SetOwnPasswordStatus = SetOwnPasswordDbStatus.InvalidInput;
+        _repository.SetOwnPasswordStatus = (SetOwnPasswordDbStatus)status;
+        _repository.SetOwnPasswordRetryAfterSeconds = 60;
 
         var result = await _service.LoginAsync("someone", Password);
 
@@ -199,6 +204,35 @@ public sealed class AuthServiceTests : IDisposable
         Assert.Equal("second", _session.CurrentUser!.Username);
         Assert.Equal(firstCopy, Assert.Single(_repository.LogoutTokens));
         Assert.All(firstToken, b => Assert.Equal(0, b));
+    }
+
+    [Fact]
+    public async Task Failed_and_throttled_logins_do_not_log_the_typed_username()
+    {
+        const string typed = "Typed.Name.Xyz";
+        _repository.Complete = new CompleteLoginRecord(CompleteLoginStatus.Failed, null, null, false, 60);
+        await _service.LoginAsync(typed, Password);
+
+        _repository.Begin = new BeginLoginRecord(BeginLoginStatus.Throttled, null, null, 60);
+        await _service.LoginAsync(typed, Password);
+
+        _repository.Begin = new BeginLoginRecord(BeginLoginStatus.InvalidInput, null, null, null);
+        await _service.LoginAsync(typed, Password);
+
+        Assert.True(_logs.Contains(1002));
+        Assert.True(_logs.Contains(1003));
+        Assert.DoesNotContain(typed, _logs.AllText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Successful_login_logs_the_username_from_the_database_not_the_typed_one()
+    {
+        _repository.Complete = FakeAuthRepository.Success(new AuthenticatedUser(4, "Stored.Name", Role.Operator));
+
+        await _service.LoginAsync("stored.NAME", Password);
+
+        Assert.Contains("Stored.Name", _logs.AllText, StringComparison.Ordinal);
+        Assert.DoesNotContain("stored.NAME", _logs.AllText, StringComparison.Ordinal);
     }
 
     // ----- Logout -----
@@ -361,6 +395,7 @@ public sealed class AuthServiceTests : IDisposable
     [InlineData((byte)SetOwnPasswordDbStatus.Unauthorized, ChangePasswordStatus.NotAuthorized)]
     [InlineData((byte)SetOwnPasswordDbStatus.WrongCurrentPassword, ChangePasswordStatus.InvalidCurrentPassword)]
     [InlineData((byte)SetOwnPasswordDbStatus.InvalidInput, ChangePasswordStatus.InvalidNewPassword)]
+    [InlineData((byte)SetOwnPasswordDbStatus.Paused, ChangePasswordStatus.Throttled)]
     public async Task ChangePassword_maps_status(byte dbStatus, ChangePasswordStatus expected)
     {
         var user = await SignInAsAdminAsync();

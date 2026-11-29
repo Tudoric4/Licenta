@@ -57,7 +57,7 @@ internal sealed class AuthService : IAuthService
         switch (begin.Status)
         {
             case BeginLoginStatus.Throttled:
-                _logger.LoginThrottled(name, begin.RetryAfterSeconds);
+                _logger.LoginThrottled(begin.RetryAfterSeconds);
                 return new LoginResult(LoginStatus.Throttled, null, ToRetryAfter(begin.RetryAfterSeconds));
 
             case BeginLoginStatus.InvalidInput:
@@ -65,7 +65,7 @@ internal sealed class AuthService : IAuthService
                 return new LoginResult(LoginStatus.InvalidCredentials, null, null);
 
             case BeginLoginStatus.Continue when begin.AttemptId is { } attemptId && begin.Salt is { } salt:
-                return await CompleteLoginAsync(name, password, attemptId, salt, cancellationToken).ConfigureAwait(false);
+                return await CompleteLoginAsync(password, attemptId, salt, cancellationToken).ConfigureAwait(false);
 
             default:
                 throw new DataAccessException("Database call app.usp_Auth_Begin returned a result that does not match the contract.", new InvalidDataException("Missing attempt or salt."));
@@ -224,14 +224,14 @@ internal sealed class AuthService : IAuthService
             var newProofTask = _hasher.ComputeProofAsync(newPassword, newSalt, cancellationToken);
             await Task.WhenAll(currentProofTask, newProofTask).ConfigureAwait(false);
 
-            var status = await _repository.SetOwnPasswordAsync(
+            var result = await _repository.SetOwnPasswordAsync(
                 current.Token,
                 await currentProofTask.ConfigureAwait(false),
                 newSalt,
                 await newProofTask.ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
-            switch (status)
+            switch (result.Status)
             {
                 case SetOwnPasswordDbStatus.Changed:
                     _logger.PasswordChanged(current.User.UserId);
@@ -242,9 +242,17 @@ internal sealed class AuthService : IAuthService
                 case SetOwnPasswordDbStatus.WrongCurrentPassword:
                     _logger.PasswordChangeWrongCurrent(current.User.UserId);
                     return ChangePasswordStatus.InvalidCurrentPassword;
-                default:
+                case SetOwnPasswordDbStatus.Paused:
+                    _logger.PasswordChangeThrottled(current.User.UserId, result.RetryAfterSeconds);
+                    return ChangePasswordStatus.Throttled;
+                case SetOwnPasswordDbStatus.InvalidInput:
                     _logger.ServerRejectedValidatedInput(nameof(ChangeOwnPasswordAsync));
                     return ChangePasswordStatus.InvalidNewPassword;
+                default:
+                    // The repository only returns defined values; this guards a future enum member.
+                    throw new DataAccessException(
+                        "Database call app.usp_Users_SetOwnPassword returned a result that does not match the contract.",
+                        new InvalidDataException("Unhandled status."));
             }
         }
         finally
@@ -253,7 +261,7 @@ internal sealed class AuthService : IAuthService
         }
     }
 
-    private async Task<LoginResult> CompleteLoginAsync(string name, string password, Guid attemptId, string salt, CancellationToken cancellationToken)
+    private async Task<LoginResult> CompleteLoginAsync(string password, Guid attemptId, string salt, CancellationToken cancellationToken)
     {
         // The only BCrypt computation of the attempt; it runs for real and fake salts alike.
         var proof = await _hasher.ComputeProofAsync(password, salt, cancellationToken).ConfigureAwait(false);
@@ -261,7 +269,7 @@ internal sealed class AuthService : IAuthService
 
         if (complete.Status != CompleteLoginStatus.Succeeded || complete.User is not { } user || complete.SessionToken is not { } token)
         {
-            _logger.LoginFailed(name);
+            _logger.LoginFailed();
             return new LoginResult(LoginStatus.InvalidCredentials, null, ToRetryAfter(complete.RetryAfterSeconds));
         }
 
@@ -294,15 +302,16 @@ internal sealed class AuthService : IAuthService
             var state = await _repository.GetAppStateAsync(cancellationToken).ConfigureAwait(false);
             var salt = _hasher.GenerateSalt(state.BcryptWorkFactor);
             var proof = await _hasher.ComputeProofAsync(password, salt, cancellationToken).ConfigureAwait(false);
-            var status = await _repository.SetOwnPasswordAsync(token, currentProof, salt, proof, cancellationToken).ConfigureAwait(false);
+            var result = await _repository.SetOwnPasswordAsync(token, currentProof, salt, proof, cancellationToken).ConfigureAwait(false);
 
-            if (status == SetOwnPasswordDbStatus.Changed)
+            // Any non-success (including Paused) is logged and ignored: the login stands.
+            if (result.Status == SetOwnPasswordDbStatus.Changed)
             {
                 _logger.RehashSucceeded(user.UserId, state.BcryptWorkFactor);
             }
             else
             {
-                _logger.RehashRejected(user.UserId, status.ToString());
+                _logger.RehashRejected(user.UserId, result.Status.ToString());
             }
         }
         catch (Exception ex) when (ex is DataAccessException or OperationCanceledException or InvalidOperationException or ArgumentException)
