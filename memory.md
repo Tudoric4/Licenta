@@ -34,8 +34,8 @@ XAML este `AutomationId`), cu capturi doar ale ferestrei aplicației.
 
 **Aplicația a fost verificată pe o bază de probă, `LicentaVerify`, nu pe `LicentaDb`.** Motiv:
 sesiunea nu a avut voie să șteargă `LicentaDb` (vezi „Rămas deschis”), iar primul administrator
-al bazei reale trebuie creat de utilizator, cu parola lui. `LicentaVerify` conține un singur
-cont de test și poate fi ștearsă oricând.
+al bazei reale trebuie creat de utilizator, cu parola lui. `LicentaVerify` conținea un singur
+cont de test și a fost ștearsă la cererea utilizatorului, după reverificarea bug-ului de limbă.
 
 | Nr. | Verificare | Rezultat |
 |---|---|---|
@@ -94,9 +94,7 @@ sărite; niciun pachet vulnerabil. De reținut din review: `CultureInfo.CurrentC
 
    După ea, `dotnet run --project Licenta` deschide fereastra de prim administrator. Confirmarea
    tastată de la `-Reset` rămâne astfel neverificată pe PowerShell 5.1 până la această rulare.
-2. Baza de probă `LicentaVerify` a rămas pe SQL Server-ul utilizatorului; nu mai este
-   necesară și poate fi ștearsă din SSMS.
-3. Căsuțele de mesaj (`MessageBox`) au aspectul clasic de Windows, fără stiluri vizuale. Doar
+2. Căsuțele de mesaj (`MessageBox`) au aspectul clasic de Windows, fără stiluri vizuale. Doar
    estetic; dispare la Pasul 2, odată cu WPF-UI.
 
 De ce testele de integrare nu rulează pe Windows fără pregătire: ele creează un cont SQL cu
