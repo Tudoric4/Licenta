@@ -1,0 +1,109 @@
+using System.Text.Json;
+using Licenta.Core.Ml;
+
+namespace Licenta.Tests.Fakes;
+
+/// <summary>
+/// An <see cref="IMlClient"/> whose answers the test sets. <see cref="RunJobAsync"/> reports the
+/// scripted job states one by one, synchronously, then returns the last one.
+/// </summary>
+internal sealed class FakeMlClient : IMlClient
+{
+    public const string JobId = "0123456789abcdef0123456789abcdef";
+
+    public MlGpuInfo Gpu { get; set; } = new(true, null, "Test GPU", 8188, 7000, 1188, "617.42", "13.0", 45, 2);
+
+    public MlHealth Health { get; set; } = new("ok", MlApi.Version, "0.3.0", 1.5, false, null);
+
+    /// <summary>The states <see cref="RunJobAsync"/> goes through; the last one is its result.</summary>
+    public List<MlJob> JobStates { get; } = [];
+
+    public Exception? GpuFailure { get; set; }
+
+    public Exception? JobFailure { get; set; }
+
+    /// <summary>When set, <see cref="RunJobAsync"/> waits for it (and for the caller's token) after reporting its states.</summary>
+    public TaskCompletionSource? JobGate { get; set; }
+
+    public List<string> Calls { get; } = [];
+
+    public static MlJob Job(MlJobState state, double progress = 0, string? stage = null, object? result = null, string kind = MlApi.EnvironmentCheckJob) =>
+        new(
+            JobId,
+            kind,
+            state,
+            progress,
+            stage,
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            null,
+            null,
+            result is null ? null : JsonSerializer.SerializeToElement(result),
+            state == MlJobState.Failed ? new MlError("internal_error", "The job failed.") : null);
+
+    /// <summary>A succeeded environment check with the given result fields (snake_case, as on the wire).</summary>
+    public static MlJob EnvironmentJob(bool torchInstalled = true, string? torchVersion = "2.15.0+cu130", bool? cudaAvailable = true, string? cudaVersion = "13.0", string? deviceName = "Test GPU", bool gpuTestPassed = true) =>
+        Job(MlJobState.Succeeded, 1, null, new Dictionary<string, object?>
+        {
+            ["torch_installed"] = torchInstalled,
+            ["torch_version"] = torchVersion,
+            ["cuda_available"] = cudaAvailable,
+            ["cuda_version"] = cudaVersion,
+            ["device_name"] = deviceName,
+            ["gpu_test_passed"] = gpuTestPassed,
+        });
+
+    public Task<MlHealth> GetHealthAsync(CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(GetHealthAsync));
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(Health);
+    }
+
+    public Task<MlGpuInfo> GetGpuAsync(CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(GetGpuAsync));
+        cancellationToken.ThrowIfCancellationRequested();
+        return GpuFailure is { } failure ? Task.FromException<MlGpuInfo>(failure) : Task.FromResult(Gpu);
+    }
+
+    public Task<MlJob> StartJobAsync(string kind, JsonElement? parameters = null, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(StartJobAsync) + ":" + kind);
+        return Task.FromResult(JobStates.Count > 0 ? JobStates[0] : Job(MlJobState.Queued, kind: kind));
+    }
+
+    public Task<MlJob> GetJobAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(GetJobAsync));
+        return Task.FromResult(JobStates.Count > 0 ? JobStates[^1] : Job(MlJobState.Succeeded, 1));
+    }
+
+    public Task<MlJob> CancelJobAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(CancelJobAsync));
+        return Task.FromResult(Job(MlJobState.Cancelled));
+    }
+
+    public async Task<MlJob> RunJobAsync(string kind, JsonElement? parameters = null, IProgress<MlJob>? progress = null, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(RunJobAsync) + ":" + kind);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (JobFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        MlJob last = JobStates.Count > 0 ? JobStates[^1] : EnvironmentJob();
+        foreach (MlJob state in JobStates)
+        {
+            progress?.Report(state);
+        }
+
+        if (JobGate is { } gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        return last;
+    }
+}

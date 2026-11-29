@@ -5,10 +5,89 @@
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
       Title="{loc:Loc Nav_Dashboard}">
-    <StackPanel Margin="32,16,32,24">
-        <TextBlock x:Name="WelcomeText" Text="{Binding WelcomeText, Mode=OneWay}" Style="{StaticResource PageTitleStyle}" />
-        <TextBlock Text="{loc:Loc Dashboard_Description}" Style="{StaticResource PageDescriptionStyle}" />
-        <views:MessageBar Severity="Informational"
-                    Message="{loc:Loc Dashboard_Status}" />
-    </StackPanel>
+    <Page.Resources>
+        <Style x:Key="RowLabelStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="Margin" Value="0,4,24,4" />
+        </Style>
+        <Style x:Key="RowValueStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,4,0,4" />
+        </Style>
+    </Page.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="32,16,32,24" MaxWidth="720" HorizontalAlignment="Left">
+            <TextBlock x:Name="WelcomeText" Text="{Binding WelcomeText, Mode=OneWay}" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock Text="{loc:Loc Dashboard_Description}" Style="{StaticResource PageDescriptionStyle}" />
+
+            <ui:Card Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Text="{loc:Loc Dashboard_Ml_Title}" Style="{StaticResource SectionTitleStyle}" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="MlLabels" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{loc:Loc Dashboard_Ml_Server}" Style="{StaticResource RowLabelStyle}" />
+                        <TextBlock x:Name="MlServerStateText" Grid.Column="1" Text="{Binding ServerStateText, Mode=OneWay}"
+                                   Style="{StaticResource RowValueStyle}" FontWeight="SemiBold" />
+                    </Grid>
+
+                    <Grid Visibility="{Binding HasGpu, Mode=OneWay, Converter={StaticResource BooleanToVisibility}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="MlLabels" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc Dashboard_Ml_Gpu}" Style="{StaticResource RowLabelStyle}" />
+                        <TextBlock x:Name="MlGpuNameText" Grid.Row="0" Grid.Column="1" Text="{Binding GpuName, Mode=OneWay}" Style="{StaticResource RowValueStyle}" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Loc Dashboard_Ml_Vram}" Style="{StaticResource RowLabelStyle}" />
+                        <TextBlock x:Name="MlVramText" Grid.Row="1" Grid.Column="1" Text="{Binding VramText, Mode=OneWay}" Style="{StaticResource RowValueStyle}" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Loc Dashboard_Ml_Driver}" Style="{StaticResource RowLabelStyle}" />
+                        <TextBlock x:Name="MlDriverText" Grid.Row="2" Grid.Column="1" Text="{Binding DriverText, Mode=OneWay}" Style="{StaticResource RowValueStyle}" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="{loc:Loc Dashboard_Ml_Cuda}" Style="{StaticResource RowLabelStyle}" />
+                        <TextBlock x:Name="MlCudaText" Grid.Row="3" Grid.Column="1" Text="{Binding CudaText, Mode=OneWay}" Style="{StaticResource RowValueStyle}" />
+                    </Grid>
+
+                    <TextBlock x:Name="MlLastCheckedText" Text="{Binding LastCheckedText, Mode=OneWay}"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,8,0,0" />
+
+                    <views:MessageBar x:Name="MlGpuWarningBar" Severity="Warning" Margin="0,12,0,0"
+                                      Message="{Binding GpuWarningText, Mode=OneWay}" />
+                    <views:MessageBar x:Name="MlTorchOkBar" Severity="Success" Margin="0,12,0,0"
+                                      Message="{Binding TorchOkText, Mode=OneWay}" />
+                    <views:MessageBar x:Name="MlTorchWarningBar" Severity="Warning" Margin="0,12,0,0"
+                                      Message="{Binding TorchWarningText, Mode=OneWay}" />
+                    <views:MessageBar x:Name="MlErrorBar" Severity="Error" Margin="0,12,0,0"
+                                      Message="{Binding ErrorText, Mode=OneWay}" />
+
+                    <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
+                        <ui:Button x:Name="MlCheckButton" Content="{loc:Loc Dashboard_Ml_Check}" Appearance="Primary"
+                                   Command="{Binding CheckEnvironmentCommand}" />
+                        <ui:Button x:Name="MlCancelButton" Content="{loc:Loc Common_Cancel}" Margin="12,0,0,0"
+                                   Command="{Binding CheckEnvironmentCancelCommand}"
+                                   Visibility="{Binding IsChecking, Mode=OneWay, Converter={StaticResource BooleanToVisibility}}" />
+                    </StackPanel>
+
+                    <StackPanel Margin="0,12,0,0"
+                                Visibility="{Binding IsChecking, Mode=OneWay, Converter={StaticResource BooleanToVisibility}}">
+                        <TextBlock x:Name="MlStageText" Text="{Binding StageText, Mode=OneWay}"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,6" />
+                        <ProgressBar x:Name="MlProgress" Width="320" HorizontalAlignment="Left" Minimum="0" Maximum="1"
+                                     Value="{Binding CheckProgress, Mode=OneWay}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate, Mode=OneWay}" />
+                    </StackPanel>
+                </StackPanel>
+            </ui:Card>
+
+            <views:MessageBar Severity="Informational"
+                              Message="{Binding IdleInfoText, Mode=OneWay}" />
+        </StackPanel>
+    </ScrollViewer>
 </Page>

@@ -6,6 +6,8 @@ using System.Windows.Threading;
 using Licenta.Core;
 using Licenta.Core.App;
 using Licenta.Core.Data;
+using Licenta.Core.Ml;
+using Licenta.Core.Storage;
 using Licenta.Core.Ui;
 using Licenta.Services;
 using Licenta.Views;
@@ -105,11 +107,14 @@ public partial class App : Application
         {
             _host = BuildHost();
 
-            // Resolved here on purpose: the "Ui" section and the connection string are validated
-            // when these services are first created, and an invalid configuration must be
-            // reported as a configuration error.
+            // Resolved here on purpose: the configuration sections and the connection string are
+            // validated when these services are first created, and an invalid configuration must
+            // be reported as a configuration error.
             var appearance = _host.Services.GetRequiredService<IAppearanceService>();
             appearance.Apply(appearance.Defaults);
+
+            // Validates the "Ml" and "Storage" sections. Creating the host starts no process.
+            _host.Services.GetRequiredService<IMlServerHost>();
             return _host.Services.GetRequiredService<IAppStateService>();
         }
         catch (Exception ex)
@@ -216,6 +221,12 @@ public partial class App : Application
         services.AddLicentaCore(o => o.ConnectionString = database.ConnectionString);
         services.AddLicentaViewModels();
         services.Configure<UiOptions>(builder.Configuration.GetSection(UiOptions.SectionName));
+
+        // The ML server is started on demand; the hosted service only stops it when the host stops.
+        services.AddLicentaMl();
+        services.Configure<MlOptions>(builder.Configuration.GetSection(MlOptions.SectionName));
+        services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.SectionName));
+        services.AddHostedService<MlServerShutdown>();
 
         services.AddSingleton<Localizer>();
         services.AddSingleton<ILocalizer>(static sp => sp.GetRequiredService<Localizer>());

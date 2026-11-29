@@ -1,7 +1,9 @@
 using Licenta.Core.App;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
+using Licenta.Core.Ml;
 using Licenta.Core.Security;
+using Licenta.Core.Storage;
 using Licenta.Core.Ui;
 using Licenta.Core.Users;
 using Licenta.Core.ViewModels;
@@ -54,10 +56,37 @@ public static class ServiceCollectionExtensions
     }
 
     /// <summary>
+    /// Registers what owns and talks to the ML server process, as singletons: the process lives
+    /// as long as the application needs it, across sign-ins. Nothing is started here; the server
+    /// starts when <see cref="IMlServerHost"/> is first asked for it. The caller must configure
+    /// <see cref="MlOptions"/> and <see cref="StorageOptions"/>, register logging, and call
+    /// <see cref="MlServerHost.ShutdownAsync"/> when the application exits.
+    /// </summary>
+    public static IServiceCollection AddLicentaMl(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddOptions<MlOptions>().ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<MlOptions>, MlOptionsValidator>());
+        services.AddOptions<StorageOptions>().ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<StorageOptions>, StorageOptionsValidator>());
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.TryAddSingleton<MlHttpChannel>();
+        services.TryAddSingleton<IMlServerLauncher, ProcessMlServerLauncher>();
+        services.TryAddSingleton<MlServerHost>();
+        services.TryAddSingleton<IMlServerHost>(static sp => sp.GetRequiredService<MlServerHost>());
+        services.TryAddSingleton<IMlClient, MlClient>();
+
+        return services;
+    }
+
+    /// <summary>
     /// Registers the view-models and what they share. Everything is scoped: the application
     /// creates one scope per top-level window, so nothing of one sign-in survives into the next.
     /// The caller must also register <see cref="ILocalizer"/>, <see cref="IAppearanceService"/>,
-    /// <see cref="IAppNavigator"/> and <see cref="IDialogService"/>, and configure <see cref="UiOptions"/>.
+    /// <see cref="IAppNavigator"/> and <see cref="IDialogService"/>, configure <see cref="UiOptions"/>, and call
+    /// <see cref="AddLicentaMl"/>.
     /// </summary>
     public static IServiceCollection AddLicentaViewModels(this IServiceCollection services)
     {

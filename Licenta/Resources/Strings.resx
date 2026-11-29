@@ -177,8 +177,101 @@
   <data name="Dashboard_Description" xml:space="preserve">
     <value>Overview of the inspection system.</value>
   </data>
-  <data name="Dashboard_Status" xml:space="preserve">
-    <value>The state of the ML server and of the GPU will be shown here.</value>
+  <data name="Dashboard_Ml_Title" xml:space="preserve">
+    <value>ML environment</value>
+  </data>
+  <data name="Dashboard_Ml_Server" xml:space="preserve">
+    <value>ML server</value>
+  </data>
+  <data name="Dashboard_Ml_Gpu" xml:space="preserve">
+    <value>Graphics card</value>
+  </data>
+  <data name="Dashboard_Ml_Vram" xml:space="preserve">
+    <value>Video memory</value>
+  </data>
+  <data name="Dashboard_Ml_Driver" xml:space="preserve">
+    <value>Driver version</value>
+  </data>
+  <data name="Dashboard_Ml_Cuda" xml:space="preserve">
+    <value>CUDA supported by the driver</value>
+  </data>
+  <data name="Dashboard_Ml_Check" xml:space="preserve">
+    <value>Check ML environment</value>
+  </data>
+  <data name="Dashboard_Ml_IdleInfo" xml:space="preserve">
+    <value>The ML server starts only when it is needed and stops after {0} minute(s) without activity.</value>
+  </data>
+  <data name="Dashboard_Ml_VramValue" xml:space="preserve">
+    <value>{0} MB free of {1} MB</value>
+  </data>
+  <data name="Dashboard_Ml_NoGpu" xml:space="preserve">
+    <value>No NVIDIA graphics card was found. Training and inspection need one.</value>
+  </data>
+  <data name="Dashboard_Ml_TorchOk" xml:space="preserve">
+    <value>PyTorch {0} can use the graphics card (CUDA {1}).</value>
+  </data>
+  <data name="Dashboard_Ml_TorchCpuOnly" xml:space="preserve">
+    <value>PyTorch {0} is installed, but it cannot use the graphics card.</value>
+  </data>
+  <data name="Dashboard_Ml_TorchGpuFailed" xml:space="preserve">
+    <value>PyTorch {0} sees the graphics card, but the test computation on it failed.</value>
+  </data>
+  <data name="Dashboard_Ml_TorchMissing" xml:space="preserve">
+    <value>PyTorch is not installed. Run ml\setup.ps1, then check again.</value>
+  </data>
+  <data name="Dashboard_Ml_LastChecked" xml:space="preserve">
+    <value>Last checked: {0}</value>
+  </data>
+  <data name="Dashboard_Ml_NotChecked" xml:space="preserve">
+    <value>Not checked yet.</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_StartingServer" xml:space="preserve">
+    <value>Starting the ML server…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_ReadingGpu" xml:space="preserve">
+    <value>Reading the graphics card…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_LoadingTorch" xml:space="preserve">
+    <value>Loading PyTorch…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_CheckingCuda" xml:space="preserve">
+    <value>Checking CUDA…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_TestingGpu" xml:space="preserve">
+    <value>Testing the graphics card…</value>
+  </data>
+  <data name="MlState_Stopped" xml:space="preserve">
+    <value>Stopped</value>
+  </data>
+  <data name="MlState_Starting" xml:space="preserve">
+    <value>Starting…</value>
+  </data>
+  <data name="MlState_Running" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="MlState_Stopping" xml:space="preserve">
+    <value>Stopping…</value>
+  </data>
+  <data name="MlState_Faulted" xml:space="preserve">
+    <value>Error</value>
+  </data>
+  <data name="Ml_Err_NotInstalled" xml:space="preserve">
+    <value>The ML environment is not installed. Run ml\setup.ps1, then try again.</value>
+  </data>
+  <data name="Ml_Err_StartFailed" xml:space="preserve">
+    <value>The ML server could not be started. The details are in the log.</value>
+  </data>
+  <data name="Ml_Err_RestartLimit" xml:space="preserve">
+    <value>The ML server failed several times in a row. Try again in a few minutes.</value>
+  </data>
+  <data name="Ml_Err_Busy" xml:space="preserve">
+    <value>The graphics card is busy with another operation. Try again after it has finished.</value>
+  </data>
+  <data name="Ml_Err_Unavailable" xml:space="preserve">
+    <value>The ML server did not answer. Try again.</value>
+  </data>
+  <data name="Ml_Err_Generic" xml:space="preserve">
+    <value>The operation failed. The details are in the log.</value>
   </data>
   <data name="Projects_Description" xml:space="preserve">
     <value>One project for each product or line: its defect types and its images.</value>

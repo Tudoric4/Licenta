@@ -1,4 +1,5 @@
 using Licenta.Core.Auth;
+using Licenta.Core.Ml;
 
 namespace Licenta.Core.Ui;
 
@@ -54,6 +55,33 @@ public static class TextKeys
     public const string LockInvalidPassword = "Lock_InvalidPassword";
 
     public const string DashboardWelcome = "Dashboard_Welcome";
+    public const string DashboardMlIdleInfo = "Dashboard_Ml_IdleInfo";
+    public const string DashboardMlVramValue = "Dashboard_Ml_VramValue";
+    public const string DashboardMlNoGpu = "Dashboard_Ml_NoGpu";
+    public const string DashboardMlTorchOk = "Dashboard_Ml_TorchOk";
+    public const string DashboardMlTorchCpuOnly = "Dashboard_Ml_TorchCpuOnly";
+    public const string DashboardMlTorchGpuFailed = "Dashboard_Ml_TorchGpuFailed";
+    public const string DashboardMlTorchMissing = "Dashboard_Ml_TorchMissing";
+    public const string DashboardMlLastChecked = "Dashboard_Ml_LastChecked";
+    public const string DashboardMlNotChecked = "Dashboard_Ml_NotChecked";
+    public const string DashboardMlStageStartingServer = "Dashboard_Ml_Stage_StartingServer";
+    public const string DashboardMlStageReadingGpu = "Dashboard_Ml_Stage_ReadingGpu";
+    public const string DashboardMlStageLoadingTorch = "Dashboard_Ml_Stage_LoadingTorch";
+    public const string DashboardMlStageCheckingCuda = "Dashboard_Ml_Stage_CheckingCuda";
+    public const string DashboardMlStageTestingGpu = "Dashboard_Ml_Stage_TestingGpu";
+
+    public const string MlStateStopped = "MlState_Stopped";
+    public const string MlStateStarting = "MlState_Starting";
+    public const string MlStateRunning = "MlState_Running";
+    public const string MlStateStopping = "MlState_Stopping";
+    public const string MlStateFaulted = "MlState_Faulted";
+
+    public const string MlErrorNotInstalled = "Ml_Err_NotInstalled";
+    public const string MlErrorStartFailed = "Ml_Err_StartFailed";
+    public const string MlErrorRestartLimit = "Ml_Err_RestartLimit";
+    public const string MlErrorBusy = "Ml_Err_Busy";
+    public const string MlErrorUnavailable = "Ml_Err_Unavailable";
+    public const string MlErrorGeneric = "Ml_Err_Generic";
 
     public const string UsersYou = "Users_You";
     public const string UsersStatusActive = "Users_Status_Active";
@@ -115,5 +143,26 @@ public static class TextKeys
         AppTheme.Light => ThemeLight,
         AppTheme.Dark => ThemeDark,
         _ => throw new ArgumentOutOfRangeException(nameof(theme), theme, "Unknown theme."),
+    };
+
+    public static string ForMlServerState(MlServerState state) => state switch
+    {
+        MlServerState.Stopped => MlStateStopped,
+        MlServerState.Starting => MlStateStarting,
+        MlServerState.Running => MlStateRunning,
+        MlServerState.Stopping => MlStateStopping,
+        MlServerState.Faulted => MlStateFaulted,
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Unknown ML server state."),
+    };
+
+    /// <summary>The message shown for a failed ML operation. Server texts are never shown; they go to the log.</summary>
+    public static string ForMlError(MlErrorKind kind) => kind switch
+    {
+        MlErrorKind.NotInstalled => MlErrorNotInstalled,
+        MlErrorKind.StartFailed => MlErrorStartFailed,
+        MlErrorKind.RestartLimit => MlErrorRestartLimit,
+        MlErrorKind.Busy => MlErrorBusy,
+        MlErrorKind.Unavailable or MlErrorKind.Timeout or MlErrorKind.HostStopped => MlErrorUnavailable,
+        _ => MlErrorGeneric,
     };
 }

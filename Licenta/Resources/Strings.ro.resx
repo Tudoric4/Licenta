@@ -177,8 +177,101 @@
   <data name="Dashboard_Description" xml:space="preserve">
     <value>Privire de ansamblu asupra sistemului de inspecție.</value>
   </data>
-  <data name="Dashboard_Status" xml:space="preserve">
-    <value>Aici va fi afișată starea serverului ML și a plăcii grafice.</value>
+  <data name="Dashboard_Ml_Title" xml:space="preserve">
+    <value>Mediul ML</value>
+  </data>
+  <data name="Dashboard_Ml_Server" xml:space="preserve">
+    <value>Server ML</value>
+  </data>
+  <data name="Dashboard_Ml_Gpu" xml:space="preserve">
+    <value>Placă grafică</value>
+  </data>
+  <data name="Dashboard_Ml_Vram" xml:space="preserve">
+    <value>Memorie video</value>
+  </data>
+  <data name="Dashboard_Ml_Driver" xml:space="preserve">
+    <value>Versiune driver</value>
+  </data>
+  <data name="Dashboard_Ml_Cuda" xml:space="preserve">
+    <value>CUDA suportat de driver</value>
+  </data>
+  <data name="Dashboard_Ml_Check" xml:space="preserve">
+    <value>Verifică mediul ML</value>
+  </data>
+  <data name="Dashboard_Ml_IdleInfo" xml:space="preserve">
+    <value>Serverul ML pornește doar când este nevoie de el și se oprește după {0} minut(e) fără activitate.</value>
+  </data>
+  <data name="Dashboard_Ml_VramValue" xml:space="preserve">
+    <value>{0} MB liberi din {1} MB</value>
+  </data>
+  <data name="Dashboard_Ml_NoGpu" xml:space="preserve">
+    <value>Nu a fost găsită nicio placă grafică NVIDIA. Antrenarea și inspecția au nevoie de una.</value>
+  </data>
+  <data name="Dashboard_Ml_TorchOk" xml:space="preserve">
+    <value>PyTorch {0} poate folosi placa grafică (CUDA {1}).</value>
+  </data>
+  <data name="Dashboard_Ml_TorchCpuOnly" xml:space="preserve">
+    <value>PyTorch {0} este instalat, dar nu poate folosi placa grafică.</value>
+  </data>
+  <data name="Dashboard_Ml_TorchGpuFailed" xml:space="preserve">
+    <value>PyTorch {0} vede placa grafică, dar calculul de probă pe ea a eșuat.</value>
+  </data>
+  <data name="Dashboard_Ml_TorchMissing" xml:space="preserve">
+    <value>PyTorch nu este instalat. Rulează ml\setup.ps1, apoi verifică din nou.</value>
+  </data>
+  <data name="Dashboard_Ml_LastChecked" xml:space="preserve">
+    <value>Ultima verificare: {0}</value>
+  </data>
+  <data name="Dashboard_Ml_NotChecked" xml:space="preserve">
+    <value>Încă neverificat.</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_StartingServer" xml:space="preserve">
+    <value>Se pornește serverul ML…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_ReadingGpu" xml:space="preserve">
+    <value>Se citește placa grafică…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_LoadingTorch" xml:space="preserve">
+    <value>Se încarcă PyTorch…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_CheckingCuda" xml:space="preserve">
+    <value>Se verifică CUDA…</value>
+  </data>
+  <data name="Dashboard_Ml_Stage_TestingGpu" xml:space="preserve">
+    <value>Se testează placa grafică…</value>
+  </data>
+  <data name="MlState_Stopped" xml:space="preserve">
+    <value>Oprit</value>
+  </data>
+  <data name="MlState_Starting" xml:space="preserve">
+    <value>Pornește…</value>
+  </data>
+  <data name="MlState_Running" xml:space="preserve">
+    <value>Pornit</value>
+  </data>
+  <data name="MlState_Stopping" xml:space="preserve">
+    <value>Se oprește…</value>
+  </data>
+  <data name="MlState_Faulted" xml:space="preserve">
+    <value>Eroare</value>
+  </data>
+  <data name="Ml_Err_NotInstalled" xml:space="preserve">
+    <value>Mediul ML nu este instalat. Rulează ml\setup.ps1, apoi încearcă din nou.</value>
+  </data>
+  <data name="Ml_Err_StartFailed" xml:space="preserve">
+    <value>Serverul ML nu a putut fi pornit. Detaliile sunt în log.</value>
+  </data>
+  <data name="Ml_Err_RestartLimit" xml:space="preserve">
+    <value>Serverul ML a eșuat de mai multe ori la rând. Încearcă din nou peste câteva minute.</value>
+  </data>
+  <data name="Ml_Err_Busy" xml:space="preserve">
+    <value>Placa grafică este ocupată cu altă operație. Încearcă din nou după ce se termină.</value>
+  </data>
+  <data name="Ml_Err_Unavailable" xml:space="preserve">
+    <value>Serverul ML nu a răspuns. Încearcă din nou.</value>
+  </data>
+  <data name="Ml_Err_Generic" xml:space="preserve">
+    <value>Operația a eșuat. Detaliile sunt în log.</value>
   </data>
   <data name="Projects_Description" xml:space="preserve">
     <value>Câte un proiect pentru fiecare produs sau linie: tipurile lui de defecte și imaginile lui.</value>

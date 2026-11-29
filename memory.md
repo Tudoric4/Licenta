@@ -16,7 +16,7 @@ este în skill-ul `pas`, specificația în `docs/plan.md`).
 | 0 | Fundație: structură, reguli, plan, skill-uri, diagramă, review cod existent | gata |
 | 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
-| 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | neînceput |
+| 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | în lucru (branch `pas-3-server-python`) |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
 | 5 | Modulul de evaluare a datasetului | neînceput |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |

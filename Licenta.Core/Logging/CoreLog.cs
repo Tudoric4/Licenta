@@ -1,4 +1,5 @@
 using Licenta.Core.Auth;
+using Licenta.Core.Ml;
 using Microsoft.Extensions.Logging;
 
 namespace Licenta.Core.Logging;
@@ -104,6 +105,61 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 3012, Level = LogLevel.Warning, Message = "Unlock failed (user {UserId}).")]
     public static partial void ShellUnlockFailed(this ILogger logger, int userId);
+
+    // ML server. Never pass the token, an Authorization header or a request body here.
+    [LoggerMessage(EventId = 4001, Level = LogLevel.Information, Message = "Starting the ML server.")]
+    public static partial void MlServerStarting(this ILogger logger);
+
+    [LoggerMessage(EventId = 4002, Level = LogLevel.Information, Message = "The ML server is running (ready after {ElapsedMs} ms).")]
+    public static partial void MlServerStarted(this ILogger logger, long elapsedMs);
+
+    [LoggerMessage(EventId = 4003, Level = LogLevel.Error, Message = "The ML server could not be started ({Kind}).")]
+    public static partial void MlServerStartFailed(this ILogger logger, MlErrorKind kind, Exception exception);
+
+    [LoggerMessage(EventId = 4004, Level = LogLevel.Information, Message = "Nothing needed the ML server for {Minutes} minute(s); stopping it.")]
+    public static partial void MlServerIdleShutdown(this ILogger logger, int minutes);
+
+    [LoggerMessage(EventId = 4005, Level = LogLevel.Information, Message = "The ML server is stopped.")]
+    public static partial void MlServerStopped(this ILogger logger);
+
+    [LoggerMessage(EventId = 4006, Level = LogLevel.Warning, Message = "The ML server exited unexpectedly (needed right now: {Needed}).")]
+    public static partial void MlServerCrashed(this ILogger logger, bool needed);
+
+    [LoggerMessage(EventId = 4007, Level = LogLevel.Error, Message = "The ML server failed {Count} times within {Minutes} minutes; it is not started again for now.")]
+    public static partial void MlServerRestartLimit(this ILogger logger, int count, int minutes);
+
+    [LoggerMessage(EventId = 4008, Level = LogLevel.Warning, Message = "Stopping the ML server process failed.")]
+    public static partial void MlServerStopFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 4009, Level = LogLevel.Warning, Message = "A listener of the ML server status failed.")]
+    public static partial void MlServerListenerFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 4010, Level = LogLevel.Information, Message = "ML server: {Line}")]
+    public static partial void MlServerOutput(this ILogger logger, string line);
+
+    [LoggerMessage(EventId = 4011, Level = LogLevel.Warning, Message = "The ML server process could not be placed in a job object; it still stops when its standard input closes.")]
+    public static partial void MlServerJobObjectFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 4012, Level = LogLevel.Information, Message = "The ML server process exited with code {ExitCode}.")]
+    public static partial void MlServerProcessExited(this ILogger logger, int exitCode);
+
+    [LoggerMessage(EventId = 4013, Level = LogLevel.Error, Message = "The ML server process did not exit after it was killed.")]
+    public static partial void MlServerKillTimedOut(this ILogger logger);
+
+    [LoggerMessage(EventId = 4014, Level = LogLevel.Error, Message = "The ML server speaks contract version {Found}; this build expects {Expected}.")]
+    public static partial void MlServerApiVersionMismatch(this ILogger logger, int found, int expected);
+
+    [LoggerMessage(EventId = 4020, Level = LogLevel.Warning, Message = "ML request {Method} {Path} failed ({Kind}, code {ErrorCode}).")]
+    public static partial void MlRequestFailed(this ILogger logger, string method, string path, MlErrorKind kind, string? errorCode);
+
+    [LoggerMessage(EventId = 4021, Level = LogLevel.Warning, Message = "The ML server could not be told that a job was cancelled.")]
+    public static partial void MlJobCancelFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 4030, Level = LogLevel.Warning, Message = "The ML environment check failed ({Kind}).")]
+    public static partial void MlCheckFailed(this ILogger logger, MlErrorKind kind, Exception exception);
+
+    [LoggerMessage(EventId = 4031, Level = LogLevel.Warning, Message = "The ML environment check job ended in state {State} (error code {ErrorCode}).")]
+    public static partial void MlCheckJobNotSucceeded(this ILogger logger, MlJobState state, string? errorCode);
 
     [LoggerMessage(EventId = 2001, Level = LogLevel.Error, Message = "The database could not be reached or queried.")]
     public static partial void DatabaseUnreachable(this ILogger logger, Exception exception);
