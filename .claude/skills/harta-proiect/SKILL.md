@@ -18,8 +18,8 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `Licenta.slnx` | Soluția .NET: `Licenta`, `Licenta.Core`, `Licenta.Tests` |
 | `Directory.Build.props` | Opțiuni comune de compilare: avertismente ca erori, analizoare, verificarea vulnerabilităților |
 | `Directory.Packages.props` | **Toate** versiunile pachetelor NuGet, într-un singur loc |
-| `Licenta/` | Aplicația WPF (`net10.0-windows`): ferestre, resurse, pornire |
-| `Licenta.Core/` | Servicii și acces la date, fără WPF (`net10.0`) |
+| `Licenta/` | Aplicația WPF (`net10.0-windows`): ferestre, pagini, servicii de interfață, resurse, pornire |
+| `Licenta.Core/` | Servicii, view-model-uri și acces la date, fără WPF (`net10.0`) |
 | `Licenta.Tests/` | Teste xUnit, unitare și de integrare |
 | `db/` | Migrări SQL, script de instalare, unelte pentru administratorul bazei |
 | `ml/` | Serverul Python de ML — gol până la Pasul 3 |
@@ -27,6 +27,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `docs/auth.md` | Proiectarea autentificării și contractul SQL ↔ C# |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
 | `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
+| `tools/test-sql.ps1` | Pregătește o instanță LocalDB pentru testele de integrare pe Windows |
 | `tools/check-mermaid/` | Verifică randarea diagramelor Mermaid dintr-un fișier Markdown |
 | `.claude/skills/pas/` | Protocolul de executare a unui pas („fă pasul N”) |
 | `CLAUDE.md` | Reguli de lucru, securitate, performanță, comenzi |
@@ -36,7 +37,8 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 
 | Fișier | Rol |
 |---|---|
-| `migrations/001_auth.sql` | Tot ce ține de autentificare: tabele, proceduri, permisiuni |
+| `migrations/001_auth.sql` | Autentificare: tabele, proceduri, permisiuni |
+| `migrations/002_users_admin.sql` | Administrarea utilizatorilor (listă, activare, resetare parolă, deblocare) și preferințele per utilizator |
 | `setup.ps1` | Creează baza, aplică migrările lipsă; `-Reset` o șterge întâi |
 | `tools/unlock-user.sql` | Scoate un nume din pauză; rulat manual de administratorul bazei |
 | `README.md` | Cum se folosesc scripturile |
@@ -51,20 +53,40 @@ EXECUTE pe schema `app`.
 `usp_Auth_Complete`, `usp_Auth_Logout`, `usp_Session_Get`, `usp_Users_CreateFirstAdmin`,
 `usp_Users_Create`, `usp_Users_SetOwnPassword`, și la final rolul `licenta_app`.
 
-O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
-nou, `002_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
+În `002_users_admin.sql`: constrângerea de evenimente din jurnal lărgită, tabelul
+`UserPreferences`, ajutătorul `internal.usp_Session_RequireAdmin`, apoi procedurile din `app`:
+`usp_Users_List`, `usp_Users_SetActive`, `usp_Users_ResetPassword`, `usp_Users_Unlock`,
+`usp_Preferences_Get`, `usp_Preferences_Set`.
 
-## Servicii (`Licenta.Core/`)
+O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
+nou, `003_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
+
+## Servicii și view-model-uri (`Licenta.Core/`)
 
 | Fișier | Rol |
 |---|---|
-| `Auth/IAuthService.cs`, `Auth/AuthService.cs` | Login, logout, primul Admin, creare cont, schimbarea parolei, re-hash |
+| `Auth/IAuthService.cs`, `Auth/AuthService.cs` | Login, logout, primul Admin, creare cont, schimbarea parolei, re-hash, verificarea sesiunii (`CheckSessionAsync`) |
 | `Auth/ISessionContext.cs`, `Auth/SessionContext.cs` | Utilizatorul curent și token-ul de sesiune (doar în memorie) |
-| `Auth/AuthResults.cs` | Stările întoarse către interfață (`LoginStatus`, `CreateUserStatus`, `ChangePasswordStatus`) |
+| `Auth/AuthResults.cs` | Stările întoarse către interfață (`LoginStatus`, `CreateUserStatus`, `ChangePasswordStatus`, `SessionCheck`) |
 | `Auth/Role.cs`, `Auth/RoleNames.cs` | Rolurile și numele lor din baza de date |
 | `Auth/UsernameRules.cs`, `Auth/PasswordRules.cs` | Regulile de nume și parolă aplicate pe client |
 | `Auth/AuthenticatedUser.cs` | Utilizatorul autentificat |
-| `Data/IAuthRepository.cs`, `Data/SqlAuthRepository.cs` | Apelurile către procedurile stocate; singurul loc cu `SqlClient` |
+| `Users/IUserAdminService.cs`, `Users/UserAdminService.cs` | Operațiile paginii Users: listă, activare / dezactivare, resetare parolă, deblocare |
+| `Ui/IUserPreferencesService.cs`, `Ui/UserPreferencesService.cs` | Limba și tema utilizatorului, păstrate în baza de date |
+| `Ui/UserPreferences.cs`, `Ui/PreferenceNames.cs` | `AppLanguage`, `AppTheme` și valorile lor din bază și din configurare |
+| `Ui/NavigationPolicy.cs` | **Singurul loc** care spune ce rol vede ce pagină; enum-ul `AppPage` |
+| `Ui/UiOptions.cs` | Secțiunea `Ui` din configurare (limbă, temă, minute până la blocare) și validarea ei |
+| `Ui/InactivityMonitor.cs` | Timpul de la ultima acțiune a utilizatorului |
+| `Ui/TextKeys.cs` | Cheile de text folosite din C# |
+| `Ui/UiAbstractions.cs` | Ce cer view-model-urile de la interfață: `ILocalizer`, `IAppearanceService`, `IAppNavigator`, `IDialogService`, `ISessionGuard`, `ViewScope` |
+| `ViewModels/LoginViewModel.cs`, `ViewModels/FirstAdminViewModel.cs` | Ecranele de login și de prim administrator |
+| `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii, deconectarea |
+| `ViewModels/UsersViewModel.cs` | Pagina Users |
+| `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii |
+| `ViewModels/PlaceholderPages.cs` | View-model-urile paginilor încă goale: Dashboard, Projects, Dataset, Training, Inspection, History |
+| `ViewModels/Common.cs` | `PageViewModel` (baza paginilor), `Choice<T>`, mesajul comun de „prea multe încercări” |
+| `Data/IAuthRepository.cs`, `Data/SqlAuthRepository.cs` | Apelurile către procedurile din migrarea 001; singurul loc cu `SqlClient` |
+| `Data/IUserAdminRepository.cs`, `Data/SqlAuthRepository.Admin.cs` | Apelurile către procedurile din migrarea 002 |
 | `Data/SqlConnectionFactory.cs` | Creează conexiunile |
 | `Data/DatabaseOptions.cs`, `Data/DatabaseOptionsValidator.cs` | Connection string-ul și regulile lui (criptare, certificat) |
 | `Data/DataAccessException.cs` | Eroarea de acces la date care ajunge la interfață |
@@ -72,21 +94,31 @@ nou, `002_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește 
 | `Security/BcryptCost.cs` | Costul BCrypt acceptat (10–16) |
 | `App/IAppStateService.cs`, `App/AppStateService.cs` | Starea bazei la pornire; `SchemaInfo.ExpectedVersion` |
 | `Logging/CoreLog.cs` | Toate mesajele de log din Core |
-| `ServiceCollectionExtensions.cs` | `AddLicentaCore`: înregistrarea serviciilor |
+| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
 
 ## Aplicația WPF (`Licenta/`)
 
+Ferestrele și paginile conțin doar ce nu poate face un view-model fără WPF: mută parola din
+câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin binding.
+
 | Fișier | Rol |
 |---|---|
-| `App.xaml`, `App.xaml.cs` | Pornire: configurare, log, servicii, tratarea globală a excepțiilor, alegerea primei ferestre |
-| `WindowNavigator.cs` | Trecerea de la o fereastră la alta; închiderea aplicației |
-| `Dialogs.cs` | Ferestrele de mesaj (primesc doar chei de resurse) |
-| `LoginWindow.xaml`, `.xaml.cs` | Login |
-| `FirstAdminWindow.xaml`, `.xaml.cs` | Crearea primului administrator |
-| `MainWindow.xaml`, `.xaml.cs` | Fereastra principală, minimă până la Pasul 2 |
+| `App.xaml`, `App.xaml.cs` | Stilurile WPF-UI; pornire: log, configurare, host și servicii, tratarea globală a excepțiilor, alegerea primei ferestre |
+| `Services/WindowNavigator.cs` | Trecerea de la o fereastră la alta, câte un set de servicii per fereastră; închiderea aplicației |
+| `Services/AppearanceService.cs` | Aplică limba și tema în toată aplicația |
+| `Services/Localizer.cs` | Textele pentru view-model-uri (`ILocalizer`) |
+| `Services/DialogService.cs` | Dialogurile de confirmare din fereastra principală |
+| `Views/LoginWindow.xaml` | Login |
+| `Views/FirstAdminWindow.xaml` | Crearea primului administrator |
+| `Views/ShellWindow.xaml`, `.xaml.cs` | Fereastra principală: bara de titlu cu utilizatorul, meniul lateral, ecranul de blocare; legătura dintre pagini și `AppPage` (`PageMap`) |
+| `Views/DashboardPage.xaml` … `Views/HistoryPage.xaml` | Paginile încă goale |
+| `Views/UsersPage.xaml`, `Views/SettingsPage.xaml` | Paginile Users și Settings |
+| `Views/MessageWindow.xaml` | Mesajele de la pornire și de eroare neașteptată (primește doar chei de resurse) |
+| `Views/MessageBar.cs` | Bara de mesaj din pagini, vizibilă și pentru cititoarele de ecran |
+| `Views/Converters.cs` | Convertoarele folosite în XAML |
 | `Resources/Strings.resx`, `Strings.ro.resx` | Textele din interfață, engleză și română |
-| `Resources/Texts.cs`, `Resources/LocExtension.cs` | `Texts.Get("Cheie")` în C#, `{loc:Loc Cheie}` în XAML |
-| `appsettings.json` | Configurarea: connection string, limbă |
+| `Resources/Texts.cs`, `Resources/LocExtension.cs` | `Texts.Get("Cheie")` în C#, `{loc:Loc Cheie}` în XAML; limba curentă |
+| `appsettings.json` | Configurarea: connection string, limbă, temă, minute până la blocare |
 | `Licenta.csproj` | Pachetele proiectului (fără versiuni; ele sunt în `Directory.Packages.props`) |
 | `AssemblyInfo.cs` | Tema WPF și limba neutră a resurselor |
 
@@ -94,16 +126,22 @@ nou, `002_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește 
 
 | Fișier | Ce acoperă |
 |---|---|
-| `Auth/AuthServiceTests.cs` | Toate stările din `AuthService`, cu depozit și hasher false |
+| `Auth/AuthServiceTests.cs`, `Auth/CheckSessionTests.cs` | Toate stările din `AuthService`, cu depozit și hasher false |
 | `Auth/RulesTests.cs`, `Auth/SessionContextTests.cs` | Regulile de nume și parolă; sesiunea |
+| `Users/UserAdminServiceTests.cs` | Serviciul paginii Users |
+| `Ui/NavigationPolicyTests.cs` | Ce pagini vede fiecare rol |
+| `Ui/ResourceFilesTests.cs` | Textele: aceleași chei în ambele limbi, cheile folosite există, niciun text scris direct în XAML |
+| `Ui/` (restul) | Setările de interfață, preferințele, monitorul de inactivitate, cheile de text |
+| `ViewModels/` | Câte un fișier de teste per view-model |
 | `Security/BCryptPasswordHasherTests.cs` | BCrypt real, limitele de cost |
 | `Data/DatabaseOptionsTests.cs` | Validarea conexiunii; verificările stricte ale depozitului |
 | `App/AppStateServiceTests.cs` | Starea bazei la pornire |
-| `Integration/AuthIntegrationTests.cs` | Fluxurile complete pe SQL Server real |
+| `Integration/AuthIntegrationTests.cs` | Fluxurile de autentificare pe SQL Server real |
 | `Integration/AuthHardeningIntegrationTests.cs` | Atacuri: secrete în planuri, apeluri directe, umplerea jurnalului, expirări |
+| `Integration/UserAdminIntegrationTests.cs` | Procedurile din migrarea 002 pe SQL Server real, inclusiv doi administratori care se dezactivează simultan |
 | `Integration/SqlTestDatabase.cs` | Baza de test, contul cu drepturi minime, atributele `SqlFact` / `SqlTheory` |
 | `Integration/CapturingAuthRepository.cs` | Reține ce trimite clientul, pentru testul cu planurile |
-| `Fakes/` | Depozit, hasher și logger false |
+| `Fakes/` | Servicii, depozite, localizator, navigator și ceas false |
 
 ## Vreau să schimb… → merg la…
 
@@ -112,16 +150,23 @@ nou, `002_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește 
 | Numărul de încercări, durata pauzei, expirarea sesiunii, costul BCrypt | Valorile implicite din `INSERT INTO dbo.AuthSettings` în `db/migrations/001_auth.sql`; pe o bază existentă, rândul din `dbo.AuthSettings` |
 | Regulile de nume de utilizator | `Licenta.Core/Auth/UsernameRules.cs` **și** `internal.ufn_NormalizeUsername` din migrare; trebuie să rămână identice |
 | Regulile de parolă | `Licenta.Core/Auth/PasswordRules.cs` (doar pe client) |
-| O procedură stocată sau un tabel de autentificare | `db/migrations/` (migrare nouă dacă baza e deja instalată), apoi `docs/auth.md`, `Data/IAuthRepository.cs`, `Data/SqlAuthRepository.cs` |
+| O procedură stocată sau un tabel | `db/migrations/` (migrare nouă: bazele instalate nu se modifică altfel), apoi `docs/auth.md`, interfața și implementarea din `Licenta.Core/Data/` |
+| Ce pagini vede un rol | `Licenta.Core/Ui/NavigationPolicy.cs` (și testul lui) |
+| O pagină nouă în meniu | `AppPage` și `NavigationPolicy` în `Ui/NavigationPolicy.cs`, cheia `Nav_…` în `Ui/TextKeys.cs` și în resurse, view-model în `Licenta.Core/ViewModels/`, pagina în `Licenta/Views/`, `PageMap` din `Views/ShellWindow.xaml.cs`, înregistrările din `ServiceCollectionExtensions.cs` și `App.xaml.cs` |
+| Ce face pagina Users | `Licenta.Core/ViewModels/UsersViewModel.cs`, `Licenta.Core/Users/UserAdminService.cs`; aspectul în `Licenta/Views/UsersPage.xaml` |
+| Blocarea la inactivitate | Durata: `Ui:AutoLockMinutes` în `appsettings.json` (1–60). Logica: `ShellViewModel` (`LockIfIdle`, `UnlockAsync`, `RunWatchAsync`). Ce se consideră activitate: `OnPreProcessInput` din `Views/ShellWindow.xaml.cs` |
+| Cât de des se verifică sesiunea pe server | `ShellViewModel.WatchInterval` și `SessionCheckEveryTicks` |
 | Ce face login-ul, logout-ul, crearea de conturi | `Licenta.Core/Auth/AuthService.cs` |
 | Un rol nou | `Auth/Role.cs`, `Auth/RoleNames.cs`, constrângerea `CK_Users_Role` și verificările de rol din proceduri |
 | Connection string-ul | `Licenta/appsettings.json`; local, `appsettings.Local.json` lângă executabil (ignorat de git) |
 | Ce conexiuni sunt acceptate | `Licenta.Core/Data/DatabaseOptionsValidator.cs` |
-| Un text din interfață | `Licenta/Resources/Strings.resx` și `Strings.ro.resx`, aceeași cheie în ambele |
-| Limba implicită | `Ui:Language` în `appsettings.json` (`en` sau `ro`) |
-| Cum se aplică limba la pornire | `Licenta/App.xaml.cs`, metodele `Configure` și `ApplyCulture` (doar din cod sincron, nu dintr-o metodă `async`) |
-| Aspectul ferestrei de login sau al celei de prim Admin | `Licenta/LoginWindow.xaml`, `Licenta/FirstAdminWindow.xaml` |
-| Ce se întâmplă la pornire (bază inaccesibilă, prima rulare) | `Licenta/App.xaml.cs`, metoda `StartAsync` |
+| Un text din interfață | `Licenta/Resources/Strings.resx` și `Strings.ro.resx`, aceeași cheie în ambele; dacă este folosit din C#, și constanta din `Licenta.Core/Ui/TextKeys.cs` |
+| Limba și tema implicite (ecranul de login, utilizatorii care nu au ales) | `Ui:Language` (`en` sau `ro`) și `Ui:Theme` (`Light` sau `Dark`) în `appsettings.json` |
+| Cum se aplică limba și tema | `Licenta/Services/AppearanceService.cs`; limba curentă stă în `Licenta/Resources/Texts.cs`, nu în cultura firului |
+| O limbă nouă | `AppLanguage` și `PreferenceNames` în `Licenta.Core/Ui/`, un fișier `Strings.<cod>.resx`, constrângerea `CK_UserPreferences_Language` (migrare nouă), `SettingsViewModel` |
+| Aspectul unei ferestre sau pagini | `Licenta/Views/<Nume>.xaml`; stilurile comune sunt în `Licenta/App.xaml` |
+| Ce se întâmplă la pornire (bază inaccesibilă, prima rulare) | `Licenta/App.xaml.cs`, metodele `Configure` și `StartAsync` |
+| Ce servicii există și cât trăiesc | `Licenta/App.xaml.cs`, metoda `BuildHost`; `Licenta.Core/ServiceCollectionExtensions.cs` |
 | Unde și cât se păstrează logul | `Licenta/App.xaml.cs`, metoda `InitializeLogging` |
 | Un mesaj de log din servicii | `Licenta.Core/Logging/CoreLog.cs` |
 | Versiunea unui pachet NuGet | `Directory.Packages.props` |
@@ -138,9 +183,6 @@ Orientativ, ca fișierele noi să ajungă de la început la locul lor; detaliile
 
 | Zonă | Loc planificat | Pas |
 |---|---|---|
-| Pagini | `Licenta/Views/` | 2 |
-| View-model-uri | `Licenta.Core/ViewModels/` | 2 |
-| Proceduri pentru administrarea utilizatorilor | `db/migrations/002_….sql` | 2 |
 | Contractul API | `docs/api.md` | 3 |
 | Server API, joburi, token | `ml/server/` | 3 |
 | Pornirea serverului și clientul HTTP | `Licenta.Core/Ml/` | 3 |

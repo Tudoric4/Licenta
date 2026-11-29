@@ -26,7 +26,7 @@ The full flow is in [docs/flux-aplicatie.md](docs/flux-aplicatie.md).
 
 | Part | Technology |
 |---|---|
-| User interface | .NET 10, WPF |
+| User interface | .NET 10, WPF, WPF-UI, MVVM |
 | Database | SQL Server Express |
 | Machine learning | Python server on localhost, PyTorch |
 | Camera | OpenCvSharp4 |
@@ -35,8 +35,8 @@ The full flow is in [docs/flux-aplicatie.md](docs/flux-aplicatie.md).
 
 | Path | Contents |
 |---|---|
-| `Licenta/` | WPF application (windows, resources, start-up) |
-| `Licenta.Core/` | Services and data access, no WPF dependency |
+| `Licenta/` | WPF application (windows, pages, resources, start-up) |
+| `Licenta.Core/` | Services, view-models and data access, no WPF dependency |
 | `Licenta.Tests/` | Unit and integration tests |
 | `db/` | SQL Server migrations and the setup script |
 | `ml/` | Python machine-learning server (not started yet) |
@@ -44,9 +44,12 @@ The full flow is in [docs/flux-aplicatie.md](docs/flux-aplicatie.md).
 
 ## Status
 
-Work in progress. Step 1 of 9 is done: database setup, authentication, sessions and the
-Admin / Operator roles (design in [docs/auth.md](docs/auth.md)). The current step and what
-remains are in [memory.md](memory.md) and [docs/plan.md](docs/plan.md) (in Romanian).
+Work in progress. Steps 1 and 2 of 9 are done: database setup, authentication, sessions and
+the Admin / Operator roles (design in [docs/auth.md](docs/auth.md)); the application shell
+with role-based navigation, user administration, English and Romanian, light and dark theme,
+and locking after inactivity. The pages for projects, dataset, training, inspection and
+history are still empty. The current step and what remains are in [memory.md](memory.md) and
+[docs/plan.md](docs/plan.md) (in Romanian).
 
 ## Build
 

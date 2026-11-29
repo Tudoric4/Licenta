@@ -64,7 +64,7 @@ Review-ul independent primește codul, nu concluziile. Constatările lui se veri
 |---|---|---|
 | Compilare .NET | da | da |
 | Teste `Licenta.Core` | da | da |
-| Scripturi SQL și proceduri, pe SQL Server Express real | da, în container (`tools/test-sql.sh`) | da |
+| Scripturi SQL și proceduri, pe SQL Server Express real | da, în container (`tools/test-sql.sh`) | da, pe LocalDB (`tools/test-sql.ps1`) |
 | Autentificare Windows la SQL Server | nu | da |
 | Pornirea interfeței WPF | nu | da |
 | Teste Python pe CPU, cu date mici | da | da |
@@ -183,6 +183,19 @@ două limbi.
 - Logout și blocare automată după inactivitate (implicit 15 minute, configurabil).
 - Temă deschisă / închisă.
 - Toate textele din Pasul 1 scrise în cod se mută în resurse.
+
+**Cum s-a făcut** (precizări față de lista de mai sus, stabilite la execuție):
+
+- Pagina Users are nevoie de proceduri noi, deci de migrarea `002_users_admin.sql`; contractul
+  este în `docs/auth.md`. Un Admin nu își poate dezactiva contul și nu își poate reseta parola
+  pe această cale.
+- Limba și tema alese se păstrează în baza de date (`dbo.UserPreferences`), deci urmează
+  utilizatorul pe orice calculator. Ecranul de login folosește valorile din `appsettings.json`.
+- Blocarea ascunde conținutul și cere din nou parola; deblocarea este un login nou pentru
+  același cont. Durata se configurează între 1 și 60 de minute (`Ui:AutoLockMinutes`). Cât
+  timp nu este blocată, aplicația întreabă serverul o dată pe minut dacă sesiunea mai este
+  validă; dacă nu mai este (cont dezactivat, parolă resetată, expirare), revine la login.
+- Formularele cu parole (cont nou, resetare) sunt panouri în pagină, nu ferestre separate.
 
 **Teste.** `NavigationPolicy` pe ambele roluri; view-model-urile paginii Users; fiecare cheie
 din `Strings.resx` există și în `Strings.ro.resx`.

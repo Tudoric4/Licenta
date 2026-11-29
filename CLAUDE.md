@@ -108,6 +108,13 @@ tools/test-sql.sh start
 eval "$(tools/test-sql.sh env)"
 ```
 
+Pe Windows, fără Docker: o instanță LocalDB separată de baza aplicației (același motor ca SQL
+Server Express). Comanda setează și `LICENTA_TEST_SQL` în fereastra curentă de PowerShell:
+
+```powershell
+. .\tools\test-sql.ps1 start
+```
+
 Verificarea unei diagrame Mermaid (o singură dată înainte: `npm ci` în `tools/check-mermaid`):
 
 ```bash
@@ -126,5 +133,9 @@ Linux, fără GPU și fără Windows.
 
 Ce nu se poate verifica aici se verifică pe calculatorul utilizatorului și se notează în
 `memory.md`. Nu se declară verificat ceva ce a fost doar compilat.
+
+Într-o sesiune pornită direct pe calculatorul utilizatorului (Windows) se pot verifica toate
+cele de mai sus în afară de container: testele de integrare rulează pe LocalDB, iar interfața
+se pornește și se conduce prin UI Automation, pe o bază de probă, niciodată pe `LicentaDb`.
 
 Dacă .NET SDK lipsește din container: `apt-get update && apt-get install -y dotnet-sdk-10.0`.
