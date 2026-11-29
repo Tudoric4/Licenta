@@ -91,7 +91,7 @@ public sealed class SqlAuthRepositoryContractTests
     [Theory]
     [InlineData("$2a$12$abcdefghijklmnopqrstuv")]
     [InlineData("$2b$04$ABCDEFGHIJKLMNOPQRSTU.")]
-    [InlineData("$2y$31$0123456789/./abcdefghij")]
+    [InlineData("$2y$31$0123456789/./abcdefghi")]
     public void Salt_format_is_accepted(string salt) => Assert.Equal(salt, SqlAuthRepository.ValidSalt(salt));
 
     [Theory]

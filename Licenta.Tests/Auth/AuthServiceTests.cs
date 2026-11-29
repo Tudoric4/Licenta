@@ -4,7 +4,7 @@ using Licenta.Tests.Fakes;
 
 namespace Licenta.Tests.Auth;
 
-public sealed class AuthServiceTests
+public sealed class AuthServiceTests : IDisposable
 {
     private const string Password = "correct horse battery";
 
@@ -406,4 +406,6 @@ public sealed class AuthServiceTests
         Assert.Equal(LoginStatus.Success, (await _service.LoginAsync("admin.user", Password)).Status);
         return admin;
     }
+
+    public void Dispose() => _logs.Dispose();
 }

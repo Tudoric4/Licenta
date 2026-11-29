@@ -4,7 +4,7 @@ using Licenta.Tests.Fakes;
 
 namespace Licenta.Tests.App;
 
-public sealed class AppStateServiceTests
+public sealed class AppStateServiceTests : IDisposable
 {
     private readonly FakeAuthRepository _repository = new();
     private readonly ListLoggerProvider _logs = new();
@@ -43,4 +43,6 @@ public sealed class AppStateServiceTests
     }
 
     private AppStateService CreateService() => new(_repository, _logs.CreateLogger<AppStateService>());
+
+    public void Dispose() => _logs.Dispose();
 }

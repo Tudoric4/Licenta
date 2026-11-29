@@ -1,0 +1,4 @@
+# Test projects only: xUnit test names use underscores as word separators (Method_condition_result).
+# CA1707 targets public library API names, which this project does not have.
+[*.cs]
+dotnet_diagnostic.CA1707.severity = none

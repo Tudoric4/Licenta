@@ -68,7 +68,8 @@ CREATE TABLE dbo.Users
     PasswordSalt      varchar(29)   COLLATE Latin1_General_100_BIN2 NOT NULL,
     PasswordVerifier  binary(32)    NOT NULL,
     Role              varchar(20)   COLLATE Latin1_General_100_BIN2 NOT NULL
-                                    CONSTRAINT CK_Users_Role CHECK (Role IN ('Admin', 'Operator')),
+                                    -- DATALENGTH = LEN rejects trailing spaces, which '=' and IN ignore.
+                                    CONSTRAINT CK_Users_Role CHECK (Role IN ('Admin', 'Operator') AND DATALENGTH(Role) = LEN(Role)),
     IsActive          bit           NOT NULL CONSTRAINT DF_Users_IsActive DEFAULT (1),
     CreatedAt         datetime2(3)  NOT NULL CONSTRAINT DF_Users_CreatedAt DEFAULT SYSUTCDATETIME(),
     CreatedByUserId   int           NULL CONSTRAINT FK_Users_CreatedBy REFERENCES dbo.Users (UserId),
@@ -792,6 +793,7 @@ BEGIN
     IF @Normalized IS NULL
        OR @Role IS NULL
        OR @Role COLLATE Latin1_General_100_BIN2 NOT IN ('Admin', 'Operator')
+       OR DATALENGTH(@Role) <> LEN(@Role)   -- 'Admin ' would otherwise compare equal to 'Admin'
        OR internal.ufn_IsValidSalt(@Salt, @Factor) = 0
        OR internal.ufn_IsValidProof(@Proof, @Salt) = 0
     BEGIN
