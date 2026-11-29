@@ -16,7 +16,7 @@ este în skill-ul `pas`, specificația în `docs/plan.md`).
 | 0 | Fundație: structură, reguli, plan, skill-uri, diagramă, review cod existent | gata |
 | 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
-| 3 | Serverul Python (FastAPI), pornit automat din aplicație, GPU, contractul API | neînceput |
+| 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | neînceput |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
 | 5 | Modulul de evaluare a datasetului | neînceput |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
@@ -300,6 +300,7 @@ Toate sunt închise, cu o precizare la a cincea:
 | Bază de date nouă, creată din scripturi | Scriptul vechi al tabelei `Users` s-a pierdut |
 | Texte prin `Texts.Get` și `{loc:Loc Cheie}`, fără generatorul din Visual Studio | Trebuie să meargă și cu `dotnet build` |
 | Server ML în Python (FastAPI) pe `127.0.0.1` | Modelele din schemă există doar în ecosistemul Python |
+| Serverul ML pornește la cerere și se oprește după `Ml:IdleShutdownMinutes` fără activitate (decis 2026-11-30, la cererea utilizatorului) | Cu PyTorch și CUDA încărcate ține sute de MB de RAM și VRAM și nu lasă placa NVIDIA a laptopului să intre în economie, chiar fără nimic de făcut |
 | Fiecare produs / linie este un „proiect” separat | Aplicația trebuie să fie generală |
 | Engleză implicit, română din setări | Cerința utilizatorului |
 | Modele mici, antrenate pe rând, precizie mixtă | GPU țintă: RTX 4060 de laptop |
@@ -366,7 +367,9 @@ Toate sunt închise, cu o precizare la a cincea:
 
 ## Ce urmează: Pasul 3
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 3”. De ținut cont din Pasul 2:
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 3”. Pe 2026-11-30, înainte de
+începerea pasului, utilizatorul a ales ca serverul să pornească la cerere, nu odată cu
+aplicația; specificația a fost rescrisă în acest sens. De ținut cont din Pasul 2:
 
 - Serviciile se înregistrează în `App.BuildHost`; hostul este pornit în `StartAsync` și oprit
   în `OnExit`, deci `MlServerHost` poate fi un serviciu găzduit (`IHostedService`).

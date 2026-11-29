@@ -38,6 +38,8 @@ Decizii care se aplică la toți pașii:
   configurabilă (implicit `%ProgramData%\Licenta\data`), cu un folder per proiect.
 - **Aplicația vorbește cu serverul Python prin HTTP pe `127.0.0.1`**, port ales la pornire,
   cu token trimis procesului prin variabilă de mediu, nu prin linia de comandă.
+- **Serverul ML pornește la cerere** (antrenare, evaluare, inspecție) și se oprește singur după
+  o perioadă fără activitate și la ieșirea din aplicație (detalii la Pasul 3).
 - **Contractul API se scrie înaintea codului** (`docs/api.md`); modelele pydantic din Python
   și DTO-urile din C# se scriu după el.
 - **Un singur job pe GPU la un moment dat** (8 GB VRAM): antrenarea și inspecția live nu
@@ -210,37 +212,88 @@ inactivitate, aspectul general.
 
 ## Pasul 3 — Serverul Python
 
-**Scop.** Aplicația pornește singură serverul ML, verifică GPU-ul și îl oprește la ieșire.
+**Scop.** Aplicația pornește serverul ML doar când este nevoie de el (antrenare, evaluarea
+datasetului, inspecție), îl oprește după o perioadă fără activitate și la ieșire, și verifică
+GPU-ul.
+
+**De ce la cerere și nu la pornirea aplicației.** Un proces Python cu PyTorch încărcat ține
+câteva sute de MB de RAM; după prima folosire a GPU-ului ține și câteva sute de MB de VRAM, iar
+pe laptop placa NVIDIA nu mai poate intra în modul de economie. Când utilizatorul doar se
+loghează, gestionează conturi sau se uită în istoric, serverul nu are ce face, deci nu rulează.
+Prețul este timpul de pornire (estimat 5–15 s pe Windows, mai mult la prima rulare), ascuns prin
+pornirea din timp, de mai jos. Valorile sunt estimări; se măsoară la acest pas.
+
+**Ciclul de viață al serverului.**
+
+- **Oprit** implicit. Logarea, paginile Users, History, Settings și Dashboard nu îl pornesc.
+- **Pornire la cerere:** înaintea oricărei operații care are nevoie de el (un job, o sesiune
+  de inspecție, verificarea mediului ML din Dashboard). Cererile care sosesc cât timp serverul
+  pornește așteaptă aceeași pornire; nu se pornesc două procese.
+- **Pornire din timp:** la intrarea pe paginile Training și Inspection (și pe cea de evaluare
+  a datasetului, de la Pasul 5) serverul pornește în fundal, cât timp utilizatorul alege
+  setările. Interfața nu așteaptă după el.
+- **Ținut pornit** cât timp există cel puțin un „motiv”: un job în curs sau o sesiune de
+  inspecție deschisă. Fiecare motiv este un obiect eliberabil (`IDisposable`), luat de cine are
+  nevoie de server și eliberat când termină, inclusiv la erori și la anulare.
+- **Oprire după inactivitate:** când nu mai există niciun motiv, pornește un temporizator de
+  `Ml:IdleShutdownMinutes` minute (implicit 10, permis 1–120). Dacă apare un motiv nou înainte
+  să expire, temporizatorul se anulează. La expirare: `POST /shutdown`, apoi, dacă procesul nu
+  a ieșit în câteva secunde, oprirea forțată a arborelui de procese. Oprirea procesului este
+  singura cale sigură de a elibera tot VRAM-ul.
+- **Repornire la cădere** doar dacă cineva are nevoie de server în acel moment (există un
+  motiv); altfel serverul trece pur și simplu în starea „oprit”. Repornirile au o limită
+  (de exemplu 3 în 5 minute), după care starea devine „eroare”, cu detaliul doar în log.
+- **Oprire la ieșirea din aplicație**, oricare ar fi starea. Pe Windows procesul este pus
+  într-un Job Object, ca serverul să moară și dacă aplicația se închide forțat.
+- **Token și port noi la fiecare pornire a procesului**, nu doar la pornirea aplicației.
+
+**Serverul pornește ușor.** Procesul nu încarcă PyTorch și nu atinge CUDA la pornire, ci doar
+când rulează primul job sau prima inspecție. `GET /health` și `GET /gpu` nu creează un context
+CUDA: informațiile despre placă se citesc prin NVML (biblioteca de monitorizare NVIDIA).
 
 **Livrabile.**
 
 - `docs/api.md`: contractul complet al API-ului pentru pașii 3–8, scris primul.
 - `ml/pyproject.toml` cu versiuni fixate; Python 3.11–3.13; `ml/requirements.lock`.
 - `ml/server/`: FastAPI + uvicorn, legat doar pe `127.0.0.1`.
-  Endpoint-uri la acest pas: `GET /health`, `GET /gpu` (nume, VRAM total și liber, CUDA),
-  `POST /shutdown`.
-- Autentificare: token aleatoriu de 256 biți generat de aplicație la fiecare pornire, primit
-  de server prin variabilă de mediu, verificat la fiecare cerere cu comparație în timp
-  constant. Fără token valid: 401.
+  Endpoint-uri la acest pas: `GET /health`, `GET /gpu` (nume, VRAM total și liber, versiunea
+  driverului și CUDA, prin NVML), `POST /shutdown`.
+- Autentificare: token aleatoriu de 256 biți generat de aplicație la fiecare pornire a
+  procesului, primit de server prin variabilă de mediu, verificat la fiecare cerere cu
+  comparație în timp constant. Fără token valid: 401.
 - Limite: dimensiune maximă a cererii; validarea oricărei căi primite (rămâne în rădăcina de
   date).
 - Sistem de joburi (`POST` pornește, `GET /jobs/{id}` dă progresul, `DELETE` anulează), un
   singur job pe GPU. Folosit de pașii 5, 6 și 8.
-- `Licenta.Core/Ml/MlServerHost`: pornește procesul, alege un port liber, așteaptă `/health`,
-  repornește la cădere, oprește tot arborele de procese la ieșire. Pe Windows procesul este
-  pus într-un Job Object, ca serverul să moară și dacă aplicația se închide forțat.
-- `Licenta.Core/Ml/MlClient`: client HTTP tipizat, cu timeout și anulare.
+- `Licenta.Core/Ml/MlServerHost`: ciclul de viață de mai sus. Stări: oprit, pornește, pornit,
+  se oprește, eroare; schimbările de stare sunt anunțate (pentru Dashboard). Alege un port
+  liber, așteaptă `/health` cu timeout, oprește tot arborele de procese. Ceasul și pornirea
+  procesului sunt injectate, ca temporizatorul și repornirea să poată fi testate fără Python
+  și fără așteptare reală.
+- `Licenta.Core/Ml/MlClient`: client HTTP tipizat, cu timeout și anulare; cere serverul de la
+  `MlServerHost` înaintea fiecărei operații.
 - `ml/setup.ps1`: creează mediul virtual și instalează PyTorch cu CUDA.
-- Dashboard: starea serverului și a GPU-ului.
+- Dashboard: starea serverului (oprit / pornește / pornit / eroare) și ultimele informații
+  despre GPU, cu un buton „Verifică mediul ML” care pornește serverul, citește `/gpu` și apoi
+  îl lasă să se oprească singur după inactivitate. Dashboard-ul nu pornește serverul doar
+  pentru că a fost deschis.
+- `appsettings.json`: `Ml:IdleShutdownMinutes`, validat la pornire.
 
 **Teste.** Python: token lipsă sau greșit → 401; cale în afara rădăcinii → respinsă; job
-pornit, raportat, anulat. C#: `MlClient` pe un server fals; logica de repornire.
+pornit, raportat, anulat; `/health` și `/gpu` nu importă PyTorch. C#: `MlClient` pe un server
+fals; pornirea la cerere (două cereri simultane → un singur proces); temporizatorul de
+inactivitate (pornește doar fără motive, se anulează la un motiv nou, oprește la expirare);
+repornirea doar când există un motiv și limita de reporniri; validarea
+`Ml:IdleShutdownMinutes`.
 
 **Gata când.** Testele Python trec pe CPU; build curat; review independent axat pe suprafața
-de atac a serverului.
+de atac a serverului și pe ciclul de viață (curse între oprire și o cerere nouă).
 
-**De verificat pe Windows.** `ml/setup.ps1`, pornirea aplicației, GPU-ul apare în Dashboard,
-închiderea forțată a aplicației nu lasă procesul Python în urmă.
+**De verificat pe Windows.** `ml/setup.ps1`; după login nu rulează niciun proces Python;
+„Verifică mediul ML” afișează RTX 4060; după `IdleShutdownMinutes` procesul dispare și VRAM-ul
+revine la valoarea dinainte; închiderea forțată a aplicației nu lasă procesul Python în urmă.
+Se măsoară și se notează în `memory.md`: RAM și VRAM în fiecare stare (doar server, PyTorch
+încărcat, context CUDA creat) și timpul de pornire la rece și la cald.
 
 ---
 

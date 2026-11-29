@@ -8,12 +8,17 @@ odată cu codul. Față de schema inițială au fost adăugate două elemente, m
 - **1.4 Evaluare dataset** — verifică dacă pozele sunt suficiente și bine făcute înainte de
   antrenare.
 
+Un element a fost modificat: **0.3** pornea serverul Python și GPU-ul imediat după login. Acum
+serverul pornește doar când e nevoie de el și se oprește singur după o perioadă fără
+activitate, ca să nu țină RAM, VRAM și placa NVIDIA ocupate degeaba (decizie din 2026-11-30,
+detalii în `docs/plan.md`, Pasul 3).
+
 ```mermaid
 flowchart TD
     subgraph S0["Etapa 0 — Acces și inițializare aplicație (WPF + SQL Server)"]
         A1["0.1 Ecran login<br/>(Admin / Operator)<br/>Verificare credențiale în SQL Server"]
         A2{"0.2 Autentificare<br/>validă?"}
-        A3["0.3 Pornire automată server Python<br/>și încărcare GPU"]
+        A3["0.3 Server Python pornit la cerere<br/>(antrenare, evaluare, inspecție)<br/>oprit după inactivitate"]
         A4["0.4 Dashboard principal<br/>(acces pe roluri)"]
         A5["0.5 Selectare proiect<br/>(produs / linie) — nou"]
         AX["Acces blocat /<br/>mesaj de eroare"]
