@@ -60,9 +60,12 @@ ce a fost doar compilat.
    verificat pe Windows cu comenzile exacte, deciziile noi, întrebările deschise.
 2. `harta-proiect`: fișierele noi, mutate, șterse; rândurile „vreau să schimb… → merg la…”.
 3. `docs/plan.md`: doar dacă s-a deviat de la plan.
-4. Commit pe branch-ul pasului, apoi `master` este adus la același commit (fast-forward) și
-   ambele se împing pe GitHub. Utilizatorul a cerut ca rezultatul să apară direct în repo,
-   fără să facă el merge. Dacă fast-forward nu e posibil, nu forța: spune-i.
+4. Commit pe branch-ul pasului și push. Apoi branch-ul se aduce în `master`: fast-forward
+   dacă se poate; dacă `master` a avansat între timp pe GitHub (de exemplu utilizatorul a
+   făcut merge la un pull request), se ia întâi `master` de pe GitHub și se face un merge
+   obișnuit. Apoi push pentru `master`. Utilizatorul a cerut ca rezultatul să apară direct în
+   repo, fără să facă el merge. Niciodată push forțat; la conflicte reale te oprești și îi
+   spui.
 5. Raport în română: ce s-a făcut, ce e verificat și ce nu, ce are de rulat pe Windows,
    întrebări. Fără să începi pasul următor.
 

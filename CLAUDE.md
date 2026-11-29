@@ -22,8 +22,8 @@ un ansamblu de modele și inspectează produse, cu re-antrenare automată din fe
   pentru pasul N și doar pentru el; nu începe pasul următor fără o cerere nouă.
 - Un branch per pas: `pas-N-nume-scurt`.
 - La finalul fiecărui pas, în această ordine: build, teste, review independent al codului
-  nou, actualizare `memory.md` și skill `harta-proiect`, commit, aducerea lui `master` la
-  același commit (fast-forward), push pentru ambele, raport către utilizator.
+  nou, actualizare `memory.md` și skill `harta-proiect`, commit, aducerea branch-ului în
+  `master` (fast-forward sau merge obișnuit), push pentru ambele, raport către utilizator.
 - **Commit și push se fac fără a mai întreba.** Utilizatorul a cerut explicit ca rezultatul
   fiecărei etape să apară direct în repo, fără ca el să facă merge. Fără pull request dacă nu
   e cerut. Nu se forțează niciodată un push și nu se rescrie istoria lui `master`.
