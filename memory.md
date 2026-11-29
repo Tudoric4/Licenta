@@ -1,19 +1,20 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-29, la finalul Pasului 1.
+Ultima actualizare: 2026-11-29, după verificarea Pasului 1 pe Windows.
 
 ## Unde suntem
 
-**Pasul 1 este terminat în cod și verificat în mediul cloud. Verificarea pe Windows nu a fost
-făcută încă** (vezi „De verificat pe Windows”). Urmează Pasul 2, care pornește când
+**Pasul 1 este terminat în cod, verificat în mediul cloud și verificat pe Windows, cu două
+lucruri rămase deschise** (vezi „Verificarea pe Windows”): un bug la limba română și recrearea
+bazei reale `LicentaDb`, pe care o rulează utilizatorul. Urmează Pasul 2, care pornește când
 utilizatorul spune „fă pasul 2” (protocolul este în skill-ul `pas`, specificația în
 `docs/plan.md`).
 
 | Pas | Conținut | Stare |
 |---|---|---|
 | 0 | Fundație: structură, reguli, plan, skill-uri, diagramă, review cod existent | gata |
-| 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata, neverificat pe Windows |
+| 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows, bug de limbă deschis |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | neînceput |
 | 3 | Serverul Python (FastAPI), pornit automat din aplicație, GPU, contractul API | neînceput |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
@@ -23,54 +24,63 @@ utilizatorul spune „fă pasul 2” (protocolul este în skill-ul `pas`, specif
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
 
-## De verificat pe Windows (Pasul 1)
+## Verificarea pe Windows (Pasul 1) — făcută pe 2026-11-29
 
-Nimic din lista aceasta nu s-a putut rula în cloud. Se rulează din rădăcina repo-ului, pe
-calculatorul utilizatorului, după `git pull` pe `master`. Rezultatul se notează aici.
+Rulată pe calculatorul utilizatorului (Windows 11, .NET SDK 10.0.403, Windows PowerShell 5.1,
+SQL Server 2025 Express, `master` la `050fd59`), dintr-o sesiune pornită local în folderul
+repo-ului. Interfața a fost condusă automat prin UI Automation din PowerShell (`x:Name` din
+XAML este `AutomationId`), cu capturi doar ale ferestrei aplicației.
 
-1. Recrearea bazei de date. Șterge `LicentaDb` existentă (utilizatorul a autorizat asta pentru
-   Pasul 1) și cere tastarea numelui bazei pentru confirmare:
+**Aplicația a fost verificată pe o bază de probă, `LicentaVerify`, nu pe `LicentaDb`.** Motiv:
+sesiunea nu a avut voie să șteargă `LicentaDb` (vezi „Rămas deschis”), iar primul administrator
+al bazei reale trebuie creat de utilizator, cu parola lui. `LicentaVerify` conține un singur
+cont de test și poate fi ștearsă oricând.
+
+| Nr. | Verificare | Rezultat |
+|---|---|---|
+| 1 | `db/setup.ps1` pe PowerShell 5.1, cu autentificare Windows | Trece pe `LicentaVerify`: „Applied 001_auth.sql”, „Schema version: 1”, „Users exist: no”, Query Store oprit; a doua rulare nu mai aplică nimic. **`-Reset` pe `LicentaDb` nu a fost rulat** |
+| 2 | Build și teste | Build 0 erori, 0 avertismente. Teste: 182 trec, 24 sărite (cele de integrare, cum era așteptat). Niciun pachet vulnerabil |
+| 3 | Fereastra de prim administrator | Apare pe baza goală. Nume de 2 caractere, parolă de 9 caractere, parolă egală cu numele și parole diferite sunt refuzate, fiecare cu mesajul ei |
+| 3 | Login și fereastra principală | După creare apare login-ul. Parola corectă deschide fereastra principală: „Signed in as VerifyAdmin (Administrator)” |
+| 3 | Deconectare și închidere | „Sign out” duce la login. Închiderea ferestrei principale sau a celei de login închide procesul; nu rămâne `Licenta.exe` |
+| 3 | Pauza după încercări greșite | 5 parole greșite: „Incorrect username or password.”; a 6-a: „Too many failed attempts. Try again in 1 minute(s).”. Și parola corectă este refuzată în timpul pauzei; după 60 de secunde login-ul merge. Un nume inexistent primește același mesaj ca o parolă greșită |
+| 3 | Majuscule | Login cu `verifyadmin` reușește, iar fereastra arată `VerifyAdmin`, cum a fost creat |
+| 3 | Focus și Enter | Cursorul este în câmpul de utilizator la deschidere și după deconectare. Tasta Enter apasă butonul |
+| 3 | Fereastra nu îngheață | Login-ul durează circa 350 ms; în acest timp apelurile de UI Automation către fereastră răspund în sub 2 ms și bara de progres este afișată, deci firul de interfață nu este blocat |
+| 4 | Limba română | **Pică.** Vezi bug-ul de mai jos |
+| 5 | Logul | Există în `%LOCALAPPDATA%\Licenta\logs`. Nu conține parole, hash-uri sau numele tastat la eșecuri (doar „Login failed.”). Nici tabelele bazei nu conțin numele tastat sau parole |
+| 6 | Baza de date inaccesibilă | Cu o instanță inexistentă în connection string: după 5 secunde apare „Cannot reach the database…”, fără altă fereastră, apoi procesul se închide; detaliul este doar în log. Oprirea reală a serviciului SQL Server nu a fost încercată (cere drepturi de administrator) |
+
+Verificat în plus: cu `LicentaDb` cea veche (fără `dbo.SchemaVersion`) aplicația arată „The
+database must be updated… Run db/setup.ps1” și se închide.
+
+### Rămas deschis
+
+1. **Bug: în română doar prima fereastră este tradusă.** Cu `Ui:Language = ro`, fereastra
+   deschisă la pornire are textele din XAML în română, dar mesajele de eroare din cod apar în
+   engleză („Fill in all the fields.”, „Too many failed attempts…”), iar ferestrele deschise
+   ulterior (fereastra principală, login-ul după deconectare) sunt complet în engleză.
+   Cauza: `App.ApplyCulture` este apelată din metode `async` (`OnStartup`, `StartAsync`).
+   `CultureInfo.CurrentUICulture` este o valoare `AsyncLocal`, deci schimbarea se pierde la
+   ieșirea din metoda `async`, iar WPF rescrie pe firul de interfață cultura pe care o avea
+   înainte (cea a sistemului, `en-US` pe acest calculator). Doar codul rulat în continuarea
+   lui `StartAsync` vede cultura setată. Pe un Windows în română efectul ar fi invers: modul
+   engleză ar arăta ferestrele următoare în română. Reparație: cultura se aplică într-o metodă
+   sincronă, înainte de primul `await`.
+2. **`LicentaDb` nu a fost recreată.** Comanda de ștergere a fost blocată de verificarea de
+   siguranță a sesiunii locale, deși utilizatorul o autorizase. O rulează utilizatorul, din
+   rădăcina repo-ului (cere tastarea numelui bazei):
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\db\setup.ps1 -Reset
    ```
 
-   Așteptat: „Applied 001_auth.sql”, „Schema version: 1”, „Users exist: no”.
-   Scriptul a fost rulat doar cu PowerShell 7 pe Linux; pe Windows PowerShell 5.1 și cu
-   autentificare Windows este prima rulare.
-2. Build și teste (testele de integrare apar „skipped” pe Windows; e normal, vezi mai jos):
-
-   ```powershell
-   dotnet build Licenta.slnx
-   ```
-
-   ```powershell
-   dotnet test Licenta.Tests/Licenta.Tests.csproj
-   ```
-
-3. Pornirea aplicației:
-
-   ```powershell
-   dotnet run --project Licenta
-   ```
-
-   De urmărit, în ordine:
-   - apare fereastra „Create the first administrator”; un nume de 2 caractere și o parolă de
-     9 caractere sunt refuzate cu mesajul potrivit;
-   - după creare apare fereastra de login; login cu parola corectă deschide fereastra
-     principală, care arată numele și rolul „Administrator”;
-   - „Sign out” duce înapoi la login; închiderea ferestrei principale închide și procesul
-     (verificat în Task Manager că nu rămâne `Licenta.exe`);
-   - parolă greșită de 5 ori, apoi a 6-a încercare: mesaj cu timpul de așteptat (1 minut);
-   - numele scris cu alte majuscule funcționează, iar fereastra arată numele așa cum a fost
-     creat;
-   - cursorul este în câmpul de utilizator la deschidere, iar Enter apasă butonul;
-   - în timpul verificării parolei fereastra nu îngheață (bara de progres se mișcă).
-4. Limba română: în `Licenta\bin\Debug\net10.0-windows\appsettings.Local.json` se pune
-   `{ "Ui": { "Language": "ro" } }` și se repornește; toate textele trebuie să fie în română.
-5. Logul din `%LOCALAPPDATA%\Licenta\logs` există și nu conține parole sau numele tastat la
-   login-urile eșuate.
-6. Cu SQL Server oprit, aplicația arată mesajul generic despre baza de date și se închide.
+   După ea, `dotnet run --project Licenta` deschide fereastra de prim administrator. Confirmarea
+   tastată de la `-Reset` rămâne astfel neverificată pe PowerShell 5.1 până la această rulare.
+3. Baza de probă `LicentaVerify` a rămas pe SQL Server-ul utilizatorului; se șterge după ce
+   bug-ul de limbă este reparat și reverificat.
+4. Căsuțele de mesaj (`MessageBox`) au aspectul clasic de Windows, fără stiluri vizuale. Doar
+   estetic; dispare la Pasul 2, odată cu WPF-UI.
 
 De ce testele de integrare nu rulează pe Windows fără pregătire: ele creează un cont SQL cu
 parolă, iar SQL Server Express acceptă implicit doar autentificare Windows. În cloud rulează
@@ -149,7 +159,7 @@ Toate sunt închise, cu o precizare la a cincea:
    sus.
 6. Rolul pierdut după login — `ISessionContext`.
 7. Rolul implicit `User` — enum `Role`, constrângere în tabel, fără valoare implicită.
-8. BCrypt pe firul de interfață — rulează pe fir de fundal (de confirmat vizual pe Windows).
+8. BCrypt pe firul de interfață — rulează pe fir de fundal (confirmat pe Windows).
 9. Nume tăiat la 50 de caractere — respins; se folosește numele din bază.
 10. Încercări care nu expiră — expiră după 15 minute.
 11. Hash creat în afara aplicației — nu mai e cazul; conturile se creează doar prin aplicație.
@@ -196,6 +206,9 @@ Toate sunt închise, cu o precizare la a cincea:
   în lista de Remote Control, dar calculatorul nu îl oferă sesiunilor cloud (cauză
   nedeterminată). Verificările de pe Windows se fac într-o sesiune pornită direct pe acel
   calculator, în folderul repo-ului.
+- Într-o sesiune locală pe Windows, comenzile care șterg o bază de date pot fi blocate de
+  verificarea de siguranță a sesiunii, chiar dacă utilizatorul le-a autorizat; atunci le
+  rulează utilizatorul. Verificările de interfață se pot automatiza cu UI Automation.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
   `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
