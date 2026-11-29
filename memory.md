@@ -5,14 +5,15 @@ Ultima actualizare: 2026-11-29, la finalul Pasului 0 (completat cu planul detali
 
 ## Unde suntem
 
-**Pasul 0 este terminat. Urmează Pasul 1, care nu a fost început.** Pornește când
-utilizatorul spune „fă pasul 1” (protocolul este în skill-ul `pas`, specificația în
-`docs/plan.md`).
+**Pasul 1 este în lucru**, pe branch-ul `pas-1-autentificare`. Contractul este scris
+(`docs/auth.md`, interfețele din `Licenta.Core`); implementarea este împărțită în trei:
+scripturile SQL (`db/`), serviciile și testele (`Licenta.Core`, `Licenta.Tests`), ferestrele
+(`Licenta/`).
 
 | Pas | Conținut | Stare |
 |---|---|---|
 | 0 | Fundație: structură, `CLAUDE.md`, `memory.md`, skill, diagramă, review cod existent | gata |
-| 1 | Bază de date nouă, autentificare, roluri Admin/Operator, repararea login-ului | neînceput |
+| 1 | Bază de date nouă, autentificare, roluri Admin/Operator, repararea login-ului | în lucru |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | neînceput |
 | 3 | Serverul Python (FastAPI), pornit automat din aplicație, GPU, contractul API | neînceput |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |

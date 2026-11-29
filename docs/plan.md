@@ -25,7 +25,12 @@ Decizii care se aplică la toți pașii:
 - **Tot ce nu depinde de WPF stă în `Licenta.Core`**, inclusiv view-model-urile. Motivul:
   testele pot rula pe Linux doar pentru cod care nu are nevoie de Windows.
 - **Acces la date: `Microsoft.Data.SqlClient` + proceduri stocate, fără ORM.** Aplicația are
-  doar drept de EXECUTE pe schema `app`; nu are drepturi directe pe tabele.
+  doar drept de EXECUTE pe schema `app`; nu are drepturi directe pe tabele. Baza de date nu
+  are încredere în client: operațiile cu drepturi cer token-ul de sesiune, iar rolul este
+  citit de baza de date din sesiune (vezi `docs/auth.md`).
+- **Versiunile pachetelor NuGet sunt fixate într-un singur loc**, `Directory.Packages.props`.
+  Opțiunile comune de compilare (avertismente tratate ca erori, analizoare, verificarea
+  vulnerabilităților la build) sunt în `Directory.Build.props`.
 - **Scripturile SQL sunt migrări numerotate** (`db/migrations/001_….sql`, `002_….sql`).
   Fiecare pas adaugă doar tabelele de care are nevoie. Tabela `dbo.SchemaVersion` ține
   evidența; aplicația refuză să pornească dacă versiunea bazei de date nu se potrivește.
@@ -89,44 +94,48 @@ pierdut). Autorizarea acoperă doar acest pas. După ce baza conține date reale
 
 **Livrabile.**
 
-- `db/migrations/001_auth.sql`: `dbo.SchemaVersion`, `dbo.Users`, `dbo.LoginThrottle`,
-  `dbo.AuthAudit`, schema `app` cu procedurile de mai jos, rolul `licenta_app` cu EXECUTE pe
-  schema `app` și nimic altceva.
-- `db/setup.ps1`: creează baza și aplică migrările lipsă cu `sqlcmd`. Cu `-Reset` șterge
-  întâi baza existentă; cere confirmare tastată.
+- `docs/auth.md`: proiectarea și contractul autentificării.
+- `db/migrations/001_auth.sql`: tabelele de autentificare, sesiuni și jurnal, schema `app` cu
+  procedurile apelabile de client, schema `internal` cu cele ajutătoare, rolul `licenta_app`
+  cu EXECUTE pe schema `app` și nimic altceva.
+- `db/setup.ps1`: creează baza și aplică migrările lipsă. Cu `-Reset` șterge întâi baza
+  existentă; cere confirmare tastată.
 - `db/tools/unlock-user.sql`: deblocare de urgență, rulată manual de administratorul bazei.
 - Proiectele `Licenta.Core` și `Licenta.Tests`, adăugate în `Licenta.slnx`.
 - `AuthService` mutat în `Licenta.Core`, rescris peste procedurile stocate.
 - `Licenta/appsettings.json` și încărcarea configurării.
 - Fereastră „Creare administrator” la prima pornire, când nu există niciun cont.
+- Baza resurselor de limbă (`Licenta/Resources/Strings.resx` și `Strings.ro.resx`), ca
+  niciun text nou să nu fie scris direct în cod. Schimbarea limbii din interfață rămâne la
+  Pasul 2.
 - Sesiunea utilizatorului (`ISessionContext`): cine este autentificat și ce rol are.
 - Log în fișier și tratarea globală a excepțiilor.
 
-**Proiectarea autentificării.**
+**Proiectarea autentificării.** Descrisă complet în `docs/auth.md`, care este și contractul
+dintre partea SQL și partea C#. Pe scurt:
 
-- Parola se verifică în aplicație (SQL Server nu are BCrypt), pe fir de fundal.
-  `EnhancedHashPassword`, cost 12; la login se face re-hash dacă se schimbă costul.
-- Două proceduri:
-  `app.usp_Auth_Begin(@Username)` **numără încercarea înainte de verificare** și întoarce
-  hash-ul sau starea „blocat”; `app.usp_Auth_Complete(@AttemptId, @Success)` șterge contorul
-  la succes și scrie în jurnal. Numărarea înainte de verificare închide ocolirea limitei prin
-  cereri paralele.
-- Limita se ține în `dbo.LoginThrottle`, **pe numele tastat, indiferent dacă există contul**.
-  Astfel un cont real și unul inexistent se comportă identic și nu se poate afla ce conturi
-  există. Pentru cont inexistent se verifică tot un hash fals, ca timpul să fie același.
-- După 5 greșeli: pauză de 1 minut, care se dublează până la 15 minute. Greșelile expiră după
-  15 minute fără încercări. Nu există blocare permanentă, deci nimeni nu poate ține contul de
-  Admin blocat la nesfârșit.
+- Baza de date nu are încredere în client: ea verifică parola, ea emite sesiunea și tot ea
+  citește rolul din sesiune pentru operațiile de Admin. Clientul nu primește niciodată
+  hash-ul parolei.
+- Clientul calculează `proof = BCrypt(parolă, salt)` (mod „enhanced”, cost 12), pe fir de
+  fundal. Baza de date păstrează saltul și `SHA2_256(proof)` și face comparația.
+- Două proceduri pentru login: `app.usp_Auth_Begin` **numără încercarea înainte de
+  verificare** și întoarce saltul; `app.usp_Auth_Complete` verifică și emite token-ul de
+  sesiune. Numărarea înainte de verificare închide ocolirea limitei prin cereri paralele.
+- Limita se ține pe numele tastat, indiferent dacă există contul, iar pentru un nume
+  inexistent se întoarce un salt fals, dar stabil. Astfel nu se poate afla ce conturi există.
+- După 5 încercări: pauză de 1 minut, care se dublează până la 15 minute. Încercările expiră
+  după 15 minute. Nu există blocare permanentă.
 - Roluri: enum `Role { Admin, Operator }` și constrângere CHECK în tabel. Fără rol implicit.
-- Nume de utilizator: 3–50 caractere, respins dacă e mai lung (nu tăiat). După login se
-  folosește numele din baza de date, nu cel tastat.
-- Parolă: minim 10 caractere, maxim 128, diferită de numele de utilizator.
-- Crearea de conturi: doar de către un Admin autentificat; verificarea se face în serviciu și
-  în procedură. Excepție: primul Admin, creat de `app.usp_Users_CreateFirstAdmin`, care
-  reușește doar dacă tabela este goală.
+- Nume de utilizator: 3–50 caractere din `A-Z a-z 0-9 . _ -`, respins dacă e mai lung (nu
+  tăiat). După login se folosește numele din baza de date, nu cel tastat.
+- Parolă: minim 10 caractere, maxim 128, diferită de numele de utilizator (regulă aplicată
+  de client, pentru că baza de date nu vede parola).
+- Crearea de conturi: doar cu o sesiune de Admin, verificată în procedură. Excepție: primul
+  Admin, creat de `app.usp_Users_CreateFirstAdmin`, care reușește doar dacă tabela este goală.
 - Mesajele către utilizator sunt generice; detaliul excepției merge doar în log.
-- Conexiune: `Encrypt=True`. `TrustServerCertificate` vine din configurare (true doar pentru
-  SQL Express local).
+- Conexiune: `Encrypt=True`. `TrustServerCertificate=True` doar pentru SQL Express local.
+- `db/setup.ps1` folosește clasele .NET din PowerShell, fără `sqlcmd`.
 
 Limită de spus cinstit utilizatorului: pe calculatorul de dezvoltare contul lui Windows este
 administrator al SQL Server, deci restricția „doar EXECUTE” îl oprește pe un operator, nu pe
