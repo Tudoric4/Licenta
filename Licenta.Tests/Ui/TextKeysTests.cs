@@ -1,5 +1,6 @@
 using System.Reflection;
 using Licenta.Core.Auth;
+using Licenta.Core.Ml;
 using Licenta.Core.Ui;
 
 namespace Licenta.Tests.Ui;
@@ -78,5 +79,59 @@ public sealed class TextKeysTests
             .Select(g => g.Key + " <- " + string.Join(", ", g.Select(v => v.Name)))
             .ToList();
         Assert.Empty(duplicates);
+    }
+
+    [Fact]
+    public void ForMlServerState_returns_a_distinct_key_for_every_state()
+    {
+        var keys = Enum.GetValues<MlServerState>().Select(TextKeys.ForMlServerState).ToList();
+
+        Assert.Equal(5, keys.Count);
+        Assert.All(keys, key => Assert.False(string.IsNullOrWhiteSpace(key)));
+        Assert.Equal(keys.Count, keys.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal("MlState_Stopped", TextKeys.ForMlServerState(MlServerState.Stopped));
+        Assert.Equal("MlState_Starting", TextKeys.ForMlServerState(MlServerState.Starting));
+        Assert.Equal("MlState_Running", TextKeys.ForMlServerState(MlServerState.Running));
+        Assert.Equal("MlState_Stopping", TextKeys.ForMlServerState(MlServerState.Stopping));
+        Assert.Equal("MlState_Faulted", TextKeys.ForMlServerState(MlServerState.Faulted));
+    }
+
+    [Fact]
+    public void ForMlServerState_throws_for_an_undefined_state()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => TextKeys.ForMlServerState((MlServerState)99));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TextKeys.ForMlServerState((MlServerState)(-1)));
+    }
+
+    [Fact]
+    public void ForMlError_returns_a_key_for_every_error_kind()
+    {
+        foreach (MlErrorKind kind in Enum.GetValues<MlErrorKind>())
+        {
+            Assert.False(string.IsNullOrWhiteSpace(TextKeys.ForMlError(kind)), kind.ToString());
+        }
+    }
+
+    [Theory]
+    [InlineData(MlErrorKind.NotInstalled, "Ml_Err_NotInstalled")]
+    [InlineData(MlErrorKind.StartFailed, "Ml_Err_StartFailed")]
+    [InlineData(MlErrorKind.RestartLimit, "Ml_Err_RestartLimit")]
+    [InlineData(MlErrorKind.Busy, "Ml_Err_Busy")]
+    [InlineData(MlErrorKind.Unavailable, "Ml_Err_Unavailable")]
+    [InlineData(MlErrorKind.Timeout, "Ml_Err_Unavailable")]
+    [InlineData(MlErrorKind.HostStopped, "Ml_Err_Unavailable")]
+    [InlineData(MlErrorKind.NotFound, "Ml_Err_Generic")]
+    [InlineData(MlErrorKind.Rejected, "Ml_Err_Generic")]
+    [InlineData(MlErrorKind.InvalidResponse, "Ml_Err_Generic")]
+    [InlineData(MlErrorKind.ServerError, "Ml_Err_Generic")]
+    public void ForMlError_maps_each_kind_to_its_message(MlErrorKind kind, string expected)
+    {
+        Assert.Equal(expected, TextKeys.ForMlError(kind));
+    }
+
+    [Fact]
+    public void An_undefined_error_kind_falls_back_to_the_generic_message()
+    {
+        Assert.Equal("Ml_Err_Generic", TextKeys.ForMlError((MlErrorKind)99));
     }
 }
