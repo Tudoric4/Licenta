@@ -254,6 +254,97 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Calls a procedure of schema app directly, as the low-privilege login, and returns every
+    /// result set with all its rows.
+    /// </summary>
+    public async Task<IReadOnlyList<IReadOnlyList<IReadOnlyDictionary<string, object?>>>> CallAsAppAllAsync(string procedure, params SqlParameter[] parameters)
+    {
+        var connection = new SqlConnection(AppConnectionString);
+        await using (connection.ConfigureAwait(false))
+        {
+            await connection.OpenAsync();
+            using var command = new SqlCommand(procedure, connection) { CommandType = System.Data.CommandType.StoredProcedure, CommandTimeout = 60 };
+            command.Parameters.AddRange(parameters);
+            using var reader = await command.ExecuteReaderAsync();
+            var sets = new List<IReadOnlyList<IReadOnlyDictionary<string, object?>>>();
+            do
+            {
+                var rows = new List<IReadOnlyDictionary<string, object?>>();
+                while (await reader.ReadAsync())
+                {
+                    var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    for (var i = 0; i < reader.FieldCount; i++)
+                    {
+                        row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    }
+
+                    rows.Add(row);
+                }
+
+                sets.Add(rows);
+            }
+            while (await reader.NextResultAsync());
+
+            return sets;
+        }
+    }
+
+    public async Task<int> GetUserIdAsync(string username)
+    {
+        var id = await ScalarAsAdminAsync<object?>(
+            "SELECT UserId FROM dbo.Users WHERE UsernameKey = UPPER(@Username);",
+            new SqlParameter("@Username", System.Data.SqlDbType.NVarChar, 100) { Value = username });
+        return id is int value ? value : throw new InvalidOperationException("No such user.");
+    }
+
+    public Task<int> GetMaxUserIdAsync() => ScalarAsAdminAsync<int>("SELECT ISNULL(MAX(UserId), 0) FROM dbo.Users;");
+
+    public async Task<bool> IsUserActiveAsync(int userId) =>
+        await ScalarAsAdminAsync<bool>("SELECT IsActive FROM dbo.Users WHERE UserId = @UserId;", UserIdParameter(userId));
+
+    /// <summary>Audit rows of <paramref name="eventType"/>, optionally only for a target user and / or an actor.</summary>
+    public Task<long> CountAuditEventsAsync(string eventType, int? userId = null, int? actorUserId = null) => ScalarAsAdminAsync<long>(
+        """
+        SELECT COUNT_BIG(*) FROM dbo.AuthAudit
+        WHERE EventType = @EventType
+          AND (@UserId IS NULL OR UserId = @UserId)
+          AND (@ActorUserId IS NULL OR ActorUserId = @ActorUserId);
+        """,
+        new SqlParameter("@EventType", System.Data.SqlDbType.VarChar, 30) { Value = eventType },
+        new SqlParameter("@UserId", System.Data.SqlDbType.Int) { Value = (object?)userId ?? DBNull.Value },
+        new SqlParameter("@ActorUserId", System.Data.SqlDbType.Int) { Value = (object?)actorUserId ?? DBNull.Value });
+
+    /// <summary>Audit rows whose target or actor is <paramref name="userId"/>.</summary>
+    public Task<long> CountAuditRowsForUserAsync(int userId) => ScalarAsAdminAsync<long>(
+        "SELECT COUNT_BIG(*) FROM dbo.AuthAudit WHERE UserId = @UserId OR ActorUserId = @UserId;",
+        UserIdParameter(userId));
+
+    public Task<int> CountPreferencesRowsAsync() => ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.UserPreferences;");
+
+    public Task<int> CountPreferencesRowsAsync(int userId) =>
+        ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.UserPreferences WHERE UserId = @UserId;", UserIdParameter(userId));
+
+    /// <summary>Sessions of the user that are not revoked (they may still be expired).</summary>
+    public Task<int> CountUnrevokedSessionsAsync(int userId) =>
+        ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Sessions WHERE UserId = @UserId AND RevokedAt IS NULL;", UserIdParameter(userId));
+
+    /// <summary>Moves LastSeenAt of every session of the user <paramref name="minutes"/> minutes into the past.</summary>
+    public Task SetSessionsLastSeenMinutesAgoAsync(int userId, int minutes) => ExecuteAsAdminAsync(
+        "UPDATE dbo.Sessions SET LastSeenAt = DATEADD(minute, -@Minutes, SYSUTCDATETIME()) WHERE UserId = @UserId;",
+        UserIdParameter(userId),
+        new SqlParameter("@Minutes", System.Data.SqlDbType.Int) { Value = minutes });
+
+    /// <summary>Seconds since the most recent LastSeenAt of the user's sessions.</summary>
+    public Task<int> SecondsSinceLastSeenAsync(int userId) => ScalarAsAdminAsync<int>(
+        "SELECT DATEDIFF(second, MAX(LastSeenAt), SYSUTCDATETIME()) FROM dbo.Sessions WHERE UserId = @UserId;",
+        UserIdParameter(userId));
+
+    public Task<int> GetSessionIdleMinutesAsync() => ScalarAsAdminAsync<int>("SELECT SessionIdleMinutes FROM dbo.AuthSettings;");
+
+    public async Task<string> GetEnumerationSecretHexAsync() =>
+        Convert.ToHexString(await ScalarAsAdminAsync<byte[]>("SELECT EnumerationSecret FROM dbo.AuthSettings;"));
+
     public Task SetWorkFactorAsync(int workFactor) =>
         ExecuteAsAdminAsync("UPDATE dbo.AuthSettings SET BcryptWorkFactor = @WorkFactor;", new SqlParameter("@WorkFactor", System.Data.SqlDbType.TinyInt) { Value = (byte)workFactor });
 
@@ -414,6 +505,14 @@ internal sealed class TestApp : IDisposable
     internal SessionContext SessionInternal => _provider.GetRequiredService<SessionContext>();
 
     internal IAuthRepository Repository => _provider.GetRequiredService<IAuthRepository>();
+
+    public Core.Users.IUserAdminService Users => _provider.GetRequiredService<Core.Users.IUserAdminService>();
+
+    public Core.Ui.IUserPreferencesService Preferences => _provider.GetRequiredService<Core.Ui.IUserPreferencesService>();
+
+    internal IUserAdminRepository AdminRepository => _provider.GetRequiredService<IUserAdminRepository>();
+
+    internal IPreferencesRepository PreferencesRepository => _provider.GetRequiredService<IPreferencesRepository>();
 
     public void Dispose()
     {

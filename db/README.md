@@ -5,7 +5,7 @@ exact contract (tables, procedures, result columns, status codes) are in `docs/a
 
 | Path | Purpose |
 |---|---|
-| `migrations/NNN_name.sql` | Schema migrations, applied in order. `001_auth.sql`: users, sessions, login throttling, audit. |
+| `migrations/NNN_name.sql` | Schema migrations, applied in order. `001_auth.sql`: users, sessions, login throttling, audit. `002_users_admin.sql`: user administration (list, enable/disable, password reset, unlock) and per-user preferences. |
 | `setup.ps1` | Creates the database and applies pending migrations. |
 | `tools/unlock-user.sql` | Manual script for a DBA: clears the login pause of one username. |
 
