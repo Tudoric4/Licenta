@@ -361,3 +361,26 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# ---- Proiect Licenta ----
+# Configurare locala (connection string, cai), nu se urca in repo
+appsettings.Local.json
+*.local.json
+.env
+
+# Python (serverul ML)
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Date si modele: raman doar pe calculatorul utilizatorului
+/data/
+/ml/runs/
+/ml/weights/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
