@@ -1,16 +1,21 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-30, la închiderea Pasului 3.
+Ultima actualizare: 2026-11-30, la închiderea Pasului 4.
 
 ## Unde suntem
 
-**Pașii 0, 1, 2 și 3 sunt terminați.** Aplicația are acum și serverul ML: un proces Python
-local pe care îl pornește doar când este nevoie de el și îl oprește după o perioadă fără
-activitate. Dashboard-ul arată starea lui și poate verifica placa grafică și PyTorch. Paginile
-Projects, Dataset, Training, Inspection și History sunt încă goale. Urmează Pasul 4, care
-pornește când utilizatorul spune „fă pasul 4” (protocolul este în skill-ul `pas`, specificația
+**Pașii 0, 1, 2, 3 și 4 sunt terminați.** Aplicația are acum proiecte (câte unul pentru
+fiecare produs sau linie), tipuri de defecte, import de imagini din fișiere, dintr-un folder
+sau din cameră, copia de lucru 512×512, setul fix de test și unealta Brush pentru marcarea
+defectelor. Paginile Training, Inspection și History sunt încă goale. Urmează Pasul 5, care
+pornește când utilizatorul spune „fă pasul 5” (protocolul este în skill-ul `pas`, specificația
 în `docs/plan.md`).
+
+**De făcut de utilizator înainte de a porni aplicația:** baza reală `LicentaDb` este încă la
+schema 2, iar aplicația cere acum schema 3 (altfel arată „The database must be updated…”).
+Se rulează, din folderul repo-ului, `.\db\setup.ps1` (aplică doar migrarea 003; nu șterge
+nimic). Sesiunea nu a avut voie să o ruleze pe baza reală.
 
 | Pas | Conținut | Stare |
 |---|---|---|
@@ -18,12 +23,175 @@ pornește când utilizatorul spune „fă pasul 4” (protocolul este în skill-
 | 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
 | 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
-| 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | în lucru (branch `pas-4-proiecte-dataset`; contractul este în `docs/dataset.md`) |
+| 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows (fără camera reală) |
 | 5 | Modulul de evaluare a datasetului | neînceput |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ce s-a făcut la Pasul 4
+
+Branch `pas-4-proiecte-dataset`, adus în `master`. Lucrat într-o sesiune pornită direct pe
+calculatorul utilizatorului (Windows), deci și verificat acolo. Contractul pasului este
+`docs/dataset.md`; abaterile de la plan sunt trecute în `docs/plan.md`, la Pasul 4.
+
+- **Baza de date** — migrarea `003_projects_dataset.sql`: tabelele `Projects`, `DefectTypes`,
+  `Images`, `Annotations` și 14 proceduri în schema `app`, toate cu sesiune de Admin verificată
+  în bază. `SchemaInfo.ExpectedVersion` este 3. Baza păstrează chei (GUID-uri), nu căi.
+  Ce apără setul de test indiferent de client: nicio procedură nu modifică `Split`; un grup de
+  aproape-duplicate are o singură parte (impus și de o vedere indexată); o imagine din
+  feedback nu poate fi în test.
+- **Rădăcina de date** — implicit `%LOCALAPPDATA%\Licenta\data` (decizia utilizatorului).
+  La pornire aplicația o creează cu drepturi explicite (doar contul curent, SYSTEM și
+  Administrators, fără moștenire), refuză una deținută sau modificabilă de alt cont și o ține
+  deschisă cât rulează, ca să nu poată fi înlocuită. Fișierele se deschid fără a urma legături
+  (`SafeFile`).
+- **Import** (`DatasetService`) — din fișiere, dintr-un folder (cu subfoldere) sau din cameră.
+  Formatul se citește din conținut (JPEG, PNG, BMP, WebP), limitele se verifică din antet
+  înainte de decodare (cel mult 50 MB, 12000 px pe latură, 40 de milioane de pixeli). Se
+  păstrează originalul neschimbat și copia de lucru 512×512 (orientare EXIF, ROI, completare
+  cu negru). Un fișier respins nu oprește restul; importul poate fi oprit și păstrează ce a
+  adăugat.
+- **Setul fix de test** (`SplitPlanner`) — partea se decide o singură dată, la import, pe
+  etichetă, din hash-ul fișierului; numărul de imagini de test rămâne la cel mult o imagine
+  de procentul proiectului (5–50%, implicit 20, ales la creare). Aceeași poză salvată altfel
+  (alt format, altă calitate, altă mărime) merge în aceeași parte cu originalul.
+- **Brush** — `MaskDocument` (logica: pensulă, radieră, anulare / refacere în 64 de pași,
+  „modificat față de ce e salvat”) și `MaskCanvas` (mouse, zoom cu rotița, mutare cu butonul
+  drept). Masca este un PNG 512×512 cu un canal: 0 = fundal, k = tipul de defect numărul k.
+- **Interfața** — pagina Projects (creare, editare, arhivare / restaurare, ROI în procente,
+  tipuri de defecte) și pagina Dataset (alegerea proiectului, import cu progres și oprire,
+  lista cu miniaturi și filtru, editorul, eticheta OK / defect, ștergere, panoul camerei).
+  126 de texte noi, în engleză și română.
+- **Pachete noi** — `SkiaSharp` 4.158.0 (prelucrarea imaginilor, în `Licenta.Core`),
+  `OpenCvSharp4` 4.14.0.20261127 cu `runtime.win` (doar camera, în proiectul WPF),
+  `SkiaSharp.NativeAssets.Linux.NoDependencies` (doar în teste, pentru mediul cloud).
+- **Teste** — C#: 1986 în total (1108 la sfârșitul Pasului 3), din care 31 de integrare noi pe
+  SQL Server real pentru migrarea 003.
+
+Cum s-a lucrat: contractul, stocarea, prelucrarea imaginilor, împărțirea antrenare / test,
+serviciile, view-model-urile și interfața WPF au fost scrise de sesiunea principală; un
+subagent Opus a scris migrarea 003, accesul la date și testele de integrare (cu două
+verificări prin stricare intenționată); un subagent Sonnet testele unitare (18 mutații ale codului, 17 prinse de un test, una echivalentă); un alt subagent Opus a făcut review-ul
+independent. Tot codul SQL a fost citit de sesiunea principală doar în parte (schema și
+`usp_Images_Add`); restul se sprijină pe testele de integrare și pe review.
+
+### Verificat la Pasul 4 (pe Windows, 2026-11-30)
+
+- Build al soluției: 0 erori, 0 avertismente. `dotnet list package --vulnerable` pe cele trei
+  proiecte: nimic.
+- Teste C#: 1983 trec, 3 sărite (cer dreptul de a crea legături simbolice, pe care contul nu
+  îl are; cazurile echivalente cu joncțiuni rulează), rulate de două ori la rând cu
+  `LICENTA_TEST_SQL` (LocalDB) și `LICENTA_TEST_ML` setate. Mediul Python din această clonă
+  este fără PyTorch (`ml\setup.ps1 -SkipTorch`).
+- `db\setup.ps1` pe `localhost\SQLEXPRESS`, cu Windows PowerShell 5.1: bază nouă cu 001, 002
+  și 003 aplicate. Drumul real (o bază la schema 2 adusă la 3) a fost verificat doar de
+  review, pe LocalDB, nu pe `LicentaDb`.
+- Aplicația pornită pe o bază de probă (`LicentaVerify4`, ștearsă la final) și pe un folder
+  de date de probă (`%LOCALAPPDATA%\Licenta\data-verify4`, șters la final), condusă prin UI
+  Automation și cu mouse real pe suprafața de desen:
+
+| Verificare | Rezultat |
+|---|---|
+| Rădăcina de date | Creată la pornire; proprietar contul curent; ACL protejat, cu reguli doar pentru contul curent, SYSTEM și Administrators |
+| Rădăcină nesigură | Cu un folder în care `Users` are drept de modificare: aplicația arată mesajul despre folderul de date (în limba din configurare) și se închide; motivul este în log |
+| Rădăcina nu poate fi înlocuită | Cât rulează aplicația, redenumirea folderului de date este refuzată de Windows |
+| Projects | Nume gol și procent de test greșit refuzate cu mesajul lor; proiect creat și selectat; nume duplicat (cu altă scriere a majusculelor) refuzat; editare; arhivare cu confirmare; restaurare |
+| Tipuri de defecte | Adăugare (numerotate 1, 2), nume duplicat refuzat |
+| ROI | Zonă invalidă refuzată; 25 / 25 / 50 / 50% salvată pe un proiect fără imagini; copia de lucru arată doar mijlocul pozei; pe un proiect cu imagini câmpurile sunt blocate, cu explicație |
+| Import de 300 de poze (JPEG 1600×1200) dintr-un folder | 7,3 s în total; interfața a răspuns în cel mult 66 ms în timpul importului; 60 în test (exact 20%) |
+| Fișiere invalide | 5 din 5 respinse (text numit `.jpg`, JPEG trunchiat, PNG de 8×8, GIF numit `.png`, fișier gol), cu explicația criteriilor |
+| Duplicate | Copia exactă: „deja în proiect”; aceeași poză la calitate 60 și redimensionată: adăugate, în aceeași parte cu originalul |
+| 40 de poze cu defect | 8 în test (20%) |
+| Brush | Desen peste defect, al doilea tip de defect (altă culoare), radieră, anulare / refacere, zoom cu rotița, mutare cu butonul drept, „Fit”, salvare; Ctrl+S și Ctrl+Z |
+| Masca | Fișierul apare pe disc; rândul din listă arată „Marked”; după repornirea aplicației imaginea este tot marcată și editorul se deschide fără eroare (suprapunerea reîncărcată nu a fost privită într-o captură) |
+| Schimbarea imaginii cu desen nesalvat | Întrebarea „Save the mask?”, cu Save și Discard |
+| „Mark as OK” | Confirmare (Cancel nu schimbă nimic); adnotarea dispare din bază și fișierul măștii de pe disc |
+| Ștergere | Confirmare; rândul și cele două fișiere dispar (341 de rânduri, 341 + 341 de fișiere) |
+| Proiect arhivat | În Dataset, importul este dezactivat |
+| Import oprit la jumătate | 82 din 300 adăugate; rânduri în bază = fișiere originale = copii de lucru (85 / 85 / 85) |
+| Cameră inexistentă (numărul 7) | Mesajul „The camera could not be opened…”, fără blocare |
+| Română | Paginile Projects și Dataset, mesajele și dialogurile sunt în română |
+
+Bug-uri găsite la verificarea în aplicație și reparate (testele unitare nu le puteau vedea,
+pentru că apar doar cu controalele WPF legate): pagina Dataset se întindea la nesfârșit pe
+verticală, deci lista nu era virtualizată; la reîncărcarea unei liste, controlul își golea
+selecția și o scria înapoi, ceea ce pierdea proiectul curent și putea închide editorul; un
+proiect abia creat nu devenea cel selectat dacă era deja altul selectat; intrările listelor
+de proiecte și de tipuri de defecte nu aveau nume pentru cititoarele de ecran.
+
+### Ce a găsit review-ul independent și ce s-a făcut
+
+Review-ul a atacat procedurile ca un cont cu doar rolul `licenta_app` (toate cele 14 refuză
+orice token invalid, de Operator, expirat sau al unui Admin dezactivat, fără să scrie nimic;
+39 188 de apeluri simultane amestecate, nicio interblocare), a comparat regula de text din
+bază cu cea din C# pentru toate cele 65 536 de caractere (nicio diferență), a încercat
+legături, joncțiuni schimbate în timpul scrierii, căi UNC și `subst`, și imagini ostile
+(toate cele 8 orientări EXIF, CMYK, 16 biți, WebP animat, fișiere deghizate). Nimic critic.
+Fiecare constatare a fost verificată în cod înainte de reparație.
+
+| Constatare | Rezolvare |
+|---|---|
+| **Gravă.** Anularea unui import (butonul Stop, deconectarea, închiderea ferestrei) chiar în timpul apelului către bază putea lăsa rânduri fără fișiere: răspunsul procedurii vine după ce rândul este scris, iar la orice eroare fișierele erau șterse. La fel la salvarea unei măști | Apelul care scrie rândul nu mai poate fi anulat, iar la eșec fișierele rămân (un fișier fără rând doar ocupă loc). Teste noi; reverificat în aplicație prin oprirea unui import |
+| **Medie.** Rădăcina de date era verificată o dată, după nume; un folder pus în locul ei după pornire era folosit fără întrebări (posibil doar cu o rădăcină mutată din configurare într-un loc în care alt cont poate scrie) | Folderul verificat este ținut deschis cât rulează aplicația și verificat prin handle; Windows refuză atunci redenumirea lui și a folderelor de deasupra. Test nou, care a prins și o primă variantă greșită a reparației |
+| **Medie.** Verificarea drepturilor nu vedea regulile care dau doar drepturi „generice” (`GA`, `GW`) | Orice drept în afară de citire dat altui cont este refuzat; trei teste noi |
+| **Medie.** Ce se desena în timpul unei salvări era marcat ca salvat fără să fi fost | Masca are o versiune; se marchează ca salvată exact versiunea copiată. Test nou |
+| Un JPEG progresiv trunchiat era acceptat (decodorul raportează succes) | Un JPEG fără marcajul de sfârșit este respins; două teste |
+| Decodarea folosea de 2–3 ori memoria anunțată (până la 473 MB pentru un JPEG progresiv de 40 MP) | Pixelii nu mai sunt copiați înaintea micșorării; comentariul din `DatasetRules` spune acum ce se folosește de fapt. **Memoria nu a fost măsurată din nou după reparație** |
+| Alegerea altui proiect în timpul unei operații lăsa pagina goală până la Refresh | Lista de proiecte și bifa „arhivate” sunt dezactivate cât rulează ceva |
+| Camera: închiderea putea arunca o excepție (și opri aplicația) sau aștepta la nesfârșit; formate neobișnuite de cadru | Închiderea nu mai aruncă și are limită de 3 s; cadrele care nu sunt de 8 biți cu 1, 3 sau 4 canale sunt ignorate. Neverificat cu o cameră reală |
+| Fișierul primea numele final înainte de a fi sigur pe disc | Se golește pe disc înaintea redenumirii |
+
+Găsite de subagentul de teste unitare și reparate: un segment de pensulă cu un capăt la
+coordonate uriașe nu desena nimic; după „Mark as OK” și înapoi, butoanele Save și Undo nu
+mai urmăreau masca; texte compuse în cod în loc de resurse (prinse de testul de resurse).
+În plus: o salvare refuzată la întrebarea „Save the mask?” nu mai pierde desenul (editorul
+revine la imaginea respectivă).
+
+Corecțiile de după review nu au mai trecut printr-un al doilea review independent; sunt
+acoperite de testele noi, iar aplicația a fost pornită din nou după ele (import oprit la
+jumătate, rădăcina ținută deschisă).
+
+Lăsate așa, cu motiv (sunt și în `docs/dataset.md`):
+
+- O legătură „hard” creată în folderul de date de cineva care poate deja scrie acolo este
+  urmată. Cine poate scrie acolo este contul însuși sau un administrator.
+- La marginea ROI-ului, conținutul din afara lui influențează cel mult un pixel al copiei.
+- Schimbarea etichetei unei imagini mută imaginea între „OK” și „defect” fără să-i schimbe
+  partea, deci proporția de test pe etichetă se poate abate; importurile următoare o
+  corectează.
+- Doi administratori care importă în același proiect în același moment pot pune două poze
+  aproape identice în părți diferite (fiecare vede lista de la începutul importului său).
+- Mai mult de 8 copii aproape identice ale aceleiași poze se pot împărți între părți (limita
+  grupului; fără ea, piese identice fotografiate în aceeași poziție ar ajunge toate în aceeași
+  parte).
+- Fișierele rămase fără rând (aplicația închisă între scrierea fișierului și a rândului, sau
+  un apel eșuat) nu sunt curățate de nimic; ocupă doar loc.
+
+### Rămas de verificat sau de știut
+
+- **Camera reală nu a fost pornită** (ar fi fotografiat ce are utilizatorul în față). De
+  verificat de utilizator: pagina Dataset, „Camera no.” 0, butonul Camera, apoi „Take
+  picture”; previzualizarea trebuie să curgă, iar poza să apară în listă.
+- **`LicentaDb` nu a fost adusă la schema 3** (vezi sus): `.\db\setup.ps1`.
+- Rădăcina de date reală, `%LOCALAPPDATA%\Licenta\data`, va fi creată la prima pornire a
+  aplicației pe configurarea din repo; a fost verificat același mecanism pe un folder alăturat.
+- Butonul „Add files” deschide dialogul corect, dar alegerea mai multor fișiere nu a putut fi
+  condusă automat; importul a fost verificat prin „Add a folder” (același drum în cod după
+  alegerea fișierelor).
+- Importul prelucrează pozele pe rând; cu poze foarte mari (zeci de megapixeli) durează mai
+  mult decât cele 24 ms pe poză măsurate aici.
+- Desenul nesalvat se pierde fără întrebare la schimbarea proiectului din lista de proiecte
+  (întrebarea apare doar la schimbarea imaginii).
+- Suita C# nu a rulat pe Linux la acest pas (acolo SkiaSharp folosește pachetul
+  `NativeAssets.Linux.NoDependencies`, adăugat pentru asta, dar neîncercat). Suita Python nu a
+  fost rulată: `ml/` nu s-a schimbat.
+- `SkiaSharp` și `OpenCvSharp4` conțin biblioteci native (libjpeg, libpng, libwebp, ffmpeg)
+  pe care verificarea NuGet nu le acoperă. `OpenCvSharp4` 4.14.0.20261127 era publicat de 3
+  zile la data pasului.
+- ImageSharp nu a fost folosit: de la versiunea 3.2 cere o cheie de licență la build-ul de
+  release.
 
 ## Ce s-a făcut la Pasul 3
 
@@ -467,6 +635,14 @@ Toate sunt închise, cu o precizare la a cincea:
 | `MlServerHost` este singleton și trăiește peste autentificări | Procesul ține de aplicație, nu de utilizatorul autentificat |
 | Dependențele Python sunt instalate doar cu verificare prin hash | Cerința de securitate a proiectului |
 | Datele (poze, modele) sunt ale unui singur cont Windows; rădăcina de date implicită devine `%LOCALAPPDATA%\Licenta\data` (decis de utilizator pe 2026-11-30; se aplică la Pasul 4) | În `%ProgramData%` orice cont poate crea și scrie foldere; în `%LOCALAPPDATA%` are acces doar contul care folosește aplicația |
+| Baza de date păstrează chei (GUID-uri) pentru fișiere, nu căi | O cale păstrată în bază ar putea fi scrisă de alt client și urmată pe alt calculator |
+| Prelucrarea imaginilor cu SkiaSharp, în `Licenta.Core`; OpenCvSharp4 doar pentru cameră | Trebuie să poată fi testată pe Linux; ImageSharp cere cheie de licență |
+| Masca se desenează la 512×512, peste copia de lucru | Este geometria pe care o văd modelele |
+| ROI-ul și procentul de test nu se mai schimbă după ce proiectul are imagini (procentul: deloc după creare) | Copiile de lucru, măștile și setul de test existente ar deveni nepotrivite |
+| Partea unei imagini (antrenare / test) o decide aplicația, o singură dată; baza de date doar interzice schimbarea ei | Decizia are nevoie de amprenta imaginii; regula care contează (setul de test nu se schimbă) trebuie să țină indiferent de client |
+| Tipurile de defecte nu se șterg, doar se dezactivează | Numărul lor apare în măștile deja desenate |
+| La scrierea unui rând care are fișiere: fișierul întâi, apelul către bază nu se anulează, iar la eșec fișierele rămân | Un rând fără fișiere este o imagine stricată; un fișier fără rând doar ocupă loc |
+| Folderul de date este ținut deschis de aplicație cât rulează | Ce a fost verificat la pornire nu poate fi înlocuit după aceea |
 | Testele de integrare pe Windows rulează pe LocalDB | SQL Server Express acceptă implicit doar autentificare Windows; LocalDB acceptă și conturi SQL și nu cere drepturi de administrator |
 
 ## Cerințe ale utilizatorului de ținut minte
@@ -509,6 +685,22 @@ Toate sunt închise, cu o precizare la a cincea:
   verificarea de siguranță a sesiunii până când utilizatorul le cere explicit în conversație;
   după cererea lui au trecut amândouă. Verificările de interfață se pot automatiza cu UI
   Automation.
+- **Sunt două clone ale repo-ului pe calculator.** Pașii 0–3 au fost lucrați în
+  `C:\Users\Tudoric\Desktop\Licenta`; Pasul 4 în `C:\Users\Tudoric\source\repos\Licenta`
+  (sesiunea a fost pornită acolo și nu a avut voie să se mute). Amândouă urmăresc același
+  repo de pe GitHub; cea în care nu s-a lucrat trebuie adusă la zi cu `git pull` înainte de a
+  fi folosită. Clona din `source\repos` are mediul Python fără PyTorch
+  (`ml\setup.ps1 -SkipTorch`); pentru antrenare se rulează acolo `.\ml\setup.ps1`.
+- O sesiune locală poate primi refuz la: mutarea în alt folder de lucru și rularea
+  `db\setup.ps1` pe `LicentaDb`. Crearea și ștergerea unei baze de probă cu alt nume au
+  trecut.
+- Verificarea interfeței cu fișiere: dialogurile Windows de alegere a folderului se
+  completează prin UI Automation (câmpul cu id `1152`, butonul cu id `1`); tastele trimise cu
+  `SendKeys` nu ajung în ele. Butoanele dialogurilor de confirmare din aplicație au id-urile
+  `PrimaryButton` și `CloseButton`. Suprafața de desen are id-ul `Canvas`; pe ea se lucrează
+  cu mouse real.
+- O probă de interfață descoperă lucruri pe care testele view-model-urilor nu le pot vedea
+  (legarea controalelor): după orice schimbare de pagină, pagina se pornește și se folosește.
 - Pe Windows, testele de integrare rulează pe instanța LocalDB `LicentaTest`
   (`. .\tools\test-sql.ps1 start`). LocalDB nu știe criptare, de aceea infrastructura de teste
   acceptă pentru ea o conexiune necriptată; aplicația nu acceptă niciodată așa ceva.
@@ -530,21 +722,30 @@ Toate sunt închise, cu o precizare la a cincea:
   sau la resetare rămâne valabilă până o schimbă utilizatorul din Settings. Se poate adăuga
   obligația de a o schimba la prima autentificare (o coloană în `Users`, o migrare nouă și un
   ecran). Nu era în planul Pasului 2; de decis de utilizator.
+- **Defecte foarte mici.** O poză mare este micșorată la 512×512; un defect de câțiva pixeli
+  în original poate dispărea. Soluțiile din plan: zona de interes (există acum) sau împărțirea
+  imaginii în bucăți (nu există). De hotărât de utilizator, pe pozele lui reale, înainte de
+  Pasul 6: sunt defectele vizibile în copia de lucru din editorul Brush?
+- **Camera** nu a fost încercată cu un dispozitiv real (vezi „Rămas de verificat”).
 
-## Ce urmează: Pasul 4
+## Ce urmează: Pasul 5
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 4”. De ținut cont din Pasul 3:
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 5” (evaluarea datasetului). De
+ținut cont din Pasul 4:
 
-- **Întâi rădăcina de date**: utilizatorul a decis că datele sunt ale unui singur cont
-  Windows. Valoarea implicită se mută în `%LOCALAPPDATA%\Licenta\data` (`StorageOptions` și
-  `appsettings.json`, cu testele lor), iar aplicația verifică la pornire că proprietarul
-  folderului este contul curent (detaliile sunt în plan, la Pasul 4).
-- `StorageOptions.ResolveDataRoot()` dă rădăcina; serverul ML primește aceeași valoare.
-- Pasul 4 nu are nevoie de serverul ML: imaginile sunt prelucrate de aplicație.
-- O pagină care va avea nevoie de server îl cere prin `IMlClient`; cine ține un job sau o
-  sesiune de inspecție ia un `IMlServerLease` și îl eliberează la final. Pornirea din timp:
-  `IMlServerHost.Prestart()` în `OnNavigatedToAsync`.
-- Orice text nou intră în ambele fișiere de resurse; testele din `Ui/ResourceFilesTests.cs`
-  pică altfel.
+- Serverul ML are nevoie de căile fișierelor: ele se construiesc în aplicație cu
+  `ProjectPaths` (din `StorageKey`, `FileKey`, `MaskKey`) și se trimit relative la rădăcina de
+  date; `paths.py` le validează pe server. `IDataRootGuard.EnsureReady()` dă rădăcina în forma
+  `\\?\C:\…`; înainte de a o da procesului Python trebuie verificat că acesta o acceptă.
+- Lista imaginilor unui proiect, cu etichetă, parte, hash și amprentă: `IDatasetService.ListImagesAsync`.
+- Pragurile de la Pasul 5 (minim 100 de poze OK, 30 pe tip de defect) au nevoie de numărul de
+  imagini pe tip de defect; baza nu îl ține (măștile sunt pe disc). Se calculează din măști,
+  pe server.
+- Procedurile datasetului cer Admin. La Pasul 7, pagina Inspection (și Operatorul) va avea
+  nevoie măcar de lista proiectelor: o migrare nouă.
+- `OriginalName` este doar pentru afișare; fișierele de pe disc au nume din GUID-uri.
+- Orice text nou intră în ambele fișiere de resurse; un text compus din bucăți se face cu o
+  cheie de format (`Common_Sentences`), nu prin alipire în cod.
 - O inspecție live care rulează mult timp fără tastatură și mouse ar bloca aplicația după
   `AutoLockMinutes`; la Pasul 7 trebuie decis dacă inspecția în curs contează ca activitate.
+  Camera din pagina Dataset se închide acum la blocare.
