@@ -42,6 +42,7 @@
                 <TextBlock Text="{loc:Loc Dataset_Project}" Margin="0,0,0,4" />
                 <ComboBox x:Name="ProjectInput" Width="240" ItemsSource="{Binding Projects}" DisplayMemberPath="Name"
                           TextSearch.TextPath="Name" ItemContainerStyle="{StaticResource NamedComboBoxItem}"
+                          IsEnabled="{Binding CanSelectProject, Mode=OneWay}"
                           SelectedItem="{Binding SelectedProject, Mode=TwoWay}" />
             </StackPanel>
             <StackPanel Margin="0,0,12,4">

@@ -45,6 +45,8 @@ public sealed class MaskDocument
     public const int MaxRadius = 64;
     public const int MaxUndo = 64;
 
+    private const double CoordinateLimit = 1_000_000;
+
     private readonly byte[] _pixels = new byte[Size * Size];
 
     // Marks the pixels the current stroke has already recorded, without clearing between strokes.
@@ -94,6 +96,13 @@ public sealed class MaskDocument
     /// <summary>True when the mask differs from what was last saved (undoing back to that point clears it).</summary>
     public bool IsDirty => _state != _savedState;
 
+    /// <summary>
+    /// Identifies the content as it is now. Take it together with a copy of <see cref="Pixels"/>
+    /// before storing that copy, and give it to <see cref="MarkSaved(long)"/> afterwards: what is
+    /// drawn while the copy is being stored then still counts as not saved.
+    /// </summary>
+    public long Version => _state;
+
     public int CountDefectPixels()
     {
         var count = 0;
@@ -136,6 +145,10 @@ public sealed class MaskDocument
         {
             return PixelRect.Empty;
         }
+
+        // Far outside the mask nothing is painted anyway; this keeps the arithmetic below finite.
+        x = Math.Clamp(x, -CoordinateLimit, CoordinateLimit);
+        y = Math.Clamp(y, -CoordinateLimit, CoordinateLimit);
 
         var fromX = _hasLast ? _lastX : x;
         var fromY = _hasLast ? _lastY : y;
@@ -250,9 +263,12 @@ public sealed class MaskDocument
     }
 
     /// <summary>Call after the current content was stored: it becomes the reference for <see cref="IsDirty"/>.</summary>
-    public void MarkSaved()
+    public void MarkSaved() => MarkSaved(_state);
+
+    /// <summary>Call after the content identified by <paramref name="version"/> was stored.</summary>
+    public void MarkSaved(long version)
     {
-        _savedState = _state;
+        _savedState = version;
         Changed?.Invoke(this, EventArgs.Empty);
     }
 

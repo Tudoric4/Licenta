@@ -22,6 +22,7 @@ public static class TextKeys
     public const string CommonOk = "Common_Ok";
     public const string CommonCancel = "Common_Cancel";
     public const string CommonNever = "Common_Never";
+    public const string CommonSentences = "Common_Sentences";
 
     public const string ValidationEmptyFields = "Validation_EmptyFields";
     public const string ValidationPasswordsDoNotMatch = "Validation_PasswordsDoNotMatch";
@@ -153,6 +154,8 @@ public static class TextKeys
     public const string DatasetSplitTest = "Dataset_Split_Test";
     public const string DatasetMarked = "Dataset_Marked";
     public const string DatasetNotMarked = "Dataset_NotMarked";
+    public const string DatasetDetailOk = "Dataset_Detail_Ok";
+    public const string DatasetDetailDefect = "Dataset_Detail_Defect";
     public const string DatasetFilterAll = "Dataset_Filter_All";
     public const string DatasetSummary = "Dataset_Summary";
     public const string DatasetHintSelectImage = "Dataset_Hint_SelectImage";

@@ -47,6 +47,50 @@ internal static class SafeFile
         return FinalPath(handle);
     }
 
+    /// <summary>
+    /// Opens the folder itself (not what a link at that path points to) and keeps it from being
+    /// renamed, replaced or deleted for as long as the handle is open: Windows also refuses to
+    /// rename a folder above one that is open. The caller checks the folder through the handle
+    /// and keeps the handle for the life of the process.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    public static SafeFileHandle PinDirectory(string path)
+    {
+        // Listing the folder is a real kind of access: Windows applies the sharing rules only to
+        // handles that have one, and it is the sharing rule (no delete) that holds the folder in place.
+        const uint ReadAttributes = 0x80 | 0x01;
+        const uint ShareReadWrite = 0x1 | 0x2;
+        const uint OpenExisting = 3;
+        const uint BackupSemantics = 0x02000000;
+        const uint OpenReparsePoint = 0x00200000;
+        const int SharingViolation = 32;
+
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        for (var attempt = 0; ; attempt++)
+        {
+            var handle = CreateFileW(full, ReadAttributes, ShareReadWrite, IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+            if (!handle.IsInvalid)
+            {
+                return handle;
+            }
+
+            var error = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+
+            // Another program may be holding the folder with the right to delete it for a moment.
+            if (error != SharingViolation || attempt >= 9)
+            {
+                throw new IOException("The folder could not be opened.", new Win32Exception(error));
+            }
+
+            Thread.Sleep(200);
+        }
+    }
+
+    /// <summary>The path the system reports for an open handle; see <see cref="CanonicalDirectory"/>.</summary>
+    [SupportedOSPlatform("windows")]
+    public static string PathOf(SafeFileHandle handle) => FinalPath(handle);
+
     public static FileStream OpenRead(string canonicalRoot, string relativePath)
     {
         var full = Resolve(canonicalRoot, relativePath);

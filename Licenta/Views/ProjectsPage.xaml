@@ -38,6 +38,7 @@
                        Icon="{ui:SymbolIcon ArrowClockwise24}" Margin="0,0,16,4"
                        Command="{Binding RefreshCommand}" />
             <CheckBox x:Name="ShowArchivedCheck" Content="{loc:Loc Projects_ShowArchived}" Margin="0,0,8,4"
+                      IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBoolean}}"
                       IsChecked="{Binding ShowArchived, Mode=TwoWay}" />
         </WrapPanel>
 

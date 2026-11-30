@@ -148,8 +148,12 @@ internal sealed class FakeDatasetRepository : IDatasetRepository
         });
     }
 
+    /// <summary>The cancellation token each <see cref="AddImageAsync"/> call received.</summary>
+    public List<CancellationToken> AddImageTokens { get; } = [];
+
     public Task<AddImageRecord> AddImageAsync(byte[] sessionToken, NewImageRow image, CancellationToken cancellationToken)
     {
+        AddImageTokens.Add(cancellationToken);
         AddedRows.Add(image);
         return Run(nameof(AddImageAsync), sessionToken, () =>
         {

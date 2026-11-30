@@ -12,14 +12,26 @@ public sealed class DataRootGuardTests : IDisposable
     private readonly TempDirectory _temp = new();
     private readonly ListLoggerProvider _logs = new();
 
+    private readonly List<DataRootGuard> _guards = [];
+
     public void Dispose()
     {
+        // A guard keeps its root open so that it cannot be replaced; the folder can go only after it.
+        foreach (var guard in _guards)
+        {
+            guard.Dispose();
+        }
+
         _logs.Dispose();
         _temp.Dispose();
     }
 
-    private DataRootGuard Guard(string root) =>
-        new(Options.Create(new StorageOptions { DataRoot = root }), _logs.CreateLogger<DataRootGuard>());
+    private DataRootGuard Guard(string root)
+    {
+        var guard = new DataRootGuard(Options.Create(new StorageOptions { DataRoot = root }), _logs.CreateLogger<DataRootGuard>());
+        _guards.Add(guard);
+        return guard;
+    }
 
     private static string WithoutPrefix(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
 
@@ -43,10 +55,79 @@ public sealed class DataRootGuardTests : IDisposable
         var guard = Guard(_temp.Combine("data"));
 
         var first = guard.EnsureReady();
-        Directory.Delete(_temp.Combine("data"));
         var second = guard.EnsureReady();
 
         Assert.Equal(first, second);
+    }
+
+    /// <summary>
+    /// Review finding: the root was checked once and then trusted by name, so a folder put in its
+    /// place later was used without question. The checked folder is now held open.
+    /// </summary>
+    [WindowsFact]
+    public void The_checked_root_cannot_be_moved_deleted_or_replaced_while_the_guard_lives()
+    {
+        var root = _temp.Combine("held", "data");
+        var guard = Guard(root);
+        guard.EnsureReady();
+
+        Assert.ThrowsAny<IOException>(() => Directory.Move(root, _temp.Combine("held", "elsewhere")));
+        Assert.ThrowsAny<IOException>(() => Directory.Delete(root));
+
+        // The folder above it cannot be renamed either, which would move the root with it.
+        Assert.ThrowsAny<IOException>(() => Directory.Move(_temp.Combine("held"), _temp.Combine("moved")));
+        Assert.True(Directory.Exists(root));
+
+        guard.Dispose();
+        Directory.Move(root, _temp.Combine("held", "elsewhere"));
+        Assert.False(Directory.Exists(root));
+    }
+
+    /// <summary>
+    /// Review finding: a rule that grants only a "generic" right (which Windows turns into real
+    /// rights when the folder is opened) was not seen as a right to change the folder.
+    /// </summary>
+    [WindowsTheory]
+    [InlineData("(OI)(CI)(IO)(GA)")]
+    [InlineData("(OI)(CI)(IO)(GW)")]
+    [InlineData("(OI)(CI)(GA)")]
+    public void A_root_that_gives_another_account_a_generic_right_to_change_it_is_refused(string rights)
+    {
+        var root = _temp.Combine("generic");
+        Directory.CreateDirectory(root);
+        Icacls(root, "/grant", "*S-1-1-0:" + rights);
+
+        Assert.Throws<DataRootException>(() => Guard(root).EnsureReady());
+    }
+
+    [WindowsFact]
+    public void A_root_that_only_lets_another_account_look_is_accepted()
+    {
+        var root = _temp.Combine("readable");
+        Directory.CreateDirectory(root);
+        Icacls(root, "/grant", "*S-1-1-0:(OI)(CI)(RX)");
+
+        Guard(root).EnsureReady();
+    }
+
+    private static void Icacls(params string[] arguments)
+    {
+        var info = new System.Diagnostics.ProcessStartInfo("icacls.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+
+        using var process = System.Diagnostics.Process.Start(info)!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
     }
 
     [Fact]
@@ -208,10 +289,14 @@ public sealed class DataRootGuardTests : IDisposable
         var link = _temp.Combine("link");
         Links.Junction(link, real.Path);
 
-        var ready = Guard(Path.Combine(link, "data")).EnsureReady();
+        var guard = Guard(Path.Combine(link, "data"));
+        var ready = guard.EnsureReady();
 
         Assert.True(Directory.Exists(Path.Combine(real.Path, "data")));
         Assert.Equal(Path.Combine(real.Path, "data"), WithoutPrefix(ready), ignoreCase: true);
+
+        // The guard holds the root open; it must let go before the folder it lives in is removed.
+        guard.Dispose();
     }
 
     [Fact]

@@ -40,11 +40,15 @@ public interface IDataRootGuard
 /// account or by the administrators group, and gives no other account the right to change it.
 /// Otherwise another account could plant files or links in it.
 /// </summary>
-internal sealed class DataRootGuard : IDataRootGuard
+internal sealed class DataRootGuard : IDataRootGuard, IDisposable
 {
     private readonly string _configuredRoot;
     private readonly ILogger<DataRootGuard> _logger;
     private readonly Lazy<string> _ready;
+
+    // Held open from the check until the application exits, so the folder that was checked
+    // cannot be swapped for another one afterwards (Windows only).
+    private Microsoft.Win32.SafeHandles.SafeFileHandle? _pin;
 
     public DataRootGuard(IOptions<StorageOptions> options, ILogger<DataRootGuard> logger)
     {
@@ -58,6 +62,12 @@ internal sealed class DataRootGuard : IDataRootGuard
 
     public string EnsureReady() => _ready.Value;
 
+    public void Dispose()
+    {
+        _pin?.Dispose();
+        _pin = null;
+    }
+
     private string Prepare()
     {
         try
@@ -68,8 +78,7 @@ internal sealed class DataRootGuard : IDataRootGuard
                 _logger.DataRootCreated();
             }
 
-            Verify(_configuredRoot);
-            return SafeFile.CanonicalDirectory(_configuredRoot);
+            return OperatingSystem.IsWindows() ? PinAndVerifyOnWindows(_configuredRoot) : VerifyElsewhere(_configuredRoot);
         }
         catch (DataRootException ex)
         {
@@ -101,7 +110,7 @@ internal sealed class DataRootGuard : IDataRootGuard
         }
     }
 
-    private static void Verify(string path)
+    private static string VerifyElsewhere(string path)
     {
         var info = new DirectoryInfo(path);
         if (!info.Exists)
@@ -114,9 +123,36 @@ internal sealed class DataRootGuard : IDataRootGuard
             throw new DataRootException("The data root is a link, not a folder.");
         }
 
-        if (OperatingSystem.IsWindows())
+        return SafeFile.CanonicalDirectory(path);
+    }
+
+    /// <summary>
+    /// Opens the root first and checks it afterwards, through the open handle: what was checked
+    /// is then exactly what stays in place, and what every later file access goes through.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    private string PinAndVerifyOnWindows(string path)
+    {
+        var handle = SafeFile.PinDirectory(path);
+        try
         {
-            VerifyOnWindows(info);
+            if ((File.GetAttributes(handle) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
+            {
+                throw new DataRootException("The data root is a link, not a folder.");
+            }
+
+            // The handle was opened without following a link, so its path is the real location;
+            // rights are read from there, not from a name that could lead elsewhere.
+            var canonical = SafeFile.PathOf(handle);
+            VerifyOnWindows(new DirectoryInfo(canonical));
+
+            _pin = handle;
+            return canonical;
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
         }
     }
 
@@ -149,16 +185,20 @@ internal sealed class DataRootGuard : IDataRootGuard
     [SupportedOSPlatform("windows")]
     private static void VerifyOnWindows(DirectoryInfo info)
     {
-        // What lets an account add, replace or remove things, or change who may.
-        const FileSystemRights ChangeRights =
-            FileSystemRights.WriteData
-            | FileSystemRights.AppendData
-            | FileSystemRights.WriteExtendedAttributes
-            | FileSystemRights.WriteAttributes
-            | FileSystemRights.DeleteSubdirectoriesAndFiles
-            | FileSystemRights.Delete
-            | FileSystemRights.ChangePermissions
-            | FileSystemRights.TakeOwnership;
+        // Everything except looking: any other right, including the generic ones Windows turns
+        // into real rights only when the folder is opened, lets an account add, replace or remove
+        // things, or change who may.
+        const FileSystemRights GenericRead = unchecked((FileSystemRights)0x80000000);
+        const FileSystemRights GenericExecute = (FileSystemRights)0x20000000;
+        const FileSystemRights LookOnly =
+            FileSystemRights.ReadData
+            | FileSystemRights.ReadExtendedAttributes
+            | FileSystemRights.ReadAttributes
+            | FileSystemRights.ReadPermissions
+            | FileSystemRights.ExecuteFile
+            | FileSystemRights.Synchronize
+            | GenericRead
+            | GenericExecute;
 
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User ?? throw new DataRootException("The current Windows account has no identifier.");
@@ -172,7 +212,7 @@ internal sealed class DataRootGuard : IDataRootGuard
         foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)))
         {
             if (rule.AccessControlType == AccessControlType.Allow
-                && (rule.FileSystemRights & ChangeRights) != 0
+                && (rule.FileSystemRights & ~LookOnly) != 0
                 && !IsTrusted((SecurityIdentifier)rule.IdentityReference, user, allowCreatorOwner: true))
             {
                 throw new DataRootException("The data root can be changed by another account.");

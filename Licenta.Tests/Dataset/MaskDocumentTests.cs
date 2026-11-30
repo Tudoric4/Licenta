@@ -713,7 +713,7 @@ public sealed class MaskDocumentTests
 
     // ----- extreme coordinates -----
 
-    [Theory(Skip = "BUG: MaskDocument.PaintSegment computes (int)Math.Ceiling(max + radius) + 1, which overflows for coordinates beyond int.MaxValue, so the whole segment is dropped")]
+    [Theory]
     [InlineData(3_000_000_000.0)]
     [InlineData(1e15)]
     [InlineData(1e300)]
@@ -728,5 +728,21 @@ public sealed class MaskDocumentTests
         // The mask is clipped to 512 pixels: the line runs from x = 100 to the right border.
         Assert.Equal(1, mask.Pixels[At(Size - 1, 100)]);
         Assert.Equal(1, mask.Pixels[At(300, 100)]);
+    }
+
+    [Fact]
+    public void Marking_an_earlier_version_as_saved_leaves_later_strokes_unsaved()
+    {
+        var mask = new MaskDocument();
+        Dot(mask, 1, 3, 10, 10);
+        var version = mask.Version;
+        Dot(mask, 1, 3, 200, 200);
+
+        mask.MarkSaved(version);
+        Assert.True(mask.IsDirty);
+
+        mask.Undo();
+        Assert.False(mask.IsDirty);
+        Assert.Equal(version, mask.Version);
     }
 }

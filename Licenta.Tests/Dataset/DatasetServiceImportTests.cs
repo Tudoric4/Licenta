@@ -546,17 +546,31 @@ public sealed class DatasetServiceImportTests : IDisposable
         Assert.Empty(_store.Files);
     }
 
+    /// <summary>
+    /// The procedure answers only after its row is committed, so a call that fails may have stored
+    /// the row. The files stay: a file without a row is harmless, a row without files is not.
+    /// </summary>
     [Fact]
-    public async Task A_repository_exception_deletes_the_files_and_propagates()
+    public async Task A_repository_exception_keeps_the_files_and_propagates()
     {
         _repository.Exception = new DataAccessException("down", new InvalidOperationException());
         _repository.ThrowOnCall = nameof(IDatasetRepository.AddImageAsync);
 
         await Assert.ThrowsAsync<DataAccessException>(() => _service.ImportFilesAsync(_project, PatternPngs(2), ImageLabel.Ok));
 
-        Assert.Empty(_store.Files);
-        Assert.Equal(2, _store.Deleted.Count);
+        Assert.Equal(2, _store.Files.Count);
+        Assert.Empty(_store.Deleted);
         AssertTokensZeroed();
+    }
+
+    [Fact]
+    public async Task The_row_is_stored_with_a_call_that_cannot_be_cancelled()
+    {
+        using var cancellation = new CancellationTokenSource();
+
+        await _service.ImportFilesAsync(_project, PatternPngs(1), ImageLabel.Ok, progress: null, cancellation.Token);
+
+        Assert.False(_repository.AddImageTokens.Single().CanBeCanceled);
     }
 
     [Fact]

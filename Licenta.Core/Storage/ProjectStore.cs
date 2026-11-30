@@ -114,7 +114,10 @@ internal sealed class ProjectStore : IProjectStore
             await using (stream.ConfigureAwait(false))
             {
                 await stream.WriteAsync(content, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+
+                // On disk before it gets its name: after a power loss the name must not point at
+                // an empty or half-written file.
+                stream.Flush(flushToDisk: true);
             }
 
             SafeFile.Move(root, name, relativePath);

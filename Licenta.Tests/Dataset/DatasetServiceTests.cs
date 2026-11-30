@@ -389,8 +389,10 @@ public sealed class DatasetServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task A_repository_exception_while_saving_deletes_the_new_file_and_propagates()
+    public async Task A_repository_exception_while_saving_keeps_both_files_and_propagates()
     {
+        // The row may have been committed before the failure arrived: neither the old mask nor
+        // the new one may be deleted, whichever of them the row now names.
         var oldKey = Guid.NewGuid();
         var oldPath = ProjectPaths.Mask(_project.StorageKey, oldKey);
         _store.Files[oldPath] = [9];
@@ -398,7 +400,9 @@ public sealed class DatasetServiceTests : IDisposable
 
         await Assert.ThrowsAsync<DataAccessException>(() => _service.SaveMaskAsync(_project, TestData.Image(5, maskKey: oldKey), MaskWith(10)));
 
-        Assert.Equal(oldPath, Assert.Single(_store.Files.Keys));
+        Assert.Equal(2, _store.Files.Count);
+        Assert.Contains(oldPath, _store.Files.Keys);
+        Assert.Empty(_store.Deleted);
         AssertTokensZeroed();
     }
 

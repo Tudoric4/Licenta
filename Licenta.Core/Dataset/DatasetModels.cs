@@ -109,7 +109,11 @@ public static class DatasetRules
     public const int MinImageSide = 16;
     public const int MaxImageSide = 12_000;
 
-    /// <summary>Decoding needs four bytes per pixel, so this bounds the memory one import uses (160 MB).</summary>
+    /// <summary>
+    /// Bounds the memory one import uses: four bytes per pixel when decoded (160 MB at the
+    /// limit), about a third more for the scaled-down copies used to shrink the picture, plus what
+    /// the decoder itself needs (the most for a progressive JPEG). Images are processed one at a time.
+    /// </summary>
     public const long MaxImagePixels = 40_000_000;
 
     public const long MaxImageFileBytes = 50L * 1024 * 1024;

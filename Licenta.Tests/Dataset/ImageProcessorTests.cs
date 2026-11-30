@@ -515,4 +515,28 @@ public sealed class ImageProcessorTests
     {
         Assert.Throws<ArgumentNullException>(() => ImageProcessor.EncodeFrame(null!));
     }
+
+    /// <summary>
+    /// Review finding: a progressive JPEG that was cut short decodes "successfully" with part of
+    /// the picture missing. A JPEG without its end marker is refused whatever the decoder says.
+    /// </summary>
+    [Fact]
+    public void A_jpeg_without_its_end_marker_is_corrupt()
+    {
+        using var bitmap = TestImages.Pattern(320, 240, seed: 7);
+        var jpeg = TestImages.Jpeg(bitmap);
+        Assert.Equal(ImageRejection.None, ImageProcessor.TryPrepare(jpeg, null, out _));
+
+        Assert.Equal(ImageRejection.Corrupt, ImageProcessor.TryPrepare(jpeg[..^2], null, out var prepared));
+        Assert.Null(prepared);
+    }
+
+    [Fact]
+    public void A_jpeg_with_data_after_its_end_marker_is_accepted()
+    {
+        using var bitmap = TestImages.Pattern(320, 240, seed: 8);
+        byte[] jpeg = [.. TestImages.Jpeg(bitmap), .. new byte[2000]];
+
+        Assert.Equal(ImageRejection.None, ImageProcessor.TryPrepare(jpeg, null, out _));
+    }
 }

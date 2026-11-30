@@ -52,16 +52,9 @@ public sealed class ImageItemViewModel : ObservableObject
     public string SplitText => _localizer[IsTest ? TextKeys.DatasetSplitTest : TextKeys.DatasetSplitTrain];
 
     /// <summary>Label, part and whether something is marked, on one line.</summary>
-    public string DetailText
-    {
-        get
-        {
-            var detail = $"{LabelText} · {SplitText}";
-            return IsDefect
-                ? $"{detail} · {_localizer[IsAnnotated ? TextKeys.DatasetMarked : TextKeys.DatasetNotMarked]}"
-                : detail;
-        }
-    }
+    public string DetailText => IsDefect
+        ? _localizer.Format(TextKeys.DatasetDetailDefect, LabelText, SplitText, _localizer[IsAnnotated ? TextKeys.DatasetMarked : TextKeys.DatasetNotMarked])
+        : _localizer.Format(TextKeys.DatasetDetailOk, LabelText, SplitText);
 
     /// <summary>The 512×512 working copy as PNG bytes, or null when it cannot be read. For the thumbnail and the editor.</summary>
     public Task<byte[]?> ReadWorkImageAsync(CancellationToken cancellationToken = default) => _readWorkImage(Image, cancellationToken);
@@ -160,6 +153,9 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     public partial ProjectInfo? SelectedProject { get; set; }
 
     public bool HasProject => SelectedProject is not null;
+
+    /// <summary>False while something is running: a project chosen then would not be loaded.</summary>
+    public bool CanSelectProject => !IsBusy && !IsImporting;
 
     /// <summary>False while a project's dataset cannot be changed (archived).</summary>
     public bool CanChangeProject => SelectedProject is { IsArchived: false };
@@ -435,7 +431,8 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             item.Update(result.Image);
             if (toOk)
             {
-                Mask = new MaskDocument();
+                // What was drawn is gone with the label; the editor starts again from an empty mask.
+                ReplaceMask(new MaskDocument());
             }
 
             RefreshAfterImageChange();
@@ -481,6 +478,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
 
     protected override void OnBusyChanged()
     {
+        OnPropertyChanged(nameof(CanSelectProject));
         RefreshCommand.NotifyCanExecuteChanged();
         ImportFilesCommand.NotifyCanExecuteChanged();
         ImportFolderCommand.NotifyCanExecuteChanged();
@@ -636,17 +634,19 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         var summary = Localizer.Format(TextKeys.DatasetImportSummary, result.Imported, result.Test, result.Duplicates, result.Rejected);
         if (result.NearDuplicates > 0)
         {
-            summary = $"{summary} {Localizer.Format(TextKeys.DatasetImportNearDuplicates, result.NearDuplicates)}";
+            summary = Localizer.Format(TextKeys.CommonSentences, summary, Localizer.Format(TextKeys.DatasetImportNearDuplicates, result.NearDuplicates));
         }
 
         if (result.Cancelled)
         {
-            summary = $"{summary} {Localizer[TextKeys.DatasetImportCancelled]}";
+            summary = Localizer.Format(TextKeys.CommonSentences, summary, Localizer[TextKeys.DatasetImportCancelled]);
         }
 
         if (result.Rejected > 0 || result.Imported == 0)
         {
-            ErrorMessage ??= result.Rejected > 0 ? $"{summary} {Localizer[TextKeys.DatasetImportRejectedHint]}" : summary;
+            ErrorMessage ??= result.Rejected > 0
+                ? Localizer.Format(TextKeys.CommonSentences, summary, Localizer[TextKeys.DatasetImportRejectedHint])
+                : summary;
         }
         else
         {
@@ -878,17 +878,38 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             return false;
         }
 
-        var result = await _dataset.SaveMaskAsync(project, item.Image, mask.Pixels.ToArray(), token);
+        // The copy and its version are taken together: strokes drawn while the copy is being
+        // stored are not part of it and must still count as unsaved afterwards.
+        var version = mask.Version;
+        var pixels = mask.Pixels.ToArray();
+        var result = await _dataset.SaveMaskAsync(project, item.Image, pixels, token);
         if (result.Status != DatasetStatus.Done || result.Image is null)
         {
             await ShowFailureAsync(result.Status, nameof(SaveMaskAsync), token);
             return false;
         }
 
-        mask.MarkSaved();
+        mask.MarkSaved(version);
         item.Update(result.Image);
         RefreshAfterImageChange();
         return true;
+    }
+
+    /// <summary>Puts another mask in the editor, following its changes instead of the old one's.</summary>
+    private void ReplaceMask(MaskDocument? mask)
+    {
+        if (Mask is { } old)
+        {
+            old.Changed -= OnMaskChanged;
+        }
+
+        if (mask is not null)
+        {
+            mask.Changed += OnMaskChanged;
+        }
+
+        Mask = mask;
+        NotifyEditorCommands();
     }
 
     private void DropEditor()
@@ -915,7 +936,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     }
 
     /// <summary>Loads the picture and the mask of the newly selected image into the editor.</summary>
-    private async Task OpenEditorAsync(ImageItemViewModel? previous, MaskDocument? previousMask, ImageItemViewModel? item)
+    private async Task OpenEditorAsync(ImageItemViewModel? previous, MaskDocument? previousMask, byte[]? previousPicture, ImageItemViewModel? item)
     {
         var version = ++_editorVersion;
         try
@@ -929,7 +950,18 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
                     Localizer[TextKeys.DatasetDiscard],
                     ScopeToken))
             {
-                var saved = await _dataset.SaveMaskAsync(project, previous.Image, previousMask.Pixels.ToArray(), ScopeToken);
+                ImageUpdateResult saved;
+                try
+                {
+                    saved = await _dataset.SaveMaskAsync(project, previous.Image, previousMask.Pixels.ToArray(), ScopeToken);
+                }
+                catch (Exception ex) when (ex is DataAccessException or StorageException)
+                {
+                    // The drawing was not stored: it must not be lost with the move to another image.
+                    RestoreEditor(version, previous, previousMask, previousPicture);
+                    throw;
+                }
+
                 if (saved.Status == DatasetStatus.Done && saved.Image is not null)
                 {
                     previous.Update(saved.Image);
@@ -938,6 +970,8 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
                 else
                 {
                     await ShowFailureAsync(saved.Status, nameof(SaveMaskAsync), ScopeToken);
+                    RestoreEditor(version, previous, previousMask, previousPicture);
+                    return;
                 }
             }
 
@@ -962,11 +996,8 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
                 ErrorMessage = Localizer[TextKeys.DatasetErrorMaskUnreadable];
             }
 
-            var document = new MaskDocument(mask.Pixels);
-            document.Changed += OnMaskChanged;
             EditorImage = picture;
-            Mask = document;
-            NotifyEditorCommands();
+            ReplaceMask(new MaskDocument(mask.Pixels));
         }
         catch (DataAccessException ex)
         {
@@ -982,6 +1013,31 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         {
             // The window was closed.
         }
+    }
+
+    /// <summary>
+    /// Goes back to the image the user was leaving, with its unsaved drawing, after saving that
+    /// drawing failed. Nothing happens if the selection has moved on again in the meantime.
+    /// </summary>
+    private void RestoreEditor(int version, ImageItemViewModel image, MaskDocument mask, byte[]? picture)
+    {
+        if (version != _editorVersion)
+        {
+            return;
+        }
+
+        _settingSelection = true;
+        try
+        {
+            SelectedImage = image;
+        }
+        finally
+        {
+            _settingSelection = false;
+        }
+
+        EditorImage = picture;
+        ReplaceMask(mask);
     }
 
     private async Task ShowFailureAsync(DatasetStatus status, string operation, CancellationToken token)
@@ -1045,15 +1101,10 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     private void HandleSelectedImageChanged(ImageItemViewModel? oldValue, ImageItemViewModel? newValue)
     {
         var previousMask = Mask;
-        if (previousMask is not null)
-        {
-            previousMask.Changed -= OnMaskChanged;
-        }
-
-        Mask = null;
+        var previousPicture = EditorImage;
+        ReplaceMask(null);
         EditorImage = null;
-        NotifyEditorCommands();
-        _ = OpenEditorAsync(oldValue, previousMask, newValue);
+        _ = OpenEditorAsync(oldValue, previousMask, previousPicture, newValue);
     }
 
     partial void OnActiveTypeChanged(DefectType? value) => NotifyEditorCommands();

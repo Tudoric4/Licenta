@@ -792,4 +792,13 @@
   <data name="Dataset_Images_Name" xml:space="preserve">
     <value>Imaginile proiectului</value>
   </data>
+  <data name="Common_Sentences" xml:space="preserve">
+    <value>{0} {1}</value>
+  </data>
+  <data name="Dataset_Detail_Ok" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="Dataset_Detail_Defect" xml:space="preserve">
+    <value>{0} · {1} · {2}</value>
+  </data>
 </root>

@@ -380,7 +380,7 @@ public sealed class ProjectsViewModelTests : IDisposable
         Assert.False(_vm.IsBusy);
     }
 
-    [Fact(Skip = "BUG: ProjectsViewModel.ReloadAsync prefers SelectedProject over the id SaveFormAsync just stored in ProjectSelection, so after Create the shared selection says the new project while the list keeps the old one selected")]
+    [Fact]
     public async Task A_new_project_becomes_the_selected_one_even_when_another_was_selected()
     {
         await LoadAsync(P(1));

@@ -57,6 +57,13 @@ internal static class ImageProcessor
             return ImageRejection.UnknownFormat;
         }
 
+        // A progressive JPEG that was cut short still decodes, with the missing part blurred or
+        // grey; the decoder reports success. A complete file ends with the end-of-image marker.
+        if (format == ImageFormat.Jpeg && !HasJpegEnd(content))
+        {
+            return ImageRejection.Corrupt;
+        }
+
         var encoded = codec.Info;
         if (!DatasetRules.IsValidImageSize(encoded.Width, encoded.Height))
         {
@@ -75,6 +82,9 @@ internal static class ImageProcessor
         {
             return ImageRejection.Corrupt;
         }
+
+        // Lets the image below share these pixels instead of copying them.
+        source.SetImmutable();
 
         var upright = Upright(codec.EncodedOrigin, encoded.Width, encoded.Height, out var uprightWidth, out var uprightHeight);
 
@@ -130,6 +140,17 @@ internal static class ImageProcessor
         {
             handle.Free();
         }
+    }
+
+    /// <summary>
+    /// True when the end-of-image marker (FF D9) is among the last bytes. Some cameras append
+    /// data after it, so the tail is searched rather than only its last two bytes.
+    /// </summary>
+    private static bool HasJpegEnd(ReadOnlySpan<byte> content)
+    {
+        const int Tail = 64 * 1024;
+        var tail = content.Length > Tail ? content[^Tail..] : content;
+        return tail.LastIndexOf((ReadOnlySpan<byte>)[0xFF, 0xD9]) >= 0;
     }
 
     private static ImageFormat? ToFormat(SKEncodedImageFormat format) => format switch

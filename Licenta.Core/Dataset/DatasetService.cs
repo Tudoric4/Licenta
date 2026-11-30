@@ -170,7 +170,7 @@ internal sealed class DatasetService : IDatasetService
 
         try
         {
-            var record = await _repository.SetImageLabelAsync(current.Token, image.ImageId, label, cancellationToken).ConfigureAwait(false);
+            var record = await _repository.SetImageLabelAsync(current.Token, image.ImageId, label, CancellationToken.None).ConfigureAwait(false);
             var status = Map(record.Status, nameof(SetLabelAsync), current.User.UserId);
             if (status != DatasetStatus.Done)
             {
@@ -205,7 +205,7 @@ internal sealed class DatasetService : IDatasetService
 
         try
         {
-            var record = await _repository.DeleteImageAsync(current.Token, image.ImageId, cancellationToken).ConfigureAwait(false);
+            var record = await _repository.DeleteImageAsync(current.Token, image.ImageId, CancellationToken.None).ConfigureAwait(false);
             var status = Map(record.Status, nameof(DeleteImageAsync), current.User.UserId);
             if (status != DatasetStatus.Done)
             {
@@ -317,7 +317,7 @@ internal sealed class DatasetService : IDatasetService
             if (png is null)
             {
                 // Nothing is marked: there is no annotation to keep.
-                var removed = await _repository.DeleteAnnotationAsync(current.Token, image.ImageId, cancellationToken).ConfigureAwait(false);
+                var removed = await _repository.DeleteAnnotationAsync(current.Token, image.ImageId, CancellationToken.None).ConfigureAwait(false);
                 var removeStatus = Map(removed.Status, nameof(SaveMaskAsync), current.User.UserId);
                 if (removeStatus != DatasetStatus.Done)
                 {
@@ -347,16 +347,9 @@ internal sealed class DatasetService : IDatasetService
                 return new ImageUpdateResult(DatasetStatus.StorageFailed, null);
             }
 
-            MaskChangeRecord record;
-            try
-            {
-                record = await _repository.SaveAnnotationAsync(current.Token, image.ImageId, maskKey, SHA256.HashData(png), defectPixels, cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                DeleteLeftover(path, nameof(SaveMaskAsync));
-                throw;
-            }
+            // Not cancelled, and the new file is kept if the call fails: the row may have been
+            // committed before the failure reached us (see ImportOneAsync).
+            var record = await _repository.SaveAnnotationAsync(current.Token, image.ImageId, maskKey, SHA256.HashData(png), defectPixels, CancellationToken.None).ConfigureAwait(false);
 
             var status = Map(record.Status, nameof(SaveMaskAsync), current.User.UserId);
             if (status != DatasetStatus.Done)
@@ -575,29 +568,10 @@ internal sealed class DatasetService : IDatasetService
         var originalPath = ProjectPaths.Original(project.StorageKey, fileKey, prepared.Format);
         var workPath = ProjectPaths.Work(project.StorageKey, fileKey);
 
-        AddImageRecord record;
         try
         {
             await _store.WriteNewAsync(originalPath, content, cancellationToken).ConfigureAwait(false);
             await _store.WriteNewAsync(workPath, prepared.WorkPng, cancellationToken).ConfigureAwait(false);
-
-            record = await _repository.AddImageAsync(
-                token,
-                new NewImageRow(
-                    project.ProjectId,
-                    fileKey,
-                    prepared.Format,
-                    name,
-                    label,
-                    source,
-                    decision.Split,
-                    sha,
-                    prepared.PerceptualHash,
-                    decision.GroupKey,
-                    prepared.Width,
-                    prepared.Height,
-                    content.LongLength),
-                cancellationToken).ConfigureAwait(false);
         }
         catch (StorageException ex)
         {
@@ -609,11 +583,33 @@ internal sealed class DatasetService : IDatasetService
         }
         catch
         {
-            // No row was written (or we cannot know): the files must not stay behind as if they had one.
+            // Cancelled while writing: no row exists yet, so the files go.
             DeleteLeftover(originalPath, nameof(ImportAsync));
             DeleteLeftover(workPath, nameof(ImportAsync));
             throw;
         }
+
+        // The answer of the procedure arrives only after the row is committed. A call that is
+        // interrupted (cancelled, connection lost) may therefore have stored the row: it is not
+        // cancelled, and when it fails the files are kept. A file without a row only takes up
+        // space; a row without its files would be a broken image.
+        var record = await _repository.AddImageAsync(
+            token,
+            new NewImageRow(
+                project.ProjectId,
+                fileKey,
+                prepared.Format,
+                name,
+                label,
+                source,
+                decision.Split,
+                sha,
+                prepared.PerceptualHash,
+                decision.GroupKey,
+                prepared.Width,
+                prepared.Height,
+                content.LongLength),
+            CancellationToken.None).ConfigureAwait(false);
 
         if (record.Status == DatasetDbStatus.Done)
         {

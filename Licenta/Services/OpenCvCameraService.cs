@@ -35,8 +35,9 @@ public sealed partial class OpenCvCameraService : ICameraService
 
                     return new Session(capture, _logger);
                 }
-                catch (Exception ex) when (IsCameraFailure(ex))
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    // Whatever the native library reports, the answer for the user is "no camera".
                     LogCameraFailed(ex, "open");
                     capture?.Dispose();
                     return null;
@@ -44,16 +45,13 @@ public sealed partial class OpenCvCameraService : ICameraService
             },
             cancellationToken);
 
-    // The native library reports problems in several ways, including failing to load at all.
-    private static bool IsCameraFailure(Exception ex) =>
-        ex is OpenCVException or OpenCvSharpException or DllNotFoundException or TypeInitializationException or BadImageFormatException or ExternalException;
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "The camera could not be used ({Operation}).")]
     private partial void LogCameraFailed(Exception ex, string operation);
 
     private sealed class Session : ICameraSession
     {
         private const int MaxFailedReads = 100;
+        private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(3);
 
         private readonly VideoCapture _capture;
         private readonly ILogger _logger;
@@ -113,13 +111,37 @@ public sealed partial class OpenCvCameraService : ICameraService
             }
 
             await _stop.CancelAsync().ConfigureAwait(false);
+            var stopped = true;
             try
             {
-                await _loop.ConfigureAwait(false);
+                // A driver that never returns from a read must not keep the page from closing.
+                await _loop.WaitAsync(StopTimeout).ConfigureAwait(false);
             }
-            catch (Exception ex) when (IsCameraFailure(ex))
+            catch (TimeoutException)
             {
-                // Already reported by the loop.
+                stopped = false;
+            }
+            catch (Exception ex)
+            {
+                // Closing the camera never fails for the caller; the loop reports its own errors.
+                CameraLog.ReadFailed(_logger, ex);
+            }
+
+            if (!stopped)
+            {
+                // The loop still uses the capture and the pictures: they are left to it. Releasing
+                // the device usually makes the blocked read return, and the loop then ends.
+                CameraLog.StopTimedOut(_logger);
+                try
+                {
+                    _capture.Release();
+                }
+                catch (Exception ex)
+                {
+                    CameraLog.ReadFailed(_logger, ex);
+                }
+
+                return;
             }
 
             lock (_gate)
@@ -152,11 +174,31 @@ public sealed partial class OpenCvCameraService : ICameraService
                         continue;
                     }
 
+                    // Only 8-bit pictures with 1, 3 or 4 channels are understood; anything else
+                    // counts as a failed read instead of being shown wrongly.
+                    var channels = frame.Channels();
+                    if (frame.Depth() != MatType.CV_8U || channels is not (1 or 3 or 4))
+                    {
+                        if (++failed > MaxFailedReads)
+                        {
+                            return;
+                        }
+
+                        continue;
+                    }
+
                     failed = 0;
                     var converted = new Mat();
                     try
                     {
-                        Cv2.CvtColor(frame, converted, frame.Channels() == 1 ? ColorConversionCodes.GRAY2BGRA : ColorConversionCodes.BGR2BGRA);
+                        if (channels == 4)
+                        {
+                            frame.CopyTo(converted);
+                        }
+                        else
+                        {
+                            Cv2.CvtColor(frame, converted, channels == 1 ? ColorConversionCodes.GRAY2BGRA : ColorConversionCodes.BGR2BGRA);
+                        }
                     }
                     catch
                     {
@@ -175,18 +217,20 @@ public sealed partial class OpenCvCameraService : ICameraService
                     FrameAvailable?.Invoke(this, EventArgs.Empty);
                 }
             }
-            catch (Exception ex) when (IsCameraFailure(ex))
+            catch (Exception ex)
             {
-                LogCameraFailed(_logger, ex);
+                // Nothing may escape a thread of its own; the preview simply stops.
+                CameraLog.ReadFailed(_logger, ex);
             }
         }
-
-        private static void LogCameraFailed(ILogger logger, Exception ex) => CameraLog.ReadFailed(logger, ex);
     }
 
     private static partial class CameraLog
     {
         [LoggerMessage(Level = LogLevel.Warning, Message = "Reading from the camera failed; the preview stops.")]
         public static partial void ReadFailed(ILogger logger, Exception ex);
+
+        [LoggerMessage(Level = LogLevel.Warning, Message = "The camera did not stop reading in time; the device was released.")]
+        public static partial void StopTimedOut(ILogger logger);
     }
 }

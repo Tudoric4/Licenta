@@ -322,10 +322,10 @@ public sealed class DatasetViewModelTests : IDisposable
     {
         await OpenAsync(images: MixedImages());
 
-        Assert.Equal($"{TextKeys.DatasetLabelOk} · {TextKeys.DatasetSplitTrain}", _vm.Images[0].DetailText);
-        Assert.Equal($"{TextKeys.DatasetLabelOk} · {TextKeys.DatasetSplitTest}", _vm.Images[1].DetailText);
-        Assert.Equal($"{TextKeys.DatasetLabelDefect} · {TextKeys.DatasetSplitTrain} · {TextKeys.DatasetNotMarked}", _vm.Images[2].DetailText);
-        Assert.Equal($"{TextKeys.DatasetLabelDefect} · {TextKeys.DatasetSplitTest} · {TextKeys.DatasetMarked}", _vm.Images[3].DetailText);
+        Assert.Equal($"{TextKeys.DatasetDetailOk}|{TextKeys.DatasetLabelOk}|{TextKeys.DatasetSplitTrain}", _vm.Images[0].DetailText);
+        Assert.Equal($"{TextKeys.DatasetDetailOk}|{TextKeys.DatasetLabelOk}|{TextKeys.DatasetSplitTest}", _vm.Images[1].DetailText);
+        Assert.Equal($"{TextKeys.DatasetDetailDefect}|{TextKeys.DatasetLabelDefect}|{TextKeys.DatasetSplitTrain}|{TextKeys.DatasetNotMarked}", _vm.Images[2].DetailText);
+        Assert.Equal($"{TextKeys.DatasetDetailDefect}|{TextKeys.DatasetLabelDefect}|{TextKeys.DatasetSplitTest}|{TextKeys.DatasetMarked}", _vm.Images[3].DetailText);
         Assert.Equal("image.png", _vm.Images[0].ToString());
     }
 
@@ -411,9 +411,9 @@ public sealed class DatasetViewModelTests : IDisposable
 
         await _vm.ImportFilesAsync();
 
-        Assert.Equal(
-            $"{TextKeys.DatasetImportSummary}|2|1|0|0 {TextKeys.DatasetImportNearDuplicates}|2 {TextKeys.DatasetImportCancelled}",
-            _vm.InfoMessage);
+        // Each part is joined to the text before it through the "two sentences" resource.
+        var withNearDuplicates = $"{TextKeys.CommonSentences}|{TextKeys.DatasetImportSummary}|2|1|0|0|{TextKeys.DatasetImportNearDuplicates}|2";
+        Assert.Equal($"{TextKeys.CommonSentences}|{withNearDuplicates}|{TextKeys.DatasetImportCancelled}", _vm.InfoMessage);
         Assert.Null(_vm.ErrorMessage);
     }
 
@@ -426,7 +426,7 @@ public sealed class DatasetViewModelTests : IDisposable
 
         await _vm.ImportFilesAsync();
 
-        Assert.Equal($"{TextKeys.DatasetImportSummary}|1|0|0|2 {TextKeys.DatasetImportRejectedHint}", _vm.ErrorMessage);
+        Assert.Equal($"{TextKeys.CommonSentences}|{TextKeys.DatasetImportSummary}|1|0|0|2|{TextKeys.DatasetImportRejectedHint}", _vm.ErrorMessage);
         Assert.Null(_vm.InfoMessage);
     }
 
@@ -590,7 +590,7 @@ public sealed class DatasetViewModelTests : IDisposable
         await import;
 
         Assert.False(_vm.IsImporting);
-        Assert.Equal($"{TextKeys.DatasetImportSummary}|4|0|0|0 {TextKeys.DatasetImportCancelled}", _vm.InfoMessage);
+        Assert.Equal($"{TextKeys.CommonSentences}|{TextKeys.DatasetImportSummary}|4|0|0|0|{TextKeys.DatasetImportCancelled}", _vm.InfoMessage);
     }
 
     [Fact]
@@ -1069,7 +1069,7 @@ public sealed class DatasetViewModelTests : IDisposable
         Assert.False(_vm.SaveMaskCommand.CanExecute(null));
         Assert.True(_vm.SelectedImage!.IsAnnotated);
         Assert.Equal(TextKeys.DatasetMessageMaskSaved, _vm.InfoMessage);
-        Assert.Equal($"{TextKeys.DatasetLabelDefect} · {TextKeys.DatasetSplitTrain} · {TextKeys.DatasetMarked}", _vm.SelectedImage.DetailText);
+        Assert.Equal($"{TextKeys.DatasetDetailDefect}|{TextKeys.DatasetLabelDefect}|{TextKeys.DatasetSplitTrain}|{TextKeys.DatasetMarked}", _vm.SelectedImage.DetailText);
     }
 
     [Theory]
@@ -1325,7 +1325,7 @@ public sealed class DatasetViewModelTests : IDisposable
         Assert.True(_vm.SelectedImage!.IsDefect);
     }
 
-    [Fact(Skip = "BUG: DatasetViewModel.ToggleLabelAsync replaces Mask with a new MaskDocument without subscribing OnMaskChanged, so after OK -> defect the Save/Undo buttons are not refreshed when the user paints")]
+    [Fact]
     public async Task After_marking_an_image_as_ok_and_back_the_commands_still_follow_the_new_mask()
     {
         await OpenAsync(images: [TestData.Image(1, ImageLabel.Defect)]);
@@ -1487,5 +1487,69 @@ public sealed class DatasetViewModelTests : IDisposable
         Assert.Throws<ArgumentNullException>(() => new ImageItemViewModel(TestData.Image(), _localizer, null!));
         var item = new ImageItemViewModel(TestData.Image(), _localizer, (_, _) => Task.FromResult<byte[]?>(null));
         Assert.Throws<ArgumentNullException>(() => item.Update(null!));
+    }
+
+    /// <summary>
+    /// Review finding: what was drawn while a save was running was marked as saved although it
+    /// had not been part of what was stored.
+    /// </summary>
+    [Fact]
+    public async Task What_is_drawn_while_a_save_is_running_still_counts_as_not_saved()
+    {
+        await OpenAsync(images: [TestData.Image(1, ImageLabel.Defect)]);
+        Select(1);
+        Paint(value: 1, x: 100, y: 100);
+        _dataset.DuringSave = () => Paint(value: 1, x: 300, y: 300);
+
+        await _vm.SaveMaskAsync();
+
+        var (_, stored) = Assert.Single(_dataset.SavedMasks);
+        Assert.Equal(0, stored[(300 * MaskDocument.Size) + 300]);
+        Assert.Equal(1, _vm.Mask!.Pixels[(300 * MaskDocument.Size) + 300]);
+        Assert.True(_vm.Mask.IsDirty);
+        Assert.True(_vm.SaveMaskCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task The_project_cannot_be_changed_while_the_page_is_busy()
+    {
+        await OpenAsync();
+        Assert.True(_vm.CanSelectProject);
+
+        _picker.Files = Files(1);
+        var seenWhileImporting = true;
+        _dataset.ImportHandler = (_, _, _) =>
+        {
+            seenWhileImporting = _vm.CanSelectProject;
+            return Task.FromResult(Result(imported: 1));
+        };
+
+        await _vm.ImportFilesAsync();
+
+        Assert.False(seenWhileImporting);
+        Assert.True(_vm.CanSelectProject);
+    }
+
+    /// <summary>
+    /// Leaving an image with unsaved drawing, choosing "save", and the save being refused: the
+    /// editor goes back to that image with the drawing instead of losing it.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_save_from_the_prompt_keeps_the_drawing_in_the_editor()
+    {
+        await OpenAsync(images: [TestData.Image(1, ImageLabel.Defect), TestData.Image(2, ImageLabel.Defect)]);
+        Select(1);
+        Paint(value: 1);
+        var drawing = _vm.Mask;
+        _dialogs.Answer = true;
+        _dataset.SaveMaskResult = new ImageUpdateResult(DatasetStatus.StorageFailed, null);
+
+        Select(2);
+
+        Assert.Equal(1, _vm.SelectedImage!.ImageId);
+        Assert.Same(drawing, _vm.Mask);
+        Assert.True(_vm.Mask!.IsDirty);
+        Assert.Equal(TextKeys.DatasetErrorStorage, _vm.ErrorMessage);
+        Assert.True(_vm.SaveMaskCommand.CanExecute(null));
     }
 }

@@ -38,6 +38,9 @@ internal sealed class FakeDatasetService : IDatasetService
 
     public List<(DatasetImage Image, byte[] Pixels)> SavedMasks { get; } = [];
 
+    /// <summary>Runs after the pixels of a save were taken and before the save answers.</summary>
+    public Action? DuringSave { get; set; }
+
     public List<(DatasetImage Image, ImageLabel Label)> LabelChanges { get; } = [];
 
     public List<DatasetImage> Deleted { get; } = [];
@@ -99,6 +102,7 @@ internal sealed class FakeDatasetService : IDatasetService
     {
         var copy = pixels.ToArray();
         SavedMasks.Add((image, copy));
+        DuringSave?.Invoke();
         return Run(nameof(SaveMaskAsync), () => SaveMaskResult
             ?? new ImageUpdateResult(
                 DatasetStatus.Done,
