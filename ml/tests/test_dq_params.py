@@ -35,6 +35,7 @@ def valid() -> dict[str, Any]:
                 "source_width": 1600,
                 "source_height": 1200,
                 "content": [0, 64, 512, 384],
+                "group": 3,
             },
             {
                 "id": 7,
@@ -45,6 +46,7 @@ def valid() -> dict[str, Any]:
                 "source_width": 1,
                 "source_height": 12000,
                 "content": [511, 511, 1, 1],
+                "group": 2**63 - 1,
             },
         ],
     }
@@ -178,6 +180,13 @@ INVALID: dict[str, Mutation] = {
     "content_float": _set(("images", 0, "content"), [0, 0, 512.0, 512]),
     "content_bool": _set(("images", 0, "content"), [False, 0, 512, 512]),
     "content_missing": _delete(("images", 0, "content")),
+    # images: near-duplicate group
+    "group_zero": _set(("images", 0, "group"), 0),
+    "group_too_big": _set(("images", 0, "group"), 2**63),
+    "group_float": _set(("images", 0, "group"), 3.0),
+    "group_bool": _set(("images", 0, "group"), True),
+    "group_text": _set(("images", 0, "group"), "3"),
+    "group_missing": _delete(("images", 0, "group")),
     "image_extra": _set(("images", 0, "name"), SECRET),
     "images_missing": _delete(("images",)),
     "root_extra": _set(("project_name",), SECRET),

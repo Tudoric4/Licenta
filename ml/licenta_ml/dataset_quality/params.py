@@ -54,6 +54,7 @@ class ImageParams(RequestModel):
     source_width: Annotated[int, Field(strict=True, ge=1, le=MAX_SOURCE_SIDE)]
     source_height: Annotated[int, Field(strict=True, ge=1, le=MAX_SOURCE_SIDE)]
     content: tuple[_StrictInt, _StrictInt, _StrictInt, _StrictInt]
+    group: Annotated[int, Field(strict=True, ge=1, le=MAX_IMAGE_ID)]
 
     @field_validator("path")
     @classmethod
@@ -146,6 +147,7 @@ class DatasetEvaluationParams(RequestModel):
                             image.content[2],
                             image.content[3],
                         ),
+                        group=image.group,
                     )
                     for image in self.images
                 ),

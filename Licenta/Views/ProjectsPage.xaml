@@ -136,7 +136,7 @@
                 <StackPanel Visibility="{Binding IsCreating, Converter={StaticResource BooleanToVisibility}}">
                     <TextBlock Text="{loc:Loc Projects_Field_TestPercent}" Style="{StaticResource FieldLabelStyle}" />
                     <ui:TextBox x:Name="ProjectTestPercentInput" MaxLength="2" Width="80" HorizontalAlignment="Left"
-                                Text="{Binding FormTestPercent, UpdateSourceTrigger=PropertyChanged}" />
+                                Text="{Binding FormTestPercent, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource NumberText}}" />
                     <TextBlock Text="{loc:Loc Projects_TestPercent_Info}" TextWrapping="Wrap" Margin="0,4,0,0"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
@@ -164,12 +164,12 @@
                             </Grid.RowDefinitions>
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc Projects_Roi_Left}" Margin="0,4,0,4" />
                             <TextBlock Grid.Row="0" Grid.Column="2" Text="{loc:Loc Projects_Roi_Top}" Margin="0,4,0,4" />
-                            <ui:TextBox x:Name="RoiLeftInput" Grid.Row="1" Grid.Column="0" MaxLength="6" Text="{Binding RoiLeft, UpdateSourceTrigger=LostFocus}" />
-                            <ui:TextBox x:Name="RoiTopInput" Grid.Row="1" Grid.Column="2" MaxLength="6" Text="{Binding RoiTop, UpdateSourceTrigger=LostFocus}" />
+                            <ui:TextBox x:Name="RoiLeftInput" Grid.Row="1" Grid.Column="0" MaxLength="6" Text="{Binding RoiLeft, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
+                            <ui:TextBox x:Name="RoiTopInput" Grid.Row="1" Grid.Column="2" MaxLength="6" Text="{Binding RoiTop, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
                             <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Loc Projects_Roi_Width}" Margin="0,8,0,4" />
                             <TextBlock Grid.Row="2" Grid.Column="2" Text="{loc:Loc Projects_Roi_Height}" Margin="0,8,0,4" />
-                            <ui:TextBox x:Name="RoiWidthInput" Grid.Row="3" Grid.Column="0" MaxLength="6" Text="{Binding RoiWidth, UpdateSourceTrigger=LostFocus}" />
-                            <ui:TextBox x:Name="RoiHeightInput" Grid.Row="3" Grid.Column="2" MaxLength="6" Text="{Binding RoiHeight, UpdateSourceTrigger=LostFocus}" />
+                            <ui:TextBox x:Name="RoiWidthInput" Grid.Row="3" Grid.Column="0" MaxLength="6" Text="{Binding RoiWidth, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
+                            <ui:TextBox x:Name="RoiHeightInput" Grid.Row="3" Grid.Column="2" MaxLength="6" Text="{Binding RoiHeight, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
                         </Grid>
                     </StackPanel>
 
@@ -178,13 +178,13 @@
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBlock Text="{loc:Loc Projects_Thresholds_MinOk}" Margin="0,8,0,4" />
                     <ui:TextBox x:Name="MinOkImagesInput" MaxLength="6" Width="120" HorizontalAlignment="Left"
-                                Text="{Binding FormMinOkImages, UpdateSourceTrigger=LostFocus}" />
+                                Text="{Binding FormMinOkImages, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
                     <TextBlock Text="{loc:Loc Projects_Thresholds_MinPerType}" Margin="0,8,0,4" />
                     <ui:TextBox x:Name="MinPerDefectTypeInput" MaxLength="6" Width="120" HorizontalAlignment="Left"
-                                Text="{Binding FormMinPerDefectType, UpdateSourceTrigger=LostFocus}" />
+                                Text="{Binding FormMinPerDefectType, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
                     <TextBlock Text="{loc:Loc Projects_Thresholds_Target}" Margin="0,8,0,4" />
                     <ui:TextBox x:Name="TargetAccuracyInput" MaxLength="5" Width="120" HorizontalAlignment="Left"
-                                Text="{Binding FormTargetAccuracy, UpdateSourceTrigger=LostFocus}" />
+                                Text="{Binding FormTargetAccuracy, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
                     <TextBlock Text="{loc:Loc Projects_Thresholds_TargetInfo}" TextWrapping="Wrap" Margin="0,4,0,0"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>

@@ -14,6 +14,7 @@
             <BooleanToVisibilityConverter x:Key="BooleanToVisibility" />
             <views:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibility" />
             <views:InverseBooleanConverter x:Key="InverseBoolean" />
+            <views:NumberTextConverter x:Key="NumberText" />
 
             <Style TargetType="views:MessageBar" BasedOn="{StaticResource {x:Type ui:InfoBar}}" />
 

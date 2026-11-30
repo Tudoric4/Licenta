@@ -108,6 +108,15 @@ def test_summary_reached() -> None:
     )
 
 
+def test_a_gain_within_the_spread_between_folds_is_not_an_improvement() -> None:
+    counts = [25, 50, 75, 100]
+    means = [0.50, 0.52, 0.53, 0.55]
+    assert summarize_curve(counts, means, 0.99, 134)[0] == "improving"
+    assert summarize_curve(counts, means, 0.99, 134, [0.01, 0.02, 0.02, 0.01])[0] == "improving"
+    assert summarize_curve(counts, means, 0.99, 134, [0.01, 0.08, 0.02, 0.01]) == ("flat", None)
+    assert summarize_curve(counts, means, 0.99, 134, [0.06, 0.01, 0.01, 0.01]) == ("flat", None)
+
+
 def test_fit_needs_two_distinct_counts() -> None:
     assert fit_power_law([5, 5, 5, 5], [0.5, 0.6, 0.7, 0.8]) is None
 
@@ -237,7 +246,9 @@ def test_defects_identical_to_ok_give_weak_separation_and_flat_trend() -> None:
     assert below.values["ok_train_have"] == 40
     assert below.values["trend"] == 0
     assert "ok_train_needed" not in below.values
-    assert result.score == 0
+    # Noise around 0.5: the score is what little lies above one half, on the way to the target.
+    assert result.score == int(math.floor(100.0 * max(0.0, current - 0.5) / 0.49 + 0.5))
+    assert result.score < 20
 
 
 @needs_torch
@@ -319,3 +330,72 @@ def test_cuda_and_cpu_give_the_same_curve(torch_module: object) -> None:
     cpu_values = [p["value"] for p in on_cpu.estimate["points"]]  # type: ignore[index]
     gpu_values = [p["value"] for p in on_gpu.estimate["points"]]  # type: ignore[index]
     np.testing.assert_allclose(cpu_values, gpu_values, atol=0.01)
+
+
+# ---- near-duplicate groups ------------------------------------------------------------------
+
+
+def test_folds_keep_every_group_together_and_stay_balanced() -> None:
+    groups = [1, 1, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9]
+    folds = estimate.assign_folds(groups, np.random.default_rng(0))
+    for group in set(groups):
+        assert len({int(f) for f, g in zip(folds, groups, strict=True) if g == group}) == 1
+    assert np.bincount(folds, minlength=estimate.FOLDS).tolist() == [3, 3, 3, 3]
+    assert folds.tolist() == estimate.assign_folds(groups, np.random.default_rng(0)).tolist()
+
+
+def test_images_without_a_group_are_groups_of_their_own() -> None:
+    selection = EstimateSelection((1, 2, 3, 4), (9,), (5, 0, 5, 0))
+    assert selection.groups() == (5, -2, 5, -4)
+    assert EstimateSelection((1, 2), (9,)).groups() == (-1, -2)
+
+
+def test_selection_keeps_the_group_of_every_ok_image() -> None:
+    entries = [
+        ImageEntry(id=i, path="p", label="ok", split="train", mask_path=None, source_width=512,
+                   source_height=512, content=(0, 0, 512, 512), group=100 + i // 2)
+        for i in range(1, 21)
+    ]
+    selection = select_images(entries)
+    assert selection.ok_ids == tuple(range(1, 21))
+    assert selection.ok_groups == tuple(100 + i // 2 for i in range(1, 21))
+
+
+def test_fewer_groups_than_folds_is_not_enough_data() -> None:
+    ok = tuple(range(1, 17))
+    defects = tuple(range(100, 104))
+    assert estimate.has_enough_data(EstimateSelection(ok, defects))
+    assert estimate.has_enough_data(EstimateSelection(ok, defects, tuple([1] * 4 + [2] * 4 + [3] * 4 + [4] * 4)))
+    assert not estimate.has_enough_data(EstimateSelection(ok, defects, tuple([1] * 6 + [2] * 5 + [3] * 5)))
+
+
+def _paired_patches() -> dict[int, np.ndarray]:
+    """40 OK pictures that are 20 pictures saved twice, and 20 "defects" drawn exactly like OK
+    pictures: nothing separates the two classes, so an honest AUROC is about 0.5."""
+    generator = np.random.default_rng(0)
+
+    def picture(centre: np.ndarray) -> np.ndarray:
+        return (centre + 0.05 * generator.standard_normal((1024, 128))).astype(np.float16)
+
+    centres = [generator.standard_normal(128) for _ in range(20)]
+    patches = {i + 1: picture(centres[i // 2]) for i in range(40)}
+    patches.update({1000 + j: picture(generator.standard_normal(128)) for j in range(20)})
+    return patches
+
+
+@needs_torch
+def test_copies_of_a_picture_in_other_folds_do_not_inflate_the_estimate() -> None:
+    patches = _paired_patches()
+    ok = tuple(range(1, 41))
+    defects = tuple(range(1000, 1020))
+    groups = tuple(1 + i // 2 for i in range(40))
+
+    grouped = run_estimate(EstimateSelection(ok, defects, groups), patches, "cpu", 0.99, 40, RecordingProgress())
+    value = grouped.estimate["points"][-1]["value"]  # type: ignore[index]
+    assert value < 0.7
+    assert "weak_separation" in findings(grouped)
+
+    # The leak the groups remove: with each copy treated as a picture of its own, a held-out
+    # picture finds its copy in the memory bank and the same data looks separable.
+    ungrouped = run_estimate(EstimateSelection(ok, defects), patches, "cpu", 0.99, 40, RecordingProgress())
+    assert ungrouped.estimate["points"][-1]["value"] > value + 0.15  # type: ignore[index]

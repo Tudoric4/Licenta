@@ -157,6 +157,14 @@ aleator, scor = cea mai mare distanță a unui petic față de bancă).
 - Validare încrucișată în 4 părți pe pozele OK de antrenare. Pentru fiecare parte și fiecare
   fracție (25, 50, 75, 100%) din restul pozelor OK se construiește banca și se calculează AUROC
   între pozele OK ținute deoparte și pozele cu defect din antrenare.
+- **Părțile sunt formate din grupuri întregi de aproape-duplicate** (`images[].group`, adică
+  `GroupKey` din bază). Altfel o poză ținută deoparte și-ar găsi copia în bancă, ar primi un
+  scor aproape zero și ar umfla AUROC: pe date în care clasele nu se deosebesc deloc, 40 de poze
+  în perechi de copii dădeau 0,86 în loc de circa 0,5. Cu mai puțin de 4 grupuri distincte grupa
+  este sărită (`not_enough_data`).
+- Curba este socotită „în creștere” doar dacă exponentul ajustat este cel puțin 0,05 **și**
+  câștigul dintre primul și ultimul punct depășește abaterea dintre părți; o curbă care este
+  doar zgomot poate avea panta pozitivă din întâmplare.
 - Curba (număr de poze OK → AUROC mediu) se extrapolează cu o lege de putere,
   `1 − AUROC = a × n^(−b)`, până la ținta proiectului (`TargetAccuracyPermille / 1000`).
 - Cel mult 600 de poze OK și 300 cu defect (alese determinist); totul are seed fix, deci două
@@ -174,6 +182,12 @@ aleator, scor = cea mai mare distanță a unui petic față de bancă).
 |---|---|---|---|
 | `estimate_below_target` | warning | AUROC la 100% din date < țintă | `current_permille`, `target_permille`, `trend` (0 = plat, 1 = crește), `ok_train_have` (pozele OK de antrenare ale proiectului), `ok_train_needed` (câte ar fi necesare, pe aceeași scară; lipsește dacă nu se poate estima sau depășește de 20 de ori numărul actual) |
 | `weak_separation` | warning | AUROC la 100% < 0,70: defectele abia se deosebesc de pozele OK | `current_permille` |
+
+Limite cunoscute ale estimării, de verificat pe date reale: banca are cel mult 20 000 de
+petice, adică tot ce dau circa 20 de poze; peste acest număr, mai multe poze înseamnă o
+alegere aleatoare dintr-o mulțime mai variată, nu o bancă mai mare, deci curba poate ieși mai
+plată decât ar fi cu un PatchCore complet. Două copii ale aceleiași poze ajunse în grupuri
+diferite (un grup are cel mult 8 imagini) pot sta în părți diferite.
 
 **Ce este și ce nu este acest număr.** Este o estimare a separabilității, făcută cu un model
 simplificat, pe pozele de antrenare. Nu este acuratețea modelului final și nu se afișează ca
@@ -296,6 +310,11 @@ Precizări:
   50, răspunsul este 4, niciodată 0 urmat de un rând lipsă.
 - Clientul trimite un scor din afara intervalului 0–255 ca 255 și o țintă din afara lui
   `smallint` ca valoare invalidă, ca ele să fie refuzate (2), nu aduse la o valoare validă.
+
+Limită cunoscută a citirii între două ștampile: o schimbare făcută și anulată de alt Admin
+exact între cele două citiri (o etichetă schimbată și pusă la loc, un tip dezactivat și
+reactivat) nu este văzută, iar o pagină citită între timp poate conține starea intermediară.
+Cere doi administratori care lucrează pe același proiect în aceleași secunde.
 
 **Ce garantează baza și ce nu.** Garantează că doar un Admin poate înregistra o evaluare, că
 o evaluare este legată de o stare a datasetului care exista în momentul salvării, că verdictul

@@ -267,10 +267,20 @@ internal sealed class DatasetEvaluationService : IDatasetEvaluationService
 
             writer.WriteEndArray();
 
+            // Near-duplicate groups as small numbers: the server only needs to know which
+            // images belong together (it keeps a group in one fold of its cross-validation).
+            var groups = new Dictionary<Guid, int>();
+
             writer.WriteStartArray("images");
             foreach (var image in snapshot.Images)
             {
                 var layout = ImageProcessor.Layout(project.Roi, image.Width, image.Height);
+                if (!groups.TryGetValue(image.GroupKey, out var group))
+                {
+                    group = groups.Count + 1;
+                    groups.Add(image.GroupKey, group);
+                }
+
                 writer.WriteStartObject();
                 writer.WriteNumber("id", image.ImageId);
                 writer.WriteString("path", ProjectPaths.Work(project.StorageKey, image.FileKey));
@@ -293,6 +303,7 @@ internal sealed class DatasetEvaluationService : IDatasetEvaluationService
                 writer.WriteNumberValue(layout.Width);
                 writer.WriteNumberValue(layout.Height);
                 writer.WriteEndArray();
+                writer.WriteNumber("group", group);
                 writer.WriteEndObject();
             }
 

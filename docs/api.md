@@ -273,7 +273,8 @@ Parametri:
       "mask_path": "projects/0f8fad5bd9cb469fa16570867728950e/masks/3f2504e04f8911d39a0c0305e82c3301.png",
       "source_width": 1600,
       "source_height": 1200,
-      "content": [0, 64, 512, 384]
+      "content": [0, 64, 512, 384],
+      "group": 17
     }
   ]
 }
@@ -292,6 +293,7 @@ Parametri:
 | `images[].mask_path` | `null` sau exact forma `projects/<32 hex>/masks/<32 hex>.png`; permis doar la `defect` |
 | `images[].source_width`, `.source_height` | 1–12000: mărimea, în pixeli ai originalului, a zonei din care s-a făcut copia de lucru (toată poza sau zona de interes) |
 | `images[].content` | `[x, y, lățime, înălțime]`: dreptunghiul din copia de lucru de 512×512 care conține poza (restul este completare cu negru); `x, y ≥ 0`, `lățime, înălțime ≥ 1`, `x + lățime ≤ 512`, `y + înălțime ≤ 512` |
+| `images[].group` | Întreg 1–2^63−1: numărul grupului de aproape-duplicate al imaginii (același număr pentru imaginile cu același `GroupKey` în bază; cheia însăși nu părăsește aplicația). Estimarea ține un grup întreg în aceeași parte a validării încrucișate |
 
 Orice abatere este `422 invalid_request` la `POST /jobs`, înainte ca jobul să existe. Căile
 trec în plus prin regulile comune (`invalid_path` nu apare aici: forma fixă le exclude deja pe

@@ -16,6 +16,7 @@ from typing import Final
 import numpy as np
 import numpy.typing as npt
 
+from licenta_ml.dataset_quality.quantity import round_half_up
 from licenta_ml.dataset_quality.types import Finding, GroupResult, Split
 
 MIN_OK_TRAIN_IMAGES: Final = 8
@@ -106,7 +107,7 @@ def check_diversity(
                 severity="warning",
                 values={
                     "count": redundant_count,
-                    "share_permille": int(round(share * 1000)),
+                    "share_permille": round_half_up(share * 1000),
                 },
                 image_ids=redundant_ids,
             )
@@ -151,7 +152,7 @@ def check_diversity(
                     code="test_differs_from_train",
                     group="diversity",
                     severity="warning",
-                    values={"ratio_permille": int(round(ratio * 1000))},
+                    values={"ratio_permille": round_half_up(ratio * 1000)},
                 )
             )
 
@@ -162,7 +163,7 @@ def check_diversity(
     return GroupResult(
         name="diversity",
         status="done",
-        score=int(round(score)),
+        score=round_half_up(score),
         findings=tuple(findings),
         problem_image_ids=problems,
     )

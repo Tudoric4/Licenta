@@ -991,6 +991,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
                 {
                     previous.Update(saved.Image);
                     UpdateSummary();
+                    MarkEvaluationOutdated();
                 }
                 else
                 {

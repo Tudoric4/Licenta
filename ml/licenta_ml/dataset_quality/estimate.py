@@ -7,8 +7,10 @@ scored (largest distance of one of their patches to the bank). The AUROC per poi
 over the folds, is extrapolated with ``1 - AUROC = a * n^(-b)`` to the project's target.
 
 Only the train part is used: the caller never passes a test image, and ``select_images``
-refuses one. Every random choice has a fixed seed, so the same data gives the same result.
-PyTorch is imported inside the functions that need it.
+refuses one. Folds are made of whole near-duplicate groups: a held-out picture whose copy sits
+in the memory bank would score as perfectly normal and inflate the AUROC. Every random choice
+has a fixed seed, so the same data gives the same result. PyTorch is imported inside the
+functions that need it.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from typing import Any, Final
 import numpy as np
 import numpy.typing as npt
 
+from licenta_ml.dataset_quality.quantity import round_half_up
 from licenta_ml.dataset_quality.types import Finding, GroupResult, ImageEntry, ProgressSink
 
 MIN_OK_TRAIN_IMAGES: Final = 16
@@ -52,6 +55,17 @@ _CHUNK_BYTES: Final = {"cuda": 256 * 1024 * 1024, "cpu": 64 * 1024 * 1024}
 class EstimateSelection:
     ok_ids: tuple[int, ...]
     defect_ids: tuple[int, ...]
+    ok_groups: tuple[int, ...] = ()
+    """Near-duplicate group of each OK image, parallel to ``ok_ids``; empty: every image alone."""
+
+    def groups(self) -> tuple[int, ...]:
+        """One key per OK image; images without a group get a key of their own."""
+        if not self.ok_groups:
+            return tuple(-image_id for image_id in self.ok_ids)
+        return tuple(
+            group if group > 0 else -image_id
+            for image_id, group in zip(self.ok_ids, self.ok_groups, strict=True)
+        )
 
 
 def select_images(entries: Sequence[ImageEntry]) -> EstimateSelection:
@@ -60,16 +74,37 @@ def select_images(entries: Sequence[ImageEntry]) -> EstimateSelection:
     ``entries`` must already be the readable images; test images are dropped here as a second
     line of defence (the fixed test set never enters the estimate).
     """
-    ok = sorted(e.id for e in entries if e.split == "train" and e.label == "ok")
+    group_of = {e.id: e.group for e in entries if e.split == "train" and e.label == "ok"}
+    ok = sorted(group_of)
     defect = sorted(e.id for e in entries if e.split == "train" and e.label == "defect")
-    return EstimateSelection(_cap(ok, MAX_OK_IMAGES, 1), _cap(defect, MAX_DEFECT_IMAGES, 2))
+    ok_ids = _cap(ok, MAX_OK_IMAGES, 1)
+    return EstimateSelection(
+        ok_ids, _cap(defect, MAX_DEFECT_IMAGES, 2), tuple(group_of[i] for i in ok_ids)
+    )
 
 
 def has_enough_data(selection: EstimateSelection) -> bool:
+    """Enough OK and defect images, and enough distinct groups to give every fold one."""
     return (
         len(selection.ok_ids) >= MIN_OK_TRAIN_IMAGES
         and len(selection.defect_ids) >= MIN_DEFECT_TRAIN_IMAGES
+        and len(set(selection.groups())) >= FOLDS
     )
+
+
+def assign_folds(groups: Sequence[int], generator: np.random.Generator) -> npt.NDArray[np.int64]:
+    """The fold of every image. All images of a group share a fold; the folds are as equal in
+    size as whole groups allow (largest groups first, each into the smallest fold so far)."""
+    keys, inverse, counts = np.unique(np.asarray(groups, dtype=np.int64), return_inverse=True, return_counts=True)
+    order = generator.permutation(keys.size)
+    order = order[np.argsort(-counts[order], kind="stable")]
+    sizes = np.zeros(FOLDS, dtype=np.int64)
+    fold_of_group = np.empty(keys.size, dtype=np.int64)
+    for group in order:
+        fold = int(np.argmin(sizes))
+        fold_of_group[group] = fold
+        sizes[fold] += counts[group]
+    return fold_of_group[inverse]
 
 
 def _cap(ids: list[int], limit: int, stream: int) -> tuple[int, ...]:
@@ -131,12 +166,20 @@ def summarize_curve(
     means: Sequence[float],
     target: float,
     current_ok_train: int,
+    spreads: Sequence[float] | None = None,
 ) -> tuple[str, int | None]:
-    """The ``trend`` and ``ok_train_needed`` of the report."""
+    """The ``trend`` and ``ok_train_needed`` of the report.
+
+    The curve counts as improving only when its gain from the first to the last point is larger
+    than the spread between the folds: a curve that is only noise (classes that do not separate
+    at all) can have a positive slope by chance.
+    """
     if means[-1] >= target:
         return "reached", None
     fit = fit_power_law(counts, means)
     if fit is None or fit.b < MIN_IMPROVING_EXPONENT:
+        return "flat", None
+    if spreads is not None and means[-1] - means[0] <= max(spreads):
         return "flat", None
     needed = fit.needed(target)
     if not math.isfinite(needed) or needed > MAX_NEEDED_FACTOR * max(1, current_ok_train):
@@ -157,24 +200,28 @@ def run_estimate(
     Images of the selection without patch features (unreadable at extraction time) are left
     out; if too few remain the group is skipped.
     """
-    ok_ids = [i for i in selection.ok_ids if i in patches]
+    kept = [(i, group) for i, group in zip(selection.ok_ids, selection.groups(), strict=True) if i in patches]
+    ok_ids = [i for i, _ in kept]
+    ok_groups = [group for _, group in kept]
     defect_ids = [i for i in selection.defect_ids if i in patches]
-    if not has_enough_data(EstimateSelection(tuple(ok_ids), tuple(defect_ids))):
+    if not has_enough_data(EstimateSelection(tuple(ok_ids), tuple(defect_ids), tuple(ok_groups))):
         return GroupResult.skipped("estimate", "not_enough_data")
 
     from licenta_ml.models.backbone import import_torch, release_cuda_cache  # noqa: PLC0415
 
     torch = import_torch()
     try:
-        counts, means, spreads = _learning_curve(torch, ok_ids, defect_ids, patches, device, progress)
+        counts, means, spreads = _learning_curve(
+            torch, ok_ids, ok_groups, defect_ids, patches, device, progress
+        )
     finally:
         release_cuda_cache(torch)
 
-    trend, needed = summarize_curve(counts, means, target, current_ok_train)
+    trend, needed = summarize_curve(counts, means, target, current_ok_train, spreads)
     current = means[-1]
     findings: list[Finding] = []
     current_permille = int(math.floor(current * 1000))
-    target_permille = int(round(target * 1000))
+    target_permille = round_half_up(target * 1000)
     if trend != "reached":
         values = {
             "current_permille": current_permille,
@@ -212,7 +259,7 @@ def run_estimate(
     return GroupResult(
         name="estimate",
         status="done",
-        score=int(round(score)),
+        score=round_half_up(score),
         findings=tuple(findings),
         estimate=estimate,
     )
@@ -221,14 +268,13 @@ def run_estimate(
 def _learning_curve(
     torch: Any,
     ok_ids: list[int],
+    ok_groups: list[int],
     defect_ids: list[int],
     patches: Mapping[int, npt.NDArray[np.float16]],
     device: str,
     progress: ProgressSink,
 ) -> tuple[list[int], list[float], list[float]]:
-    generator = np.random.default_rng((SEED, 3))
-    fold_of = np.empty(len(ok_ids), dtype=np.int64)
-    fold_of[generator.permutation(len(ok_ids))] = np.arange(len(ok_ids)) % FOLDS
+    fold_of = assign_folds(ok_groups, np.random.default_rng((SEED, 3)))
     smallest_pool = min(int((fold_of != fold).sum()) for fold in range(FOLDS))
     counts = [max(1, int(math.floor(fraction * smallest_pool))) for fraction in FRACTIONS]
 

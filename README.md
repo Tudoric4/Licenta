@@ -29,7 +29,7 @@ in [docs/plan.md](docs/plan.md) (both in Romanian).
 
 ## Status
 
-Work in progress: **steps 0–4 of 9 are done** and verified on Windows.
+Work in progress: **steps 0–5 of 9 are done** and verified on Windows.
 
 | Step | Contents | State |
 |---|---|---|
@@ -38,7 +38,7 @@ Work in progress: **steps 0–4 of 9 are done** and verified on Windows.
 | 2 | Application shell: WPF-UI, MVVM, role-based navigation, English / Romanian, light / dark theme, user administration, auto-lock | done |
 | 3 | Local Python ML server: started on demand, stopped when idle, GPU check, job system with progress and cancellation | done |
 | 4 | Projects, defect types, image import (files, folder, camera), 512×512 working copies, fixed test split, brush tool | done, including a real webcam |
-| 5 | Dataset evaluation | not started |
+| 5 | Dataset evaluation before training: quantity, quality, diversity and a learning-curve estimate; score, red / yellow / green verdict, concrete recommendations, history | done (on synthetic images; thresholds still to be checked on real photos) |
 | 6 | Initial training, Champion v1 | not started |
 | 7 | Inspection from a folder or a live camera, verdict + overlay, history | not started |
 | 8 | Operator feedback, Challenger vs. Champion, promotion | not started |
@@ -55,7 +55,7 @@ verified and what remains to know are in [memory.md](memory.md) (in Romanian).
 | Database | SQL Server Express; all access through stored procedures |
 | Images | SkiaSharp |
 | Camera | OpenCvSharp4 |
-| Machine learning | Python 3.11–3.13, FastAPI + uvicorn on `127.0.0.1`, PyTorch 2.15 with CUDA |
+| Machine learning | Python 3.11–3.13, FastAPI + uvicorn on `127.0.0.1`, PyTorch 2.15 with CUDA, NumPy, Pillow; WideResNet50-2 backbone (weights published by `timm`, loaded as safetensors) |
 | Tests | xUnit (C#), pytest (Python) |
 
 ## Security design

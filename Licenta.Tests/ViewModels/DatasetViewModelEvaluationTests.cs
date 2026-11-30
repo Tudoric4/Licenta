@@ -1001,6 +1001,38 @@ public sealed class DatasetViewModelEvaluationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_mask_saved_while_leaving_an_image_makes_the_evaluation_outdated()
+    {
+        // Found by the independent review: this path stored the mask without telling the page.
+        await OpenWithCurrentEvaluationAsync();
+        Select(1);
+        Paint();
+        _dialogs.Answer = true;
+
+        Select(3);
+
+        Assert.Single(_dialogs.Calls);
+        Assert.Single(_dataset.SavedMasks);
+        Assert.True(_vm.Images.First(i => i.ImageId == 1).IsAnnotated);
+        AssertOutdated();
+    }
+
+    [Fact]
+    public async Task A_drawing_discarded_while_leaving_an_image_leaves_the_evaluation_current()
+    {
+        await OpenWithCurrentEvaluationAsync();
+        Select(1);
+        Paint();
+        _dialogs.Answer = false;
+
+        Select(3);
+
+        Assert.Single(_dialogs.Calls);
+        Assert.Empty(_dataset.SavedMasks);
+        Assert.Equal(TrainingReadiness.Ready, _vm.Readiness);
+    }
+
+    [Fact]
     public async Task A_change_that_failed_leaves_the_evaluation_current()
     {
         await OpenWithCurrentEvaluationAsync();

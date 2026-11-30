@@ -152,6 +152,7 @@ class SyntheticDataset:
                 "source_width": source[0],
                 "source_height": source[1],
                 "content": list(content),
+                "group": image_id,
             }
         )
         return image_id

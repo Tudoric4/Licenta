@@ -94,6 +94,26 @@ public sealed class DatasetEvaluationServiceTests : IDisposable
     // ===== happy path =====
 
     [Fact]
+    public void Images_of_one_near_duplicate_group_get_the_same_group_number()
+    {
+        var shared = Guid.NewGuid();
+        DatasetImage[] images =
+        [
+            TestData.Image(1, ImageLabel.Ok, group: shared),
+            TestData.Image(2, ImageLabel.Ok),
+            TestData.Image(3, ImageLabel.Defect, group: shared),
+            TestData.Image(4, ImageLabel.Ok),
+        ];
+        var snapshot = new DatasetSnapshot(TestData.Project(1), [], images, new byte[32]);
+
+        using var parameters = DatasetEvaluationService.BuildParameters(snapshot);
+
+        // Numbered in order of first appearance; the key itself never leaves the application.
+        Assert.Equal([1, 2, 1, 3], parameters.RootElement.GetProperty("images").EnumerateArray().Select(i => i.GetProperty("group").GetInt32()));
+        Assert.DoesNotContain(shared.ToString("N"), parameters.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task An_evaluation_reads_the_dataset_between_two_stamps_runs_the_job_and_stores_the_report()
     {
         var roi = new RegionOfInterest(0, 0, 5000, 10000);
@@ -171,6 +191,18 @@ public sealed class DatasetEvaluationServiceTests : IDisposable
         Assert.Equal([85, 0, 341, 512], sent[0].GetProperty("content").EnumerateArray().Select(v => v.GetInt32()));
         Assert.Equal((400, 600), (sent[1].GetProperty("source_width").GetInt32(), sent[1].GetProperty("source_height").GetInt32()));
         Assert.Equal([85, 0, 341, 512], sent[1].GetProperty("content").EnumerateArray().Select(v => v.GetInt32()));
+
+        // Every image carries the number of its near-duplicate group: positive, the same for
+        // images of one group, different for different groups.
+        var groupNumbers = sent.Select(i => i.GetProperty("group").GetInt32()).ToList();
+        Assert.All(groupNumbers, number => Assert.True(number >= 1));
+        for (var a = 0; a < 4; a++)
+        {
+            for (var b = 0; b < 4; b++)
+            {
+                Assert.Equal(images[a].GroupKey == images[b].GroupKey, groupNumbers[a] == groupNumbers[b]);
+            }
+        }
 
         // What is stored.
         var saved = Assert.Single(_evaluations.Saved);

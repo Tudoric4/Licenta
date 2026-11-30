@@ -12,7 +12,15 @@ The HTTP contract is `docs/api.md`; this folder implements it.
   time) into small statistics, `quantity.py` and `quality.py` are the pure checks, `scoring.py`
   builds the score, verdict and report, `evaluate.py` runs the phases. The checks that need
   PyTorch (diversity, estimate) are imported only when a job runs, never at server start-up.
-- `tests/` - pytest suite; runs on CPU, without PyTorch, on Windows and Linux.
+- `licenta_ml/dataset_quality/` (continued) - `features.py`, `diversity.py`, `estimate.py` and
+  `deep.py` are the checks that need the backbone; they are skipped, and the report says so,
+  when PyTorch or the weights are missing.
+- `licenta_ml/models/` - the pretrained WideResNet50-2 backbone: file name, pinned address,
+  size and SHA-256 of the weights (`backbone.py`) and the network definition (`wide_resnet.py`).
+- `licenta_ml/tools/fetch_weights.py` - downloads the weights into `weights/` (run by
+  `setup.ps1`; the server itself never touches the network).
+- `tests/` - pytest suite; runs on CPU on Windows and Linux. Tests that need PyTorch or the
+  weights are skipped where those are not installed.
 - `requirements-pip.lock` - pip itself, pinned with hashes; installed first.
 - `requirements.lock` - server and test dependencies, pinned with hashes.
 - `requirements-torch.lock` - PyTorch with CUDA for Windows, pinned with hashes.
@@ -20,7 +28,7 @@ The HTTP contract is `docs/api.md`; this folder implements it.
 ## Setup (Windows)
 
 ```powershell
-.\ml\setup.ps1              # creates ml\.venv, installs everything including PyTorch + CUDA
+.\ml\setup.ps1              # creates ml\.venv, installs everything including PyTorch + CUDA, downloads the weights
 .\ml\setup.ps1 -SkipTorch   # without PyTorch (fast; enough for the server and the tests)
 .\ml\setup.ps1 -Recreate    # deletes ml\.venv first
 ```

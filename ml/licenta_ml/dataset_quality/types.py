@@ -63,6 +63,9 @@ class ImageEntry:
     source_height: int
     content: tuple[int, int, int, int]
     """(x, y, width, height) of the picture inside the 512x512 working copy."""
+    group: int = 0
+    """Near-duplicate group given by the application (images of one group are the same picture
+    saved again, and always share the train or the test part). 0: a group of its own."""
 
 
 @dataclass(slots=True)
