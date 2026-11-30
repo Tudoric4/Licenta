@@ -41,6 +41,20 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         "app.usp_Users_Unlock",
         "app.usp_Preferences_Get",
         "app.usp_Preferences_Set",
+        "app.usp_Projects_List",
+        "app.usp_Projects_Create",
+        "app.usp_Projects_Update",
+        "app.usp_Projects_SetArchived",
+        "app.usp_Projects_SetRoi",
+        "app.usp_DefectTypes_List",
+        "app.usp_DefectTypes_Add",
+        "app.usp_DefectTypes_Update",
+        "app.usp_Images_List",
+        "app.usp_Images_Add",
+        "app.usp_Images_SetLabel",
+        "app.usp_Images_Delete",
+        "app.usp_Annotations_Save",
+        "app.usp_Annotations_Delete",
     };
 
     // ----- Lock order -----
@@ -285,6 +299,9 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
             "app.usp_Users_ResetPassword" => [Token(token), Int("@UserId", int.MaxValue), VarChar("@Salt", 29, salt), VarChar("@Proof", 100, proof)],
             "app.usp_Users_Unlock" => [Token(token), Int("@UserId", int.MaxValue)],
             "app.usp_Preferences_Set" => [Token(RandomNumberGenerator.GetBytes(32)), VarChar("@Language", 5, "en"), VarChar("@Theme", 10, "Light")],
+
+            // Migration 003: the Admin's token, ids that do not exist (a create gets a unique name).
+            _ when DatasetTestKit.Procedures.Contains(procedure) => DatasetTestKit.WellFormedParameters(procedure, token),
             _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
         };
     }
