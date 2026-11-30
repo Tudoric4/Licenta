@@ -135,7 +135,7 @@ public sealed partial class ResourceFilesTests
             .SelectMany(file => File.ReadLines(file)
                 .Select(line => line.TrimStart())
                 .Where(line => !line.StartsWith("//", StringComparison.Ordinal) && !line.StartsWith("throw ", StringComparison.Ordinal))
-                .SelectMany(line => SentenceLiteral().Matches(line).Select(m => $"{Path.GetFileName(file)}: {m.Value}")))
+                .SelectMany(line => SentenceLiterals(line).Select(literal => $"{Path.GetFileName(file)}: {literal}")))
             .Where(o => !o.Contains("needs a signed-in user", StringComparison.Ordinal))
             .ToList();
 
@@ -208,6 +208,35 @@ public sealed partial class ResourceFilesTests
     [GeneratedRegex(@"\{\d+\}", RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();
 
-    [GeneratedRegex("""\$?"[^"]*\p{L}+ \p{L}+[^"]*"|\$"[^"]*\p{L}[^"]*""" + "\"", RegexOptions.CultureInvariant)]
-    private static partial Regex SentenceLiteral();
+    /// <summary>
+    /// The string literals of a line, taken one by one (so a quote that closes one literal is not
+    /// taken for the opening of the next). A plain literal is a sentence when it has two words; an
+    /// interpolated one when it has any letter outside its {holes}: "{a}: {b}" is only a join.
+    /// </summary>
+    private static IEnumerable<string> SentenceLiterals(string line)
+    {
+        foreach (Match match in StringLiteral().Matches(line))
+        {
+            var interpolated = match.Value.StartsWith('$');
+            var body = match.Value[(interpolated ? 2 : 1)..^1];
+            if (interpolated)
+            {
+                body = Interpolation().Replace(body, string.Empty);
+            }
+
+            if (interpolated ? body.Any(char.IsLetter) : TwoWords().IsMatch(body))
+            {
+                yield return match.Value;
+            }
+        }
+    }
+
+    [GeneratedRegex(@"\$?""(?:[^""\\]|\\.)*""", RegexOptions.CultureInvariant)]
+    private static partial Regex StringLiteral();
+
+    [GeneratedRegex(@"\{[^}]*\}", RegexOptions.CultureInvariant)]
+    private static partial Regex Interpolation();
+
+    [GeneratedRegex(@"\p{L}+ \p{L}+", RegexOptions.CultureInvariant)]
+    private static partial Regex TwoWords();
 }

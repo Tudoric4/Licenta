@@ -27,6 +27,9 @@ internal sealed class FakeMlClient : IMlClient
 
     public List<string> Calls { get; } = [];
 
+    /// <summary>A copy of the parameters each <see cref="RunJobAsync"/> call received (the caller disposes its own).</summary>
+    public List<JsonElement> JobParameters { get; } = [];
+
     public static MlJob Job(MlJobState state, double progress = 0, string? stage = null, object? result = null, string kind = MlApi.EnvironmentCheckJob) =>
         new(
             JobId,
@@ -87,6 +90,11 @@ internal sealed class FakeMlClient : IMlClient
     public async Task<MlJob> RunJobAsync(string kind, JsonElement? parameters = null, IProgress<MlJob>? progress = null, CancellationToken cancellationToken = default)
     {
         Calls.Add(nameof(RunJobAsync) + ":" + kind);
+        if (parameters is { } received)
+        {
+            JobParameters.Add(received.Clone());
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         if (JobFailure is { } failure)
         {
