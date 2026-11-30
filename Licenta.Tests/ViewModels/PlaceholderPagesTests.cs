@@ -86,24 +86,16 @@ public sealed class PlaceholderPagesTests
     {
         Assert.Throws<ArgumentNullException>(() => new TrainingViewModel(null!, _server));
         Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _server));
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(null!));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(null!));
         Assert.Throws<ArgumentNullException>(() => new HistoryViewModel(null!));
     }
 
     [Fact]
-    public async Task The_other_placeholder_pages_have_nothing_to_do_on_navigation()
+    public async Task The_history_placeholder_has_nothing_to_do_on_navigation()
     {
-        using var projects = new ProjectsViewModel(_localizer);
-        using var dataset = new DatasetViewModel(_localizer);
         using var history = new HistoryViewModel(_localizer);
 
-        await projects.OnNavigatedToAsync();
-        await dataset.OnNavigatedToAsync();
         await history.OnNavigatedToAsync();
 
-        Assert.Equal(AppPage.Projects, projects.Page);
-        Assert.Equal(AppPage.Dataset, dataset.Page);
         Assert.Equal(AppPage.History, history.Page);
         Assert.Equal(0, _server.PrestartCalls);
         Assert.Equal(0, _server.AcquireCalls);
