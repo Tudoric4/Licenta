@@ -12,10 +12,9 @@ defectelor. Paginile Training, Inspection și History sunt încă goale. Urmeaz�
 pornește când utilizatorul spune „fă pasul 5” (protocolul este în skill-ul `pas`, specificația
 în `docs/plan.md`).
 
-**De făcut de utilizator înainte de a porni aplicația:** baza reală `LicentaDb` este încă la
-schema 2, iar aplicația cere acum schema 3 (altfel arată „The database must be updated…”).
-Se rulează, din folderul repo-ului, `.\db\setup.ps1` (aplică doar migrarea 003; nu șterge
-nimic). Sesiunea nu a avut voie să o ruleze pe baza reală.
+Baza reală `LicentaDb` este la schema 3: pe 2026-11-30, după închiderea pasului și la cererea
+utilizatorului, a fost rulat `.\db\setup.ps1` (doar migrarea 003, fără ștergere; „Schema
+version: 3”, „Users exist: yes”). Aplicația nu a fost pornită pe ea în sesiune.
 
 | Pas | Conținut | Stare |
 |---|---|---|
@@ -174,7 +173,8 @@ Lăsate așa, cu motiv (sunt și în `docs/dataset.md`):
 - **Camera reală nu a fost pornită** (ar fi fotografiat ce are utilizatorul în față). De
   verificat de utilizator: pagina Dataset, „Camera no.” 0, butonul Camera, apoi „Take
   picture”; previzualizarea trebuie să curgă, iar poza să apară în listă.
-- **`LicentaDb` nu a fost adusă la schema 3** (vezi sus): `.\db\setup.ps1`.
+- **Aplicația nu a fost pornită pe `LicentaDb`** după migrarea 003 (vezi sus); interfața se
+  conduce doar pe o bază de probă.
 - Rădăcina de date reală, `%LOCALAPPDATA%\Licenta\data`, va fi creată la prima pornire a
   aplicației pe configurarea din repo; a fost verificat același mecanism pe un folder alăturat.
 - Butonul „Add files” deschide dialogul corect, dar alegerea mai multor fișiere nu a putut fi
