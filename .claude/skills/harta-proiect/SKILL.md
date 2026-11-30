@@ -73,12 +73,14 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 |---|---|
 | `pyproject.toml` | Pachetul `licenta-ml`: dependențele directe (versiuni exacte), configurarea pytest |
 | `requirements.lock` | Toate dependențele serverului și ale testelor, cu hash-uri (generat cu `pip-compile`) |
+| `requirements-pip.lock` | `pip` însuși, cu hash-uri; se instalează primul |
 | `requirements-torch.lock` | PyTorch cu CUDA pentru Windows și dependențele lui, cu hash-uri |
 | `setup.ps1` | Creează `ml\.venv` și instalează totul; `-SkipTorch`, `-Recreate` |
 | `README.md` | Instalare, rularea testelor, cum este pornit serverul |
 | `licenta_ml/server/main.py` | Punctul de intrare (`python -m licenta_ml.server`): setări, socketul pe `127.0.0.1`, linia `LICENTA_ML_READY`, uvicorn, coduri de ieșire |
 | `licenta_ml/server/config.py` | Citește și validează variabilele de mediu; scoate token-ul din mediu |
 | `licenta_ml/server/security.py` | Filtrul aplicat fiecărei cereri: token (timp constant), antetul `Host`, limita de corp |
+| `licenta_ml/server/protocol.py` | Limita de timp pentru antetul unei cereri: conexiunile care nu trimit nimic sunt închise |
 | `licenta_ml/server/app.py` | `create_app`: rutele și transformarea oricărei erori în corpul uniform |
 | `licenta_ml/server/errors.py` | Tabelul codurilor de eroare (cod → stare HTTP și mesaj generic) |
 | `licenta_ml/server/schemas.py` | Modelele pydantic ale cererilor și răspunsurilor |

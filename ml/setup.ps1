@@ -9,7 +9,7 @@
     Steps:
       1. Creates ml\.venv with the newest supported Python found by the "py" launcher
          (3.13, then 3.12, then 3.11; never 3.14 or newer).
-      2. Upgrades pip to a pinned version.
+      2. Installs the pinned pip from requirements-pip.lock with --require-hashes.
       3. Installs requirements.lock (server and test dependencies) with --require-hashes.
       4. Installs the licenta_ml package itself, editable, without dependencies.
       5. Installs PyTorch with CUDA from requirements-torch.lock with --require-hashes
@@ -44,13 +44,13 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$pipVersion = '26.3'
 $supportedVersions = @('3.13', '3.12', '3.11')
 $torchIndex = 'https://download.pytorch.org/whl/cu132'
 
 $mlDir = $PSScriptRoot
 $venvDir = Join-Path $mlDir '.venv'
 $venvPython = Join-Path $venvDir 'Scripts\python.exe'
+$pipLockFile = Join-Path $mlDir 'requirements-pip.lock'
 $lockFile = Join-Path $mlDir 'requirements.lock'
 $torchLockFile = Join-Path $mlDir 'requirements-torch.lock'
 
@@ -90,6 +90,7 @@ function Find-SupportedPython {
     throw 'No supported Python found (3.13, 3.12 or 3.11). Python 3.14 and newer are not supported yet.'
 }
 
+if (-not (Test-Path -LiteralPath $pipLockFile)) { throw "Missing $pipLockFile" }
 if (-not (Test-Path -LiteralPath $lockFile)) { throw "Missing $lockFile" }
 if (-not $SkipTorch -and -not (Test-Path -LiteralPath $torchLockFile)) { throw "Missing $torchLockFile" }
 
@@ -113,7 +114,7 @@ else {
 }
 
 # -I: the current folder and PYTHON* variables must not influence pip.
-Invoke-Native $venvPython -I -m pip install --disable-pip-version-check --upgrade "pip==$pipVersion"
+Invoke-Native $venvPython -I -m pip install --disable-pip-version-check --require-hashes -r $pipLockFile
 Invoke-Native $venvPython -I -m pip install --disable-pip-version-check --require-hashes -r $lockFile
 # setuptools comes from the lock file, so the build needs no unverified download.
 Invoke-Native $venvPython -I -m pip install --disable-pip-version-check --no-deps --no-build-isolation -e $mlDir

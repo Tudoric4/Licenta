@@ -30,7 +30,7 @@ curent; pachetul `licenta_ml` este instalat în mediul virtual de `ml/setup.ps1`
 
 | Variabilă | Obligatorie | Conținut |
 |---|---|---|
-| `LICENTA_ML_TOKEN` | da | Token-ul cererilor: 64 de cifre hexazecimale (256 de biți aleatorii), nou la fiecare pornire a procesului. Serverul îl citește și îl șterge imediat din mediul propriu, ca să nu fie moștenit de alte procese |
+| `LICENTA_ML_TOKEN` | da | Token-ul cererilor: 64 de cifre hexazecimale (256 de biți aleatorii), nou la fiecare pornire a procesului. Serverul îl citește și îl șterge imediat din mediul propriu, ca să nu fie moștenit de procesele pornite de el. Pe Windows, `python.exe` din mediul virtual este un lansator care pornește interpretorul real ca proces copil; lansatorul păstrează variabila în mediul lui cât trăiește. Mediul unui proces poate fi citit doar de același cont Windows |
 | `LICENTA_ML_DATA_ROOT` | da | Calea absolută a rădăcinii de date. Orice cale primită în cereri este relativă la ea |
 | `LICENTA_ML_PARENT_WATCH` | nu | `stdin`: serverul se oprește singur când intrarea standard se închide (adică atunci când aplicația dispare, oricum ar dispărea) |
 | `LICENTA_ML_MAX_BODY_BYTES` | nu | Dimensiunea maximă a corpului unei cereri; implicit 33554432 (32 MiB) |
@@ -91,6 +91,19 @@ Orice răspuns cu stare `4xx` sau `5xx` are corpul:
 generic în engleză, pentru log; nu conține căi, valori primite sau urme de execuție. Detaliile
 unei erori interne ajung doar în logul serverului.
 
+Două răspunsuri nu au acest corp, pentru că sunt date de uvicorn înainte ca cererea să ajungă
+la codul serverului; au corp text simplu, fără nimic din cerere:
+
+- `400` pentru o cerere HTTP malformată (două antete `Host`, `Content-Length` invalid, antete
+  de peste 16 KB);
+- `503` când toate cele 64 de conexiuni permise sunt ocupate.
+
+Clientul le tratează după starea HTTP: `400` ca cerere respinsă, orice `503` ca server
+indisponibil.
+
+Un răspuns `401` sau `400 bad_host` închide și conexiunea (`Connection: close`). O conexiune
+care nu trimite un antet de cerere complet în 5 secunde este închisă de server.
+
 | Stare | `code` | Când |
 |---|---|---|
 | 400 | `bad_host` | Antet `Host` neașteptat |
@@ -140,7 +153,7 @@ CUDA. NVML este inițializat și închis la fiecare apel, ca procesul să nu ți
   "vram_free_mb": 7116,
   "vram_used_mb": 841,
   "driver_version": "617.42",
-  "cuda_driver_version": "13.0",
+  "cuda_driver_version": "13.4",
   "temperature_c": 47,
   "utilization_percent": 3
 }
@@ -216,9 +229,9 @@ Rezultat:
 ```json
 {
   "torch_installed": true,
-  "torch_version": "2.15.0+cu130",
+  "torch_version": "2.15.0+cu132",
   "cuda_available": true,
-  "cuda_version": "13.0",
+  "cuda_version": "13.2",
   "device_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
   "gpu_test_passed": true
 }
@@ -226,7 +239,19 @@ Rezultat:
 
 Lipsa PyTorch nu este o eroare a jobului: starea este `succeeded`, cu `torch_installed: false`
 și restul câmpurilor `null` (`gpu_test_passed: false`). La fel, PyTorch fără CUDA dă
-`cuda_available: false`. Jobul ajunge `failed` doar la o eroare neașteptată.
+`cuda_available: false`, iar un calcul de probă care eșuează dă `gpu_test_passed: false`.
+`cuda_version` este versiunea CUDA cu care a fost compilat PyTorch (`null` la o variantă doar
+pentru procesor). Jobul ajunge `failed` doar la o eroare neașteptată, de exemplu un PyTorch
+instalat care nu se poate încărca.
+
+Precizări despre joburi, valabile pentru orice tip:
+
+- Ordinea verificărilor la `POST /jobs`: `shutting_down`, `unknown_job_kind`,
+  `invalid_request`, `gpu_busy`.
+- O cerere de anulare sosită chiar când jobul se termină câștigă: starea finală este
+  `cancelled`, iar rezultatul se pierde.
+- Clientul C# anulează jobul și atunci când nu îl mai poate urmări (o interogare a expirat
+  sau a fost refuzată), ca jobul să nu rămână activ fără ca cineva să îl aștepte.
 
 ## Endpoint-uri planificate pentru pașii 5–8
 
@@ -253,6 +278,27 @@ Reguli care se aplică deja acestor endpoint-uri:
   compararea SHA-256 cu valoarea primită de la aplicație (care o are din baza de date).
 - Setul fix de test este marcat de aplicație în parametrii jobului; serverul refuză un job de
   antrenare în care aceeași imagine apare și la antrenare, și la test.
+
+## Limite cunoscute
+
+- **Disponibilitate față de alt cont de pe același calculator.** Portul este pe `127.0.0.1`,
+  deci orice proces local se poate conecta la el. Fără token nu poate citi și nu poate porni
+  nimic, dar poate ține ocupate cele 64 de conexiuni deschizând mereu altele noi; cât durează
+  asta, aplicația primește `503` și vede serverul ca indisponibil. Conexiunile fără cerere
+  sunt închise după 5 secunde, deci atacul trebuie întreținut activ. Nu există apărare
+  completă la acest nivel; același cont poate oricum ocupa procesorul, memoria sau placa
+  video a calculatorului.
+- **Clientul nu verifică identitatea serverului** dincolo de portul citit de pe ieșirea
+  standard a procesului pornit de el. Cât trăiește procesul, portul este al lui (legare
+  exclusivă). Dacă procesul moare între două cereri, portul devine liber; un alt proces care
+  l-ar ocupa exact atunci ar primi o cerere cu token-ul vechi (inutil: procesul lui a murit)
+  și ar putea răspunde în locul serverului. Fereastra este de ordinul milisecundelor: aplicația
+  observă ieșirea procesului și nu mai folosește acel port.
+- **Un `413` la un corp trimis pe bucăți** poate ajunge la client ca o conexiune întreruptă,
+  nu ca răspuns: serverul închide conexiunea cât clientul încă trimite. Clientul C# îl vede
+  atunci ca server indisponibil.
+- **Rădăcina de date** este doar transmisă serverului la acest pas; nimic nu este scris în ea.
+  Crearea ei cu drepturi restrânse este cerință a Pasului 4 (`docs/plan.md`).
 
 ## Partea C# (`Licenta.Core/Ml`)
 

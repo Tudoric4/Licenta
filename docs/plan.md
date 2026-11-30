@@ -331,6 +331,16 @@ Se măsoară și se notează în `memory.md`: RAM și VRAM în fiecare stare (do
   etichetă) este marcată „test” și blocată. Imaginile aproape identice merg împreună în
   aceeași parte, ca să nu existe aceeași poză și în antrenare, și în test.
 - Validare la import: format real al fișierului, dimensiune maximă, nume de fișier curățat.
+- **Drepturile pe rădăcina de date** (constatare a review-ului de la Pasul 3). Valoarea
+  implicită, `%ProgramData%\Licenta\data`, este într-un folder în care orice cont Windows poate
+  crea subfoldere: un alt cont ar putea crea rădăcina înaintea aplicației (și ar fi
+  proprietarul ei) sau ar putea adăuga fișiere și legături în folderele proiectelor. Înainte
+  de primul fișier scris acolo: aplicația creează rădăcina cu drepturi explicite (fără
+  moștenirea de la `%ProgramData%`), refuză să pornească pe o rădăcină al cărei proprietar nu
+  este contul curent sau grupul administratorilor, iar deschiderea unui fișier după validarea
+  căii nu urmează legături apărute între timp. De decis cu utilizatorul: datele sunt ale unui
+  singur cont Windows (atunci implicit devine `%LOCALAPPDATA%`) sau comune mai multor conturi
+  de pe același calculator (atunci drepturile se dau unui grup, la instalare).
 
 Risc cunoscut, de discutat cu utilizatorul la acest pas: un defect foarte mic pe o poză mare
 poate dispărea la 512×512. Soluții posibile: ROI sau împărțirea imaginii în bucăți.

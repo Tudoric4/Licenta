@@ -7,6 +7,7 @@ The HTTP contract is `docs/api.md`; this folder implements it.
 - `licenta_ml/server/` - the server: settings, security gate (token, Host, body limit), `/health`,
   `/gpu` (NVML only, no PyTorch), `/shutdown`, the job system and the `environment_check` job.
 - `tests/` - pytest suite; runs on CPU, without PyTorch, on Windows and Linux.
+- `requirements-pip.lock` - pip itself, pinned with hashes; installed first.
 - `requirements.lock` - server and test dependencies, pinned with hashes.
 - `requirements-torch.lock` - PyTorch with CUDA for Windows, pinned with hashes.
 

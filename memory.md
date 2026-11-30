@@ -1,22 +1,23 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-30, la închiderea Pasului 2.
+Ultima actualizare: 2026-11-30, la închiderea Pasului 3.
 
 ## Unde suntem
 
-**Pașii 0, 1 și 2 sunt terminați.** Aplicația are acum fereastra principală cu meniu lateral,
-navigare pe roluri, pagina Users, setări cu limbă și temă, blocare la inactivitate. Paginile
-Projects, Dataset, Training, Inspection și History există, dar sunt goale: le umple fiecare
-pas următor. Urmează Pasul 3, care pornește când utilizatorul spune „fă pasul 3” (protocolul
-este în skill-ul `pas`, specificația în `docs/plan.md`).
+**Pașii 0, 1, 2 și 3 sunt terminați.** Aplicația are acum și serverul ML: un proces Python
+local pe care îl pornește doar când este nevoie de el și îl oprește după o perioadă fără
+activitate. Dashboard-ul arată starea lui și poate verifica placa grafică și PyTorch. Paginile
+Projects, Dataset, Training, Inspection și History sunt încă goale. Urmează Pasul 4, care
+pornește când utilizatorul spune „fă pasul 4” (protocolul este în skill-ul `pas`, specificația
+în `docs/plan.md`).
 
 | Pas | Conținut | Stare |
 |---|---|---|
 | 0 | Fundație: structură, reguli, plan, skill-uri, diagramă, review cod existent | gata |
 | 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
-| 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | în lucru (branch `pas-3-server-python`) |
+| 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
 | 5 | Modulul de evaluare a datasetului | neînceput |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
@@ -24,47 +25,150 @@ este în skill-ul `pas`, specificația în `docs/plan.md`).
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
 
-## Pasul 3 — în lucru: unde am rămas (2026-11-30)
+## Ce s-a făcut la Pasul 3
 
-Branch `pas-3-server-python`, împins pe GitHub, **neadus în `master`**. Sesiunea s-a oprit la
-limita de utilizare, după review-ul independent și după reparațiile lui din cod.
+Branch `pas-3-server-python`, adus în `master`. Lucrat într-o sesiune pornită direct pe
+calculatorul utilizatorului (Windows), deci și verificat acolo.
 
-Făcut și verificat pe Windows:
+- **Contractul** — `docs/api.md`, scris primul: cum este pornit procesul, token-ul, portul,
+  regulile comune cererilor, codurile de eroare, endpoint-urile, joburile, limitele cunoscute
+  și forma endpoint-urilor pentru pașii 5–8.
+- **Serverul Python** — `ml/licenta_ml/server` (FastAPI + uvicorn, doar pe `127.0.0.1`):
+  `GET /health`, `GET /gpu` (prin NVML, fără PyTorch și fără context CUDA), `POST /shutdown`,
+  sistemul de joburi (unul singur activ, progres, anulare, ultimele 20 păstrate) și primul tip
+  de job, `environment_check` (PyTorch instalat? poate folosi placa?). Fiecare cerere trece
+  printr-un filtru: token comparat în timp constant, antetul `Host`, limita de mărime. Erorile
+  au mereu același corp și nu repetă ce a primit serverul. `paths.py` validează căile relative
+  la rădăcina de date (nefolosit încă de un endpoint; va păzi toate căile de la Pasul 5).
+- **Pornirea și oprirea procesului** — `Licenta.Core/Ml`. `MlServerHost` ține ciclul de viață:
+  oprit implicit; pornit la prima cerere (cererile simultane așteaptă aceeași pornire); ținut
+  pornit cât există un „motiv” (`IMlServerLease`); oprit după `Ml:IdleShutdownMinutes` fără
+  motive; repornit la cădere doar dacă cineva are nevoie de el; cel mult 3 eșecuri în 5 minute,
+  apoi stare de eroare; oprit la ieșirea din aplicație. `ProcessMlServerLauncher` pornește
+  efectiv procesul: token nou de 256 de biți la fiecare proces, dat prin variabilă de mediu;
+  portul îl alege serverul și îl scrie pe ieșirea standard; pe Windows procesul este într-un
+  Job Object, iar serverul se oprește și singur când i se închide intrarea standard.
+- **Clientul** — `MlHttpChannel` (singurul loc care trimite HTTP: token, limite de timp și de
+  mărime, erori → `MlServerException`) și `MlClient` (o metodă per endpoint; `RunJobAsync`
+  pornește un job și îl urmărește până la capăt).
+- **Interfața** — Dashboard: starea serverului și butonul „Verifică mediul ML” (pornește
+  serverul, citește placa, rulează `environment_check`, cu progres și anulare). Deschiderea
+  Dashboard-ului nu pornește serverul. Paginile Training și Inspection îl pornesc din timp, în
+  fundal. 32 de texte noi, în engleză și română.
+- **Instalare** — `ml/setup.ps1` creează `ml\.venv` și instalează totul cu verificare prin
+  hash, din trei fișiere: `requirements-pip.lock`, `requirements.lock`,
+  `requirements-torch.lock` (PyTorch 2.15.0 cu CUDA 13.2).
+- **Configurare** — `appsettings.json` are secțiunile `Ml` (`IdleShutdownMinutes`,
+  `StartupTimeoutSeconds`, `ServerDirectory`) și `Storage` (`DataRoot`), validate la pornire.
+- **Teste** — C#: 1108 în total (646 la sfârșitul Pasului 2), din care 4 pornesc serverul
+  Python real. Python: 217 (securitate, `/health` și `/gpu`, joburi, căi, setări, procesul
+  real pornit ca de aplicație).
 
-- `docs/api.md` (contractul), serverul Python `ml/licenta_ml/server` (token, antet `Host`,
-  limită de corp, `/health`, `/gpu` prin NVML, `/shutdown`, joburi, `environment_check`),
-  `ml/setup.ps1` rulat complet (PyTorch 2.15.0+cu132, `cuda available: True`).
-- `Licenta.Core/Ml` (`MlServerHost`, `ProcessMlServerLauncher`, `MlHttpChannel`, `MlClient`),
-  Dashboard cu „Verifică mediul ML”, pornire din timp pe Training și Inspection.
-- Teste: C# 1024 trec, 53 sărite (doar cele SQL, pentru că `LICENTA_TEST_SQL` nu era setat),
-  inclusiv 4 care pornesc serverul Python real (`LICENTA_TEST_ML`); Python 212 trec, 5 sărite
-  (4 de legături simbolice, fără drept pe acest cont; una care cere lipsa PyTorch).
-- Aplicația pornită pe baza de probă `LicentaVerify`: fără proces Python după login; verificarea
-  arată RTX 4060 și PyTorch; după un minut de inactivitate procesul dispare și VRAM-ul revine;
-  închiderea forțată și cea normală nu lasă procese; cădere cu și fără „motiv”; anulare; română;
-  mesajul pentru mediu neinstalat.
-- Măsurat: pornire la cald 0,6–0,7 s (la rece, după repornirea calculatorului: nemăsurat);
-  doar serverul circa 47–84 MB RAM, 0 VRAM; cu PyTorch încărcat circa 550 MB RAM, 0 VRAM; cu
-  context CUDA circa 680–780 MB RAM și circa 100 MiB VRAM.
-- Review independent: nimic critic. Reparat: conexiunile fără cerere completă sunt închise după
-  5 s și orice cerere refuzată își pierde conexiunea; un job care nu mai poate fi urmărit este
-  anulat; liniile de log venite de la server sunt limitate; testul Python instabil.
+Cum s-a lucrat: contractul, toată partea C# din `Licenta.Core/Ml`, Dashboard-ul și testele de
+integrare au fost scrise de sesiunea principală; un subagent Opus a scris serverul Python și
+testele lui; un subagent Opus testele ciclului de viață (cu verificare prin mutații: 21 de
+stricări intenționate ale codului, toate prinse de un test); un subagent Sonnet restul testelor
+unitare C#, în worktree-uri separate; la final, un review independent făcut de alt subagent
+Opus. Tot codul subagenților a fost citit de sesiunea principală.
 
-**Rămas de făcut pentru închiderea pasului:**
+### Abateri de la plan, trecute și în `docs/plan.md`
 
-1. `docs/api.md`: secțiune „Limite cunoscute” (un alt utilizator local poate ține serverul
-   ocupat deschizând mereu conexiuni noi; clientul nu autentifică serverul), erorile `400` /
-   `503` text simplu date de uvicorn înaintea filtrului, exemplele cu `cu132` / `13.2`,
-   precizarea că lansatorul mediului virtual păstrează token-ul în mediul lui.
-2. `docs/plan.md`, Pasul 4: rădăcina de date din `%ProgramData%` poate fi creată și scrisă de
-   orice cont Windows; trebuie creată cu drepturi restrânse și verificat proprietarul
-   (constatare medie a review-ului, de rezolvat înainte de primul fișier scris acolo).
-3. `ml/setup.ps1`: actualizarea `pip` nu este verificată prin hash (singura descărcare așa).
-4. Rulat toată suita și cu `LICENTA_TEST_SQL` (LocalDB), apoi din nou testele Python.
-5. Restul acestui fișier (decizii, „Ce urmează: Pasul 4”), apoi `master` adus la zi și push.
-6. Curățenie: baza de probă `LicentaVerify` de pe `localhost\SQLEXPRESS`, fișierul
-   `Licenta\bin\Debug\net10.0-windows\appsettings.Local.json` (arată spre un folder gol),
-   worktree-urile din `.claude/worktrees` și branch-urile locale `worktree-agent-*`.
+- Codul Python stă într-un singur pachet, `ml/licenta_ml/`, nu direct în `ml/server/`,
+  `ml/models/` etc.: nume ca `server` sau `models` la nivelul de sus s-ar fi ciocnit cu alte
+  pachete.
+- Portul îl alege serverul, nu aplicația. Dacă aplicația ar alege dinainte un port liber, alt
+  proces l-ar putea ocupa până pornește serverul și ar primi token-ul la prima cerere.
+- Butonul „Verifică mediul ML” rulează și jobul `environment_check`, nu doar `/gpu`: placa
+  văzută de NVML nu înseamnă că PyTorch o poate folosi.
+
+### Verificat la Pasul 3 (pe Windows, 2026-11-30)
+
+- Build al soluției: 0 erori, 0 avertismente.
+- Teste C#: 1108 trec, 0 sărite, rulate cu `LICENTA_TEST_SQL` (LocalDB) și `LICENTA_TEST_ML`
+  setate. Teste Python: 212 trec, 5 sărite (4 cer dreptul de a crea legături simbolice, pe
+  care contul nu îl are; cazul echivalent cu joncțiuni rulează și trece; una cere lipsa
+  PyTorch). Suita Python a fost repetată de peste 25 de ori.
+- Dependențe: `pip-audit` pe cele trei fișiere de versiuni și `dotnet list package
+  --vulnerable` pe cele trei proiecte, fără nicio vulnerabilitate cunoscută.
+- `ml\setup.ps1` pe Windows PowerShell 5.1, complet: Python 3.12 ales (3.15, implicit pe
+  calculator, este sărit corect), `torch 2.15.0+cu132 cuda available: True`. Instalarea de la
+  zero a durat circa 150 s.
+- Aplicația pornită pe o bază de probă (`LicentaVerify`, ștearsă la final), condusă prin UI
+  Automation:
+
+| Verificare | Rezultat |
+|---|---|
+| După login | Niciun proces Python; Dashboard: „ML server: Stopped”, „Not checked yet.” |
+| „Verifică mediul ML” | Starting… după 0,2 s, Running după 0,9 s, gata în 4,5–6 s. Afișează „NVIDIA GeForce RTX 4060 Laptop GPU”, memoria video liberă, driver 617.42, CUDA 13.4 și „PyTorch 2.15.0+cu132 can use the graphics card (CUDA 13.2).” |
+| Oprire după inactivitate | Cu `IdleShutdownMinutes` = 1: după un minut starea trece prin Stopping… în Stopped, cele două procese Python dispar, VRAM-ul revine (983 → 888 MiB; înainte de pornire 879) |
+| Pornire din timp | Clic pe Training: procesul apare imediat, fără PyTorch încărcat; Dashboard-ul arată Running |
+| Cădere fără „motiv” | Interpretorul oprit forțat: stare Stopped, fără repornire, fără mesaj de eroare |
+| Cădere în timpul verificării | Serverul este repornit (există un motiv); verificarea se termină cu „Operația a eșuat. Detaliile sunt în log.” |
+| Închidere forțată a aplicației | `Stop-Process -Force` în timpul unui job: procesele Python dispar în 0,1 s |
+| Închidere normală (X) | Serverul primește `/shutdown`, iese cu codul 0; nu rămâne niciun proces |
+| Anulare | Cancel în timpul „Loading PyTorch…”: fără mesaj de eroare, placa rămâne afișată |
+| Română | Toate textele noi apar în română; data în formatul românesc |
+| Mediu neinstalat | Cu `ServerDirectory` spre un folder gol: stare Error și „The ML environment is not installed. Run ml\setup.ps1, then try again.”; la fel după deschiderea paginii Training |
+
+### Măsurători (pe calculatorul utilizatorului)
+
+| Stare a procesului | RAM (working set) | VRAM în plus |
+|---|---|---|
+| Doar serverul (fără PyTorch) | 47 MB după încărcare, 79–84 MB după primele cereri; lansatorul mediului virtual încă 4 MB | 0 |
+| PyTorch încărcat, fără context CUDA | circa 550 MB | 0 |
+| Context CUDA creat | 680–780 MB | circa 100 MiB |
+
+Timp de pornire până la primul răspuns: 0,6–1,0 s la cald; 1,3 s cu toate fișierele `.pyc`
+șterse. Pornirea la rece (după repornirea calculatorului) nu a fost măsurată. Încărcarea
+PyTorch durează circa 1,6 s; oprirea, 0,2–0,4 s.
+
+### Ce a găsit review-ul independent și ce s-a făcut
+
+Review-ul a atacat serverul real (socketuri brute, antete malformate, corpuri pe bucăți,
+joncțiuni reale pentru `paths.py`), a pornit de 55 de ori lansatorul C# cu anulări la momente
+aleatoare și a verificat apartenența proceselor la Job Object. Nimic critic sau grav. Fiecare
+constatare a fost verificată înainte de reparație.
+
+| Constatare | Rezolvare |
+|---|---|
+| **Medie.** Un alt cont de pe calculator putea bloca serverul fără token: 64 de conexiuni deschise și lăsate fără cerere nu expirau niciodată, iar aplicația primea doar `503` | O conexiune fără antet complet este închisă după 5 s (`protocol.py`), iar orice cerere refuzată își pierde conexiunea. Două teste pe serverul real, care pică fără reparație. Rămâne o limită, scrisă în `docs/api.md`: cine deschide mereu conexiuni noi poate ține serverul ocupat |
+| **Medie, pentru Pasul 4.** Rădăcina de date implicită, `%ProgramData%\Licenta\data`, poate fi creată și scrisă de orice cont Windows | Nimic nu scrie încă acolo. Trecută ca cerință în `docs/plan.md` la Pasul 4 și ca întrebare pentru utilizator, mai jos |
+| Un job rămânea activ pe server dacă interogarea lui eșua (și serverul putea fi oprit de temporizator cu jobul în lucru) | `RunJobAsync` anulează jobul și în acest caz; două teste |
+| Cereri fără token puteau umple logul aplicației (fiecare produce linii în ieșirea serverului) | Cel mult 200 de linii pe minut de la server ajung în log; restul sunt numărate și raportate o dată |
+| Testul Python care pica rar (`test_streamed_oversize_body_on_real_server`) | Cauza: Windows aruncă răspunsul `413` necitit când serverul închide conexiunea cât clientul încă trimite. Testul acceptă acum și acest caz și verifică în plus că nu s-a creat niciun job |
+| Actualizarea `pip` din `setup.ps1` nu era verificată prin hash | `requirements-pip.lock`, cu hash-urile publicate pe PyPI |
+| Nepotriviri între `docs/api.md` și cod (răspunsurile date de uvicorn înaintea filtrului, exemplele de versiuni, token-ul rămas în mediul lansatorului) | Documentul corectat |
+| Testul de integrare presupunea că fiecare proces primește alt port | Verifică acum că token-ul diferă și că token-ul vechi este refuzat de procesul nou |
+
+Găsite înainte de review, de subagentul de teste unitare, și reparate: starea unui job citită
+dintr-un număr putea da o stare nedefinită, tratată ca „neterminat” la nesfârșit; un răspuns
+200 care nu era JSON era acceptat; un caracter NUL în `Storage:DataRoot` tăia calea; o
+anulare sosită în timpul cererii de pornire a unui job lăsa jobul activ pe server.
+Găsit de subagentul Python la măsurători: procesul ieșea cu eroare de acces la memorie la
+fiecare oprire cu urmărirea intrării standard pornită; reparat, cu test.
+
+Corecțiile de după review nu au mai trecut printr-un al doilea review independent; sunt
+acoperite de testele noi, iar aplicația a fost pornită din nou după ele (login, verificare,
+oprire după inactivitate, închidere).
+
+### Rămas de verificat sau de știut
+
+- Pornirea la rece a serverului (imediat după repornirea calculatorului) nu a fost măsurată.
+- Suita Python nu a rulat pe Linux la acest pas (acolo ar rula și cele 4 teste cu legături
+  simbolice). `ml/setup.ps1` nu a fost încercat cu PowerShell 7 și nici cu Python 3.13.
+- `requirements-torch.lock` este doar pentru Windows. În mediul cloud serverul și testele
+  merg fără PyTorch (`environment_check` raportează atunci „neinstalat”).
+- `Ml:ServerDirectory` din `appsettings.json` este `../../../../ml`: potrivit pentru rularea
+  din folderul de build. La Pasul 9 (instalare) se schimbă pentru așezarea finală.
+- NumPy nu este instalat; PyTorch dă un avertisment la încărcare, ascuns în `environment_check`.
+  Va fi adăugat când un pas are nevoie de el (5 sau 6).
+- Limitele scrise în `docs/api.md`, „Limite cunoscute”: disponibilitatea față de alt cont
+  local; clientul nu verifică identitatea serverului dincolo de portul citit de la procesul
+  copil.
+- Un worktree al unui subagent a rămas în `.claude/worktrees/agent-a273a184f57f657a8` (era
+  blocat de sesiune la curățenie), cu branch-ul local `worktree-agent-a273a184f57f657a8`.
+  Conținutul lui este deja în `master`; se poate șterge cu `git worktree remove -f -f` și
+  `git branch -D`. Folderul este ignorat de git.
 
 ## Ce s-a făcut la Pasul 2
 
@@ -355,6 +459,13 @@ Toate sunt închise, cu o precizare la a cincea:
 | Deblocarea este un login nou pentru același cont | Parola o verifică tot baza de date, cu aceleași limite de încercări |
 | Câmpurile de parolă sunt `PasswordBox`-ul standard din WPF, nu cel din WPF-UI | Nu ține parola într-o proprietate legată și nu o arată prin UI Automation |
 | Un set de servicii (scope) per fereastră | Nimic dintr-o autentificare nu rămâne pentru următoarea |
+| Tot codul Python într-un singur pachet, `licenta_ml` | Nume ca `server` sau `models` la nivelul de sus se pot ciocni cu alte pachete |
+| Portul serverului ML îl alege serverul și îl anunță pe ieșirea standard | Un port ales dinainte de aplicație poate fi ocupat de alt proces, care ar primi token-ul |
+| Token nou la fiecare proces al serverului, dat prin variabilă de mediu | Linia de comandă a unui proces poate fi citită de alte conturi |
+| Serverul moare odată cu aplicația prin trei căi: oprire normală, intrarea standard închisă, Job Object | Niciuna singură nu acoperă toate felurile în care poate dispărea aplicația |
+| Joburile rulează pe un fir din procesul serverului, unul singur activ | Modelul de inspecție va sta în același proces; tot VRAM-ul se eliberează doar la oprirea procesului |
+| `MlServerHost` este singleton și trăiește peste autentificări | Procesul ține de aplicație, nu de utilizatorul autentificat |
+| Dependențele Python sunt instalate doar cu verificare prin hash | Cerința de securitate a proiectului |
 | Testele de integrare pe Windows rulează pe LocalDB | SQL Server Express acceptă implicit doar autentificare Windows; LocalDB acceptă și conturi SQL și nu cere drepturi de administrator |
 
 ## Cerințe ale utilizatorului de ținut minte
@@ -381,6 +492,18 @@ Toate sunt închise, cu o precizare la a cincea:
   în lista de Remote Control, dar calculatorul nu îl oferă sesiunilor cloud (cauză
   nedeterminată). Verificările de pe Windows se fac într-o sesiune pornită direct pe acel
   calculator, în folderul repo-ului.
+- Mediul Python este în `ml\.venv` (ignorat de git), creat cu `ml\setup.ps1`. Testele C# care
+  pornesc serverul real cer `LICENTA_TEST_ML` (calea folderului `ml`).
+- Verificarea serverului ML în aplicație: în `appsettings.Local.json` de lângă executabil se
+  pune `Ml:IdleShutdownMinutes` = 1, ca oprirea să poată fi așteptată. Procesele serverului se
+  găsesc cu `Get-CimInstance Win32_Process -Filter "Name = 'python.exe'"` și linia de comandă
+  care conține `licenta_ml.server`; sunt două (lansatorul mediului virtual și interpretorul).
+- Generarea unui fișier de versiuni cu `pip-compile --generate-hashes` pentru PyTorch descarcă
+  toate variantele pachetului: circa 21 GB în `%LOCALAPPDATA%\pip-tools\Cache`, care trebuie
+  șters după aceea.
+- Scripturile trimise ca text către Git Bash din unealta sesiunii pierd o bară inversă din
+  două și se strică la apostrofuri; fișierele cu astfel de conținut se scriu direct, nu prin
+  heredoc.
 - Într-o sesiune locală pe Windows, ștergerea unei baze de date și push-ul pot fi blocate de
   verificarea de siguranță a sesiunii până când utilizatorul le cere explicit în conversație;
   după cererea lui au trecut amândouă. Verificările de interfață se pot automatiza cu UI
@@ -402,22 +525,26 @@ Toate sunt închise, cu o precizare la a cincea:
 
 - Cele două conversații din claude.ai menționate de utilizator nu pot fi citite din sesiunea
   de cod; dacă au decizii importante, trebuie lipite aici.
+- **Datele (poze, modele) sunt ale unui singur cont Windows sau comune mai multor conturi de
+  pe același calculator?** De răspuns înainte de Pasul 4. Un singur cont: rădăcina de date se
+  mută implicit în `%LOCALAPPDATA%`, unde doar acel cont are acces. Mai multe conturi: rămâne
+  în `%ProgramData%`, dar drepturile trebuie date unui grup, la instalare, de un administrator.
 - **Parolă de schimbat la primul login?** Acum, parola pusă de un Admin la crearea contului
   sau la resetare rămâne valabilă până o schimbă utilizatorul din Settings. Se poate adăuga
   obligația de a o schimba la prima autentificare (o coloană în `Users`, o migrare nouă și un
   ecran). Nu era în planul Pasului 2; de decis de utilizator.
 
-## Ce urmează: Pasul 3
+## Ce urmează: Pasul 4
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 3”. Pe 2026-11-30, înainte de
-începerea pasului, utilizatorul a ales ca serverul să pornească la cerere, nu odată cu
-aplicația; specificația a fost rescrisă în acest sens. De ținut cont din Pasul 2:
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 4”. De ținut cont din Pasul 3:
 
-- Serviciile se înregistrează în `App.BuildHost`; hostul este pornit în `StartAsync` și oprit
-  în `OnExit`, deci `MlServerHost` poate fi un serviciu găzduit (`IHostedService`).
-- Starea serverului și a GPU-ului se afișează în Dashboard: `DashboardViewModel` și
-  `Views/DashboardPage.xaml` au acum doar mesajul de bun venit și un text provizoriu
-  (`Dashboard_Status`).
+- **Întâi drepturile pe rădăcina de date** (constatarea review-ului, descrisă în plan la
+  Pasul 4) și răspunsul utilizatorului la întrebarea de mai sus despre conturile Windows.
+- `StorageOptions.ResolveDataRoot()` dă rădăcina; serverul ML primește aceeași valoare.
+- Pasul 4 nu are nevoie de serverul ML: imaginile sunt prelucrate de aplicație.
+- O pagină care va avea nevoie de server îl cere prin `IMlClient`; cine ține un job sau o
+  sesiune de inspecție ia un `IMlServerLease` și îl eliberează la final. Pornirea din timp:
+  `IMlServerHost.Prestart()` în `OnNavigatedToAsync`.
 - Orice text nou intră în ambele fișiere de resurse; testele din `Ui/ResourceFilesTests.cs`
   pică altfel.
 - O inspecție live care rulează mult timp fără tastatură și mouse ar bloca aplicația după
