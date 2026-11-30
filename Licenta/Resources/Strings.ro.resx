@@ -801,4 +801,391 @@
   <data name="Dataset_Detail_Defect" xml:space="preserve">
     <value>{0} · {1} · {2}</value>
   </data>
+  <data name="Dataset_Tab_Editor" xml:space="preserve">
+    <value>Marcare defecte</value>
+  </data>
+  <data name="Dataset_Tab_Evaluation" xml:space="preserve">
+    <value>Evaluare</value>
+  </data>
+  <data name="Dataset_Filter_Finding" xml:space="preserve">
+    <value>Din evaluare</value>
+  </data>
+  <data name="Eval_Explanation" xml:space="preserve">
+    <value>Verifică dacă pozele sunt destule și destul de bune pentru antrenare și spune ce lipsește.</value>
+  </data>
+  <data name="Eval_Run" xml:space="preserve">
+    <value>Evaluează datasetul</value>
+  </data>
+  <data name="Eval_Cancel" xml:space="preserve">
+    <value>Oprește</value>
+  </data>
+  <data name="Eval_History" xml:space="preserve">
+    <value>Evaluarea afișată</value>
+  </data>
+  <data name="Eval_History_Name" xml:space="preserve">
+    <value>Evaluări păstrate</value>
+  </data>
+  <data name="Eval_NoReport" xml:space="preserve">
+    <value>Proiectul nu a fost evaluat încă.</value>
+  </data>
+  <data name="Eval_Groups_Title" xml:space="preserve">
+    <value>Scoruri pe grupe</value>
+  </data>
+  <data name="Eval_Groups_Name" xml:space="preserve">
+    <value>Scoruri pe grupe de verificări</value>
+  </data>
+  <data name="Eval_Findings_Title" xml:space="preserve">
+    <value>Constatări și recomandări</value>
+  </data>
+  <data name="Eval_Findings_None" xml:space="preserve">
+    <value>Nimic de semnalat: toate verificările au trecut.</value>
+  </data>
+  <data name="Eval_Findings_Name" xml:space="preserve">
+    <value>Constatările evaluării</value>
+  </data>
+  <data name="Eval_Estimate_Title" xml:space="preserve">
+    <value>Estimare (model simplificat)</value>
+  </data>
+  <data name="Eval_Estimate_Name" xml:space="preserve">
+    <value>Punctele estimării</value>
+  </data>
+  <data name="Eval_Estimate_Note" xml:space="preserve">
+    <value>Cât de bine se deosebesc defectele de pozele OK, măsurat prin validare încrucișată doar pe pozele de antrenare. Nu este acuratețea modelului final; aceea se măsoară pe setul de test, după antrenare.</value>
+  </data>
+  <data name="Eval_Progress_Name" xml:space="preserve">
+    <value>Progresul evaluării</value>
+  </data>
+  <data name="Projects_Thresholds_Title" xml:space="preserve">
+    <value>Cerințe pentru dataset</value>
+  </data>
+  <data name="Projects_Thresholds_Explanation" xml:space="preserve">
+    <value>Ce trebuie să conțină datasetul înainte de antrenare. Schimbarea lor face ca evaluările anterioare să fie depășite.</value>
+  </data>
+  <data name="Projects_Thresholds_MinOk" xml:space="preserve">
+    <value>Minimum de poze OK</value>
+  </data>
+  <data name="Projects_Thresholds_MinPerType" xml:space="preserve">
+    <value>Minimum de poze pe tip de defect</value>
+  </data>
+  <data name="Projects_Thresholds_Target" xml:space="preserve">
+    <value>Ținta de acuratețe (%)</value>
+  </data>
+  <data name="Projects_Thresholds_TargetInfo" xml:space="preserve">
+    <value>Setul de test trebuie să aibă 3 / (1 − țintă) poze ca să poată susține ținta: 300 pentru 99%.</value>
+  </data>
+  <data name="Projects_Err_InvalidThresholds" xml:space="preserve">
+    <value>Cerințele pentru dataset nu sunt valide. Poze OK: cel puțin {0}; poze pe tip de defect: cel puțin {1}; niciuna peste {2}; ținta de acuratețe între {3} și {4}%.</value>
+  </data>
+  <data name="Eval_Stage_Preparing" xml:space="preserve">
+    <value>Se citește datasetul…</value>
+  </data>
+  <data name="Eval_Stage_StartingServer" xml:space="preserve">
+    <value>Se pornește serverul ML…</value>
+  </data>
+  <data name="Eval_Stage_ReadingImages" xml:space="preserve">
+    <value>Se citesc pozele…</value>
+  </data>
+  <data name="Eval_Stage_Checking" xml:space="preserve">
+    <value>Se verifică numărul și calitatea…</value>
+  </data>
+  <data name="Eval_Stage_LoadingModel" xml:space="preserve">
+    <value>Se încarcă modelul…</value>
+  </data>
+  <data name="Eval_Stage_ExtractingFeatures" xml:space="preserve">
+    <value>Se analizează pozele…</value>
+  </data>
+  <data name="Eval_Stage_CheckingDiversity" xml:space="preserve">
+    <value>Se verifică diversitatea…</value>
+  </data>
+  <data name="Eval_Stage_Estimating" xml:space="preserve">
+    <value>Se estimează câte poze sunt necesare…</value>
+  </data>
+  <data name="Eval_Stage_Saving" xml:space="preserve">
+    <value>Se salvează raportul…</value>
+  </data>
+  <data name="Eval_Verdict_Red" xml:space="preserve">
+    <value>Roșu: nu este gata de antrenare</value>
+  </data>
+  <data name="Eval_Verdict_Yellow" xml:space="preserve">
+    <value>Galben: utilizabil, cu avertismente</value>
+  </data>
+  <data name="Eval_Verdict_Green" xml:space="preserve">
+    <value>Verde: gata de antrenare</value>
+  </data>
+  <data name="Eval_Score" xml:space="preserve">
+    <value>{0} / 100</value>
+  </data>
+  <data name="Eval_State_Current" xml:space="preserve">
+    <value>Datasetul nu s-a schimbat de atunci.</value>
+  </data>
+  <data name="Eval_State_Outdated" xml:space="preserve">
+    <value>Datasetul s-a schimbat de atunci: evaluează din nou.</value>
+  </data>
+  <data name="Eval_ReportHeader" xml:space="preserve">
+    <value>Evaluat la {0} de {1}, {2} poze.</value>
+  </data>
+  <data name="Eval_History_Item" xml:space="preserve">
+    <value>{0} · {1} / 100 · {2} · {3}</value>
+  </data>
+  <data name="Eval_Readiness_NotEvaluated" xml:space="preserve">
+    <value>Antrenarea este blocată: datasetul nu a fost evaluat.</value>
+  </data>
+  <data name="Eval_Readiness_Outdated" xml:space="preserve">
+    <value>Antrenarea este blocată: datasetul s-a schimbat după ultima evaluare. Evaluează-l din nou.</value>
+  </data>
+  <data name="Eval_Readiness_Blocked" xml:space="preserve">
+    <value>Antrenarea este blocată: ultima evaluare este roșie. Rezolvă erorile de mai jos, apoi evaluează din nou.</value>
+  </data>
+  <data name="Eval_Readiness_AllowedWithWarnings" xml:space="preserve">
+    <value>Antrenarea este permisă, cu avertismente. Ele se înregistrează la pornirea antrenării.</value>
+  </data>
+  <data name="Eval_Readiness_Ready" xml:space="preserve">
+    <value>Antrenarea este permisă.</value>
+  </data>
+  <data name="Eval_Group_Quantity" xml:space="preserve">
+    <value>Cantitate</value>
+  </data>
+  <data name="Eval_Group_Quality" xml:space="preserve">
+    <value>Calitate</value>
+  </data>
+  <data name="Eval_Group_Diversity" xml:space="preserve">
+    <value>Diversitate</value>
+  </data>
+  <data name="Eval_Group_Estimate" xml:space="preserve">
+    <value>Estimare</value>
+  </data>
+  <data name="Eval_Group_Score" xml:space="preserve">
+    <value>{0}: {1} / 100</value>
+  </data>
+  <data name="Eval_Group_NotRun" xml:space="preserve">
+    <value>{0}: nu a rulat ({1})</value>
+  </data>
+  <data name="Eval_Skip_Torch" xml:space="preserve">
+    <value>PyTorch nu este instalat</value>
+  </data>
+  <data name="Eval_Skip_Backbone" xml:space="preserve">
+    <value>lipsesc ponderile modelului</value>
+  </data>
+  <data name="Eval_Skip_NotEnoughData" xml:space="preserve">
+    <value>prea puține poze</value>
+  </data>
+  <data name="Eval_Severity_Error" xml:space="preserve">
+    <value>Eroare</value>
+  </data>
+  <data name="Eval_Severity_Warning" xml:space="preserve">
+    <value>Avertisment</value>
+  </data>
+  <data name="Eval_Severity_Info" xml:space="preserve">
+    <value>Notă</value>
+  </data>
+  <data name="Eval_Msg_Done" xml:space="preserve">
+    <value>Evaluare terminată: {0} / 100. {1}.</value>
+  </data>
+  <data name="Eval_Msg_Cancelled" xml:space="preserve">
+    <value>Evaluarea a fost oprită. Nu s-a salvat nimic.</value>
+  </data>
+  <data name="Eval_Err_DatasetChanged" xml:space="preserve">
+    <value>Datasetul s-a schimbat în timpul evaluării, deci rezultatul nu a fost salvat. Evaluează din nou.</value>
+  </data>
+  <data name="Eval_Err_TooManyImages" xml:space="preserve">
+    <value>Proiectul are peste {0} poze; o evaluare nu poate cuprinde atâtea.</value>
+  </data>
+  <data name="Eval_Err_Failed" xml:space="preserve">
+    <value>Evaluarea a eșuat. Detaliile sunt în log.</value>
+  </data>
+  <data name="Eval_Err_ReportUnreadable" xml:space="preserve">
+    <value>Raportul păstrat al acestei evaluări nu poate fi citit.</value>
+  </data>
+  <data name="Eval_ShowImages" xml:space="preserve">
+    <value>Arată pozele ({0})</value>
+  </data>
+  <data name="Eval_ShowImagesPartial" xml:space="preserve">
+    <value>Arată pozele (primele {0} din {1})</value>
+  </data>
+  <data name="Eval_Estimate_Point" xml:space="preserve">
+    <value>{0} poze OK: {1}%</value>
+  </data>
+  <data name="Eval_Estimate_Target" xml:space="preserve">
+    <value>Țintă: {0}%</value>
+  </data>
+  <data name="Eval_UnknownType" xml:space="preserve">
+    <value>tipul {0}</value>
+  </data>
+  <data name="Eval_F_unknown" xml:space="preserve">
+    <value>Altă constatare ({0}).</value>
+  </data>
+  <data name="Eval_F_too_few_ok_images" xml:space="preserve">
+    <value>Prea puține poze OK: {0} din {1}.</value>
+  </data>
+  <data name="Eval_A_too_few_ok_images" xml:space="preserve">
+    <value>Mai adaugă aproximativ {0} poze OK.</value>
+  </data>
+  <data name="Eval_F_no_defect_types" xml:space="preserve">
+    <value>Proiectul nu are niciun tip de defect activ.</value>
+  </data>
+  <data name="Eval_A_no_defect_types" xml:space="preserve">
+    <value>Definește tipurile de defecte în pagina Proiecte, apoi adaugă poze cu fiecare și marchează defectele.</value>
+  </data>
+  <data name="Eval_F_too_few_defect_images" xml:space="preserve">
+    <value>Prea puține poze cu defectul „{0}”: {1} din {2}.</value>
+  </data>
+  <data name="Eval_A_too_few_defect_images" xml:space="preserve">
+    <value>Mai adaugă aproximativ {0} poze cu defectul „{1}” și marchează-l pe fiecare.</value>
+  </data>
+  <data name="Eval_F_no_ok_in_test" xml:space="preserve">
+    <value>Setul de test nu are nicio poză OK.</value>
+  </data>
+  <data name="Eval_A_no_ok_in_test" xml:space="preserve">
+    <value>Mai adaugă poze OK: aproximativ {0}% dintre ele ajung în setul de test.</value>
+  </data>
+  <data name="Eval_F_no_defect_in_test" xml:space="preserve">
+    <value>Setul de test nu are nicio poză cu defect.</value>
+  </data>
+  <data name="Eval_A_no_defect_in_test" xml:space="preserve">
+    <value>Mai adaugă poze cu defecte: aproximativ {0}% dintre ele ajung în setul de test.</value>
+  </data>
+  <data name="Eval_F_defect_type_not_in_test" xml:space="preserve">
+    <value>Defectul „{0}” nu apare în setul de test.</value>
+  </data>
+  <data name="Eval_A_defect_type_not_in_test" xml:space="preserve">
+    <value>Mai adaugă poze cu acest defect; fără poze de test, detectarea lui nu poate fi măsurată.</value>
+  </data>
+  <data name="Eval_F_test_set_too_small" xml:space="preserve">
+    <value>Setul de test are {0} poze; ținta proiectului cere {1}.</value>
+  </data>
+  <data name="Eval_A_test_set_too_small" xml:space="preserve">
+    <value>Cu setul de test actual se poate susține o acuratețe de cel mult {0}%. Pentru țintă, mai adaugă aproximativ {1} poze în total.</value>
+  </data>
+  <data name="Eval_F_unannotated_defect_images" xml:space="preserve">
+    <value>{0} poze cu eticheta „defect” nu au nimic marcat.</value>
+  </data>
+  <data name="Eval_A_unannotated_defect_images" xml:space="preserve">
+    <value>Marchează defectul cu Brush pe fiecare sau schimbă-le eticheta în OK.</value>
+  </data>
+  <data name="Eval_F_defect_type_imbalance" xml:space="preserve">
+    <value>Tipurile de defecte sunt dezechilibrate: „{0}” are {1} poze, „{2}” are {3}.</value>
+  </data>
+  <data name="Eval_A_defect_type_imbalance" xml:space="preserve">
+    <value>Adaugă poze cu tipurile de defecte mai rare.</value>
+  </data>
+  <data name="Eval_F_unreadable_image" xml:space="preserve">
+    <value>{0} poze nu pot fi citite din folderul de date.</value>
+  </data>
+  <data name="Eval_A_unreadable_image" xml:space="preserve">
+    <value>Șterge-le și importă din nou fișierele originale.</value>
+  </data>
+  <data name="Eval_F_unreadable_mask" xml:space="preserve">
+    <value>Masca a {0} poze nu poate fi citită.</value>
+  </data>
+  <data name="Eval_A_unreadable_mask" xml:space="preserve">
+    <value>Deschide-le pe rând și marchează din nou defectul.</value>
+  </data>
+  <data name="Eval_F_blurry_images" xml:space="preserve">
+    <value>{0} poze sunt neclare față de restul.</value>
+  </data>
+  <data name="Eval_A_blurry_images" xml:space="preserve">
+    <value>Verifică focalizarea și înlocuiește-le cu poze clare.</value>
+  </data>
+  <data name="Eval_F_underexposed_images" xml:space="preserve">
+    <value>{0} poze sunt mult mai întunecate decât restul.</value>
+  </data>
+  <data name="Eval_A_underexposed_images" xml:space="preserve">
+    <value>Verifică iluminarea și expunerea; înlocuiește-le dacă se pierd detalii.</value>
+  </data>
+  <data name="Eval_F_overexposed_images" xml:space="preserve">
+    <value>{0} poze sunt mult mai luminoase decât restul.</value>
+  </data>
+  <data name="Eval_A_overexposed_images" xml:space="preserve">
+    <value>Verifică iluminarea și expunerea; înlocuiește-le dacă se pierd detalii.</value>
+  </data>
+  <data name="Eval_F_low_resolution" xml:space="preserve">
+    <value>{0} poze au o rezoluție foarte mică.</value>
+  </data>
+  <data name="Eval_A_low_resolution" xml:space="preserve">
+    <value>Folosește poze cu cel puțin 512 pixeli pe latura mare a zonei inspectate.</value>
+  </data>
+  <data name="Eval_F_inconsistent_resolution" xml:space="preserve">
+    <value>{0} poze au altă mărime decât majoritatea ({1} mărimi în proiect).</value>
+  </data>
+  <data name="Eval_A_inconsistent_resolution" xml:space="preserve">
+    <value>Dacă se poate, fă toate pozele cu aceeași cameră și aceleași setări.</value>
+  </data>
+  <data name="Eval_F_near_duplicates" xml:space="preserve">
+    <value>{0} poze sunt aproape identice cu o alta.</value>
+  </data>
+  <data name="Eval_A_near_duplicates" xml:space="preserve">
+    <value>Nu aduc informație: șterge copiile și adaugă poze diferite.</value>
+  </data>
+  <data name="Eval_F_train_test_leak" xml:space="preserve">
+    <value>{0} poze de antrenare sunt aproape identice cu o poză de test.</value>
+  </data>
+  <data name="Eval_A_train_test_leak" xml:space="preserve">
+    <value>Șterge aceste poze de antrenare; altfel acuratețea măsurată ar ieși prea optimistă.</value>
+  </data>
+  <data name="Eval_F_empty_mask" xml:space="preserve">
+    <value>{0} măști nu au nimic marcat.</value>
+  </data>
+  <data name="Eval_A_empty_mask" xml:space="preserve">
+    <value>Deschide fiecare poză și marchează defectul sau schimbă-i eticheta în OK.</value>
+  </data>
+  <data name="Eval_F_tiny_mask" xml:space="preserve">
+    <value>{0} măști marchează mai puțin de 16 pixeli.</value>
+  </data>
+  <data name="Eval_A_tiny_mask" xml:space="preserve">
+    <value>Verifică dacă tot defectul este marcat. Un defect atât de mic poate dispărea la 512×512: ia în calcul o zonă de interes.</value>
+  </data>
+  <data name="Eval_F_large_mask" xml:space="preserve">
+    <value>{0} măști acoperă peste 60% din poză.</value>
+  </data>
+  <data name="Eval_A_large_mask" xml:space="preserve">
+    <value>Marchează doar defectul, nu toată piesa.</value>
+  </data>
+  <data name="Eval_F_unknown_mask_class" xml:space="preserve">
+    <value>{0} măști folosesc un tip de defect care nu este activ.</value>
+  </data>
+  <data name="Eval_A_unknown_mask_class" xml:space="preserve">
+    <value>Reactivează tipul de defect în pagina Proiecte sau marchează din nou pozele.</value>
+  </data>
+  <data name="Eval_F_low_diversity" xml:space="preserve">
+    <value>{0}% din pozele OK de antrenare sunt aproape la fel cu o alta.</value>
+  </data>
+  <data name="Eval_A_low_diversity" xml:space="preserve">
+    <value>Adaugă poze care diferă: alte piese, poziții și iluminări care apar cu adevărat pe linie.</value>
+  </data>
+  <data name="Eval_F_unusual_images" xml:space="preserve">
+    <value>{0} poze OK arată foarte diferit de toate celelalte.</value>
+  </data>
+  <data name="Eval_A_unusual_images" xml:space="preserve">
+    <value>Verifică dacă arată produsul corect și au eticheta corectă.</value>
+  </data>
+  <data name="Eval_F_test_differs_from_train" xml:space="preserve">
+    <value>Pozele de test diferă de cele de antrenare (de {0} ori mai departe decât de obicei).</value>
+  </data>
+  <data name="Eval_A_test_differs_from_train" xml:space="preserve">
+    <value>Importă amestecat pozele făcute în aceleași condiții, nu în loturi separate.</value>
+  </data>
+  <data name="Eval_F_estimate_below_target" xml:space="preserve">
+    <value>Separarea estimată, {0}%, este sub ținta de {1}%.</value>
+  </data>
+  <data name="Eval_A_estimate_improving_known" xml:space="preserve">
+    <value>Estimarea crește cu numărul de poze: cu aproximativ {0} poze OK în plus ținta ar trebui atinsă.</value>
+  </data>
+  <data name="Eval_A_estimate_improving_unknown" xml:space="preserve">
+    <value>Estimarea crește cu numărul de poze, dar ar fi nevoie de mult mai multe decât are proiectul. Verifică întâi calitatea pozelor și a marcajelor.</value>
+  </data>
+  <data name="Eval_A_estimate_flat" xml:space="preserve">
+    <value>Mai multe poze de același fel probabil nu ajută. Verifică iluminarea, claritatea și dacă defectele se văd la 512×512.</value>
+  </data>
+  <data name="Eval_F_weak_separation" xml:space="preserve">
+    <value>Defectele abia se deosebesc de pozele OK (estimare {0}%).</value>
+  </data>
+  <data name="Eval_A_weak_separation" xml:space="preserve">
+    <value>Verifică etichetele și dacă defectele se văd în copia de lucru; ia în calcul o zonă de interes.</value>
+  </data>
+  <data name="Eval_F_ml_environment_incomplete" xml:space="preserve">
+    <value>Unele verificări nu au rulat: mediul ML este incomplet.</value>
+  </data>
+  <data name="Eval_A_ml_environment_incomplete" xml:space="preserve">
+    <value>Rulează ml\setup.ps1, apoi evaluează din nou.</value>
+  </data>
 </root>

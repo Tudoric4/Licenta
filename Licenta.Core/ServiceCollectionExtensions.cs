@@ -2,6 +2,7 @@ using Licenta.Core.App;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
+using Licenta.Core.Evaluation;
 using Licenta.Core.Ml;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
@@ -62,7 +63,8 @@ public static class ServiceCollectionExtensions
     /// touched on disk here: the data root is created and checked when
     /// <see cref="IDataRootGuard.EnsureReady"/> is first called, which the application does at
     /// start-up. The caller must configure <see cref="StorageOptions"/>, register logging and call
-    /// <see cref="AddLicentaCore"/>.
+    /// <see cref="AddLicentaCore"/> and <see cref="AddLicentaMl"/> (the dataset evaluation runs on
+    /// the ML server).
     /// </summary>
     public static IServiceCollection AddLicentaDataset(this IServiceCollection services)
     {
@@ -76,6 +78,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IProjectStore, ProjectStore>();
         services.TryAddSingleton<IProjectService, ProjectService>();
         services.TryAddSingleton<IDatasetService, DatasetService>();
+        services.TryAddSingleton<IDatasetEvaluationService, DatasetEvaluationService>();
 
         return services;
     }

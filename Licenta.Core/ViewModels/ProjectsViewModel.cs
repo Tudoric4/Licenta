@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
+using Licenta.Core.Evaluation;
 using Licenta.Core.Logging;
 using Licenta.Core.Storage;
 using Licenta.Core.Ui;
@@ -200,11 +201,13 @@ public sealed class DefectTypeItemViewModel : ObservableObject
 public sealed partial class ProjectsViewModel : DatasetPageViewModel
 {
     private readonly IProjectService _projects;
+    private readonly IDatasetEvaluationService _evaluation;
     private readonly IDialogService _dialogs;
     private readonly ProjectSelection _selection;
 
     public ProjectsViewModel(
         IProjectService projects,
+        IDatasetEvaluationService evaluation,
         IDialogService dialogs,
         ISessionGuard guard,
         ProjectSelection selection,
@@ -214,6 +217,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         : base(localizer, guard, scope, logger)
     {
         _projects = projects ?? throw new ArgumentNullException(nameof(projects));
+        _evaluation = evaluation ?? throw new ArgumentNullException(nameof(evaluation));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _selection = selection ?? throw new ArgumentNullException(nameof(selection));
 
@@ -223,6 +227,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         NewTypeName = string.Empty;
         TypeName = string.Empty;
         ResetRoiFields(null);
+        ResetThresholdFields(QualityThresholds.Default);
     }
 
     public override AppPage Page => AppPage.Projects;
@@ -292,6 +297,18 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
     [ObservableProperty]
     public partial double RoiHeight { get; set; }
 
+    // What the project asks of its dataset before training (shown only while editing).
+
+    [ObservableProperty]
+    public partial int FormMinOkImages { get; set; }
+
+    [ObservableProperty]
+    public partial int FormMinPerDefectType { get; set; }
+
+    /// <summary>The target accuracy in percent, with one decimal (99.0).</summary>
+    [ObservableProperty]
+    public partial double FormTargetAccuracy { get; set; }
+
     // ----- defect types -----
 
     [ObservableProperty]
@@ -332,6 +349,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         FormDescription = string.Empty;
         FormTestPercent = DatasetRules.DefaultTestPercent;
         ResetRoiFields(null);
+        ResetThresholdFields(QualityThresholds.Default);
         CanEditRoi = false;
         IsFormOpen = true;
     }
@@ -350,6 +368,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         FormDescription = target.Project.Description ?? string.Empty;
         FormTestPercent = target.Project.TestPercent;
         ResetRoiFields(target.Project.Roi);
+        ResetThresholdFields(target.Project.Thresholds);
         CanEditRoi = target.Project.Counts.Images == 0 && !target.Project.IsArchived;
         IsFormOpen = true;
     }
@@ -402,6 +421,23 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
             }
         }
 
+        QualityThresholds? thresholds = null;
+        if (EditTarget is not null)
+        {
+            thresholds = ReadThresholdFields();
+            if (thresholds is null)
+            {
+                ErrorMessage = Localizer.Format(
+                    TextKeys.ProjectsErrorInvalidThresholds,
+                    DatasetRules.MinOkImagesLowest,
+                    DatasetRules.MinImagesPerDefectTypeLowest,
+                    DatasetRules.ThresholdImagesHighest,
+                    DatasetRules.MinTargetAccuracyPermille / 10d,
+                    DatasetRules.MaxTargetAccuracyPermille / 10d);
+                return;
+            }
+        }
+
         ErrorMessage = null;
         var target = EditTarget;
         var testPercent = FormTestPercent;
@@ -431,6 +467,11 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
                         ErrorMessage = Localizer[TextKeys.ProjectsErrorRoiLocked];
                         return;
                     }
+                }
+
+                if (status == DatasetStatus.Done && thresholds is not null && thresholds != target.Project.Thresholds)
+                {
+                    status = await _evaluation.SetThresholdsAsync(target.ProjectId, thresholds, token);
                 }
             }
 
@@ -585,6 +626,28 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         RoiTop = ToPercent(region.Y);
         RoiWidth = ToPercent(region.Width);
         RoiHeight = ToPercent(region.Height);
+    }
+
+    private void ResetThresholdFields(QualityThresholds thresholds)
+    {
+        FormMinOkImages = thresholds.MinOkImages;
+        FormMinPerDefectType = thresholds.MinImagesPerDefectType;
+        FormTargetAccuracy = thresholds.TargetAccuracyPermille / 10d;
+    }
+
+    /// <summary>The thresholds typed in the form, or null when they are outside the allowed ranges.</summary>
+    private QualityThresholds? ReadThresholdFields()
+    {
+        if (!double.IsFinite(FormTargetAccuracy) || FormTargetAccuracy is < 0 or > 100)
+        {
+            return null;
+        }
+
+        var thresholds = new QualityThresholds(
+            FormMinOkImages,
+            FormMinPerDefectType,
+            (int)Math.Round(FormTargetAccuracy * 10, MidpointRounding.AwayFromZero));
+        return DatasetRules.IsValid(thresholds) ? thresholds : null;
     }
 
     /// <summary>The region typed in the form, or null when the numbers do not describe a valid one.</summary>

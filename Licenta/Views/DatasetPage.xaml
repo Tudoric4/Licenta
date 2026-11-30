@@ -149,8 +149,10 @@
             </ListBox>
         </Grid>
 
-        <!-- Brush editor -->
-        <Grid Grid.Row="4" Grid.Column="1" Margin="16,0,0,0">
+        <!-- Brush editor and evaluation report, one tab each -->
+        <TabControl x:Name="WorkTabs" Grid.Row="4" Grid.Column="1" Margin="16,0,0,0">
+            <TabItem x:Name="EditorTab" Header="{loc:Loc Dataset_Tab_Editor}">
+        <Grid Margin="0,8,0,0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -218,6 +220,139 @@
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </Grid>
+            </TabItem>
+
+            <TabItem x:Name="EvaluationTab" Header="{loc:Loc Dataset_Tab_Evaluation}">
+                <ScrollViewer x:Name="EvaluationScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              Margin="0,8,0,0" Padding="0,0,12,0">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc Eval_Explanation}" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <WrapPanel Margin="0,8,0,0">
+                            <ui:Button x:Name="EvaluateButton" Content="{loc:Loc Eval_Run}" Appearance="Primary"
+                                       Icon="{ui:SymbolIcon ClipboardTaskListLtr24}" Margin="0,0,8,4"
+                                       Command="{Binding EvaluateCommand}" />
+                            <ui:Button x:Name="CancelEvaluationButton" Content="{loc:Loc Eval_Cancel}" Margin="0,0,8,4"
+                                       Command="{Binding CancelEvaluationCommand}"
+                                       Visibility="{Binding IsEvaluating, Converter={StaticResource BooleanToVisibility}}" />
+                        </WrapPanel>
+                        <StackPanel Margin="0,4,0,0" Visibility="{Binding IsEvaluating, Converter={StaticResource BooleanToVisibility}}">
+                            <ProgressBar x:Name="EvaluationProgressBar" Minimum="0" Maximum="1"
+                                         AutomationProperties.Name="{loc:Loc Eval_Progress_Name}"
+                                         Value="{Binding EvaluationProgressValue, Mode=OneWay}"
+                                         IsIndeterminate="{Binding IsEvaluationIndeterminate, Mode=OneWay}" />
+                            <TextBlock x:Name="EvaluationStageText" Margin="0,4,0,0" Text="{Binding EvaluationStageText, Mode=OneWay}" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="ReadinessText" Text="{Binding ReadinessText, Mode=OneWay}" TextWrapping="Wrap"
+                                   FontWeight="SemiBold" Margin="0,12,0,0" />
+
+                        <StackPanel Margin="0,12,0,0" Visibility="{Binding HasReport, Converter={StaticResource BooleanToVisibility}}">
+                            <TextBlock Text="{loc:Loc Eval_History}" Margin="0,0,0,4" />
+                            <ComboBox x:Name="EvaluationHistoryInput" HorizontalAlignment="Left" MinWidth="320"
+                                      AutomationProperties.Name="{loc:Loc Eval_History_Name}"
+                                      ItemsSource="{Binding EvaluationHistory}" DisplayMemberPath="Text"
+                                      IsEnabled="{Binding CanSelectProject, Mode=OneWay}"
+                                      SelectedItem="{Binding SelectedEvaluation, Mode=TwoWay}" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="NoReportText" Text="{loc:Loc Eval_NoReport}" Margin="0,12,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Visibility="{Binding HasReport, Converter={StaticResource InverseBooleanToVisibility}}" />
+
+                        <StackPanel Margin="0,12,0,0" Visibility="{Binding HasReport, Converter={StaticResource BooleanToVisibility}}">
+                            <Border x:Name="VerdictBanner" CornerRadius="6" Padding="16,10">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="#FF0F7B0F" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ReportVerdict}" Value="Red">
+                                                <Setter Property="Background" Value="#FFC42B1C" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ReportVerdict}" Value="Yellow">
+                                                <Setter Property="Background" Value="#FF9D5D00" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <StackPanel>
+                                    <TextBlock x:Name="ReportScoreText" Text="{Binding ReportScoreText, Mode=OneWay}" FontSize="28"
+                                               FontWeight="SemiBold" Foreground="White" />
+                                    <TextBlock x:Name="ReportVerdictText" Text="{Binding ReportVerdictText, Mode=OneWay}" FontSize="16"
+                                               TextWrapping="Wrap" Foreground="White" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="ReportHeaderText" Text="{Binding ReportHeaderText, Mode=OneWay}" TextWrapping="Wrap"
+                                       Margin="0,8,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                            <TextBlock Text="{loc:Loc Eval_Groups_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,4" />
+                            <ItemsControl x:Name="GroupLinesList" ItemsSource="{Binding GroupLines}" IsTabStop="False"
+                                          AutomationProperties.Name="{loc:Loc Eval_Groups_Name}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <TextBlock Text="{loc:Loc Eval_Findings_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,4" />
+                            <TextBlock x:Name="NoFindingsText" Text="{loc:Loc Eval_Findings_None}" TextWrapping="Wrap"
+                                       Visibility="{Binding ShowNoFindings, Converter={StaticResource BooleanToVisibility}}" />
+                            <ItemsControl x:Name="FindingsList" ItemsSource="{Binding Findings}" IsTabStop="False"
+                                          AutomationProperties.Name="{loc:Loc Eval_Findings_Name}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderThickness="4,0,0,0" Padding="10,6" Margin="0,4" CornerRadius="2"
+                                                Background="{DynamicResource ControlFillColorDefaultBrush}">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="#FF0067C0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Severity}" Value="Error">
+                                                            <Setter Property="BorderBrush" Value="#FFC42B1C" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Severity}" Value="Warning">
+                                                            <Setter Property="BorderBrush" Value="#FFC98A00" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding SeverityText, Mode=OneWay}" FontSize="12"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock Text="{Binding Title, Mode=OneWay}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Advice, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                           Visibility="{Binding HasAdvice, Converter={StaticResource BooleanToVisibility}}" />
+                                                <ui:Button Content="{Binding ImagesText, Mode=OneWay}" Margin="0,6,0,0"
+                                                           Icon="{ui:SymbolIcon ImageSearch24}"
+                                                           Visibility="{Binding HasImages, Converter={StaticResource BooleanToVisibility}}"
+                                                           Command="{Binding DataContext.ShowFindingImagesCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                           CommandParameter="{Binding}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <StackPanel Visibility="{Binding HasEstimate, Converter={StaticResource BooleanToVisibility}}">
+                                <TextBlock Text="{loc:Loc Eval_Estimate_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,4" />
+                                <ItemsControl x:Name="EstimateLinesList" ItemsSource="{Binding EstimateLines}" IsTabStop="False"
+                                              AutomationProperties.Name="{loc:Loc Eval_Estimate_Name}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock x:Name="EstimateTargetText" Text="{Binding EstimateTargetText, Mode=OneWay}" Margin="0,2,0,0" />
+                                <TextBlock Text="{loc:Loc Eval_Estimate_Note}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
 
         <!-- Camera -->
         <ui:Card x:Name="CameraCard" Grid.Row="4" Grid.Column="2" Width="340" Margin="16,0,0,0" VerticalAlignment="Top"

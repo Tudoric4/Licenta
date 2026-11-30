@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
+using Licenta.Core.Evaluation;
 using Licenta.Core.Logging;
 using Licenta.Core.Storage;
 using Licenta.Core.Ui;
@@ -20,6 +21,9 @@ public enum ImageFilter
 
     /// <summary>Labelled as defect but with nothing marked yet.</summary>
     NotAnnotated,
+
+    /// <summary>The images a finding of the evaluation is about (chosen in the Evaluation tab).</summary>
+    Finding,
 }
 
 /// <summary>One image in the list of the Dataset page.</summary>
@@ -94,6 +98,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     public DatasetViewModel(
         IProjectService projects,
         IDatasetService dataset,
+        IDatasetEvaluationService evaluation,
         ICameraService camera,
         IFilePicker files,
         IDialogService dialogs,
@@ -106,6 +111,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     {
         _projects = projects ?? throw new ArgumentNullException(nameof(projects));
         _dataset = dataset ?? throw new ArgumentNullException(nameof(dataset));
+        _evaluation = evaluation ?? throw new ArgumentNullException(nameof(evaluation));
         _camera = camera ?? throw new ArgumentNullException(nameof(camera));
         _files = files ?? throw new ArgumentNullException(nameof(files));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
@@ -123,6 +129,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             new(ImageFilter.Defect, Localizer[TextKeys.DatasetLabelDefect]),
             new(ImageFilter.Test, Localizer[TextKeys.DatasetSplitTest]),
             new(ImageFilter.NotAnnotated, Localizer[TextKeys.DatasetNotMarked]),
+            new(ImageFilter.Finding, Localizer[TextKeys.DatasetFilterFinding]),
         ];
         ImportLabel = ImageLabel.Ok;
         Filter = ImageFilter.All;
@@ -472,6 +479,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             _allImages.Remove(item);
             ApplyFilter(null);
             UpdateSummary();
+            MarkEvaluationOutdated();
             InfoMessage = Localizer.Format(TextKeys.DatasetMessageDeleted, item.Name);
         });
     }
@@ -484,6 +492,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         ImportFolderCommand.NotifyCanExecuteChanged();
         OpenCameraCommand.NotifyCanExecuteChanged();
         CaptureCommand.NotifyCanExecuteChanged();
+        EvaluateCommand.NotifyCanExecuteChanged();
         NotifyEditorCommands();
     }
 
@@ -496,6 +505,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         Filters[2].Name = Localizer[TextKeys.DatasetLabelDefect];
         Filters[3].Name = Localizer[TextKeys.DatasetSplitTest];
         Filters[4].Name = Localizer[TextKeys.DatasetNotMarked];
+        Filters[5].Name = Localizer[TextKeys.DatasetFilterFinding];
 
         foreach (var image in _allImages)
         {
@@ -503,6 +513,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         }
 
         UpdateSummary();
+        RefreshEvaluationTexts();
         OnPropertyChanged(nameof(LabelToggleText));
         OnPropertyChanged(nameof(EditorHint));
         ClearMessages();
@@ -515,6 +526,9 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             _importCancellation?.Cancel();
             _importCancellation?.Dispose();
             _importCancellation = null;
+
+            // The evaluation owns its source (a using in EvaluateAsync); here it is only asked to stop.
+            _evaluationCancellation?.Cancel();
             if (Mask is { } mask)
             {
                 mask.Changed -= OnMaskChanged;
@@ -533,12 +547,13 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         base.Dispose(disposing);
     }
 
-    private static bool Matches(ImageItemViewModel item, ImageFilter filter) => filter switch
+    private bool Matches(ImageItemViewModel item, ImageFilter filter) => filter switch
     {
         ImageFilter.Ok => !item.IsDefect,
         ImageFilter.Defect => item.IsDefect,
         ImageFilter.Test => item.IsTest,
         ImageFilter.NotAnnotated => item.IsDefect && !item.IsAnnotated,
+        ImageFilter.Finding => _findingImageIds.Contains(item.ImageId),
         _ => true,
     };
 
@@ -620,6 +635,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         if (result.Imported > 0 && SelectedProject is { } project)
         {
             await LoadImagesAsync(project, token);
+            MarkEvaluationOutdated();
         }
 
         if (result.Status != DatasetStatus.Done)
@@ -729,6 +745,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             DefectTypes.Clear();
             ActiveType = null;
             UpdateSummary();
+            ClearEvaluation();
         }
 
         OnBusyChanged();
@@ -745,10 +762,13 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         // Read before the list is emptied: the bound control clears its selection at that moment.
         var activeId = ActiveType?.DefectTypeId;
         DefectTypes.Clear();
+        _typeNames.Clear();
         if (types.Status == DatasetStatus.Done)
         {
             foreach (var type in types.Types)
             {
+                // Inactive types too: an older evaluation may name them.
+                _typeNames[type.ClassIndex] = type.Name;
                 if (type.IsActive)
                 {
                     DefectTypes.Add(type);
@@ -758,6 +778,10 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
 
         ActiveType = DefectTypes.FirstOrDefault(t => t.DefectTypeId == activeId) ?? DefectTypes.FirstOrDefault();
         await LoadImagesAsync(project, token);
+        if (SelectedProject?.ProjectId == project.ProjectId)
+        {
+            await LoadEvaluationsAsync(project, token);
+        }
     }
 
     private async Task LoadImagesAsync(ProjectInfo project, CancellationToken token)
@@ -864,6 +888,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     private void RefreshAfterImageChange()
     {
         UpdateSummary();
+        MarkEvaluationOutdated();
         OnPropertyChanged(nameof(LabelToggleText));
         OnPropertyChanged(nameof(CanPaint));
         OnPropertyChanged(nameof(EditorHint));
@@ -1082,6 +1107,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         DefectTypes.Clear();
         ActiveType = null;
         UpdateSummary();
+        ClearEvaluation();
         OnBusyChanged();
         if (value is not null)
         {

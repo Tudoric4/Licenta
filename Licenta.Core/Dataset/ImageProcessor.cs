@@ -28,6 +28,13 @@ public enum ImageRejection
     NotStored,
 }
 
+/// <summary>
+/// How a picture was placed in its 512×512 working copy: the size, in pixels of the original, of
+/// the part that was used (the whole picture or the region of interest), and the rectangle of
+/// the working copy that holds it. The rest of the working copy is black.
+/// </summary>
+internal readonly record struct WorkLayout(int SourceWidth, int SourceHeight, int X, int Y, int Width, int Height);
+
 /// <summary>What import needs from a decoded file. Width and height are those of the upright picture.</summary>
 internal sealed record PreparedImage(ImageFormat Format, int Width, int Height, byte[] WorkPng, ulong PerceptualHash);
 
@@ -117,6 +124,23 @@ internal static class ImageProcessor
 
         prepared = new PreparedImage(format, uprightWidth, uprightHeight, png.ToArray(), PerceptualHash.Compute(work.GetPixelSpan(), Work, Work));
         return ImageRejection.None;
+    }
+
+    /// <summary>
+    /// Where a picture of the given upright size lies in its working copy: the same arithmetic
+    /// <see cref="TryPrepare"/> used when it built the copy.
+    /// </summary>
+    public static WorkLayout Layout(RegionOfInterest? roi, int uprightWidth, int uprightHeight)
+    {
+        var region = PixelRegion(roi, Math.Max(1, uprightWidth), Math.Max(1, uprightHeight));
+        var target = FitInside(region.Width, region.Height);
+        return new WorkLayout(
+            (int)region.Width,
+            (int)region.Height,
+            (int)target.Left,
+            (int)target.Top,
+            (int)target.Width,
+            (int)target.Height);
     }
 
     /// <summary>Encodes a camera frame (BGRA, 4 bytes per pixel, top row first) as PNG, which is then imported like a file.</summary>

@@ -206,4 +206,22 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 5020, Level = LogLevel.Warning, Message = "The camera could not be used ({Operation}).")]
     public static partial void CameraFailed(this ILogger logger, string operation, Exception? exception);
+
+    [LoggerMessage(EventId = 5030, Level = LogLevel.Information, Message = "Dataset of project {ProjectId} evaluated by user {ActorUserId}: score {Score}, verdict {Verdict}, {Errors} errors, {Warnings} warnings, {Images} images.")]
+    public static partial void EvaluationStored(this ILogger logger, int projectId, int actorUserId, int score, Licenta.Core.Evaluation.EvaluationVerdict verdict, int errors, int warnings, int images);
+
+    [LoggerMessage(EventId = 5031, Level = LogLevel.Warning, Message = "The evaluation of project {ProjectId} was not stored: {Reason}.")]
+    public static partial void EvaluationNotStored(this ILogger logger, int projectId, string reason);
+
+    [LoggerMessage(EventId = 5032, Level = LogLevel.Warning, Message = "The ML server returned an evaluation report for project {ProjectId} that does not match the contract.")]
+    public static partial void EvaluationReportInvalid(this ILogger logger, int projectId);
+
+    [LoggerMessage(EventId = 5033, Level = LogLevel.Warning, Message = "The evaluation job of project {ProjectId} ended in state {State} (error code {ErrorCode}).")]
+    public static partial void EvaluationJobNotSucceeded(this ILogger logger, int projectId, MlJobState state, string? errorCode);
+
+    [LoggerMessage(EventId = 5034, Level = LogLevel.Warning, Message = "The stored report of evaluation {EvaluationId} is not a valid report.")]
+    public static partial void EvaluationStoredReportInvalid(this ILogger logger, long evaluationId);
+
+    [LoggerMessage(EventId = 5035, Level = LogLevel.Warning, Message = "The dataset evaluation failed ({Kind}).")]
+    public static partial void EvaluationFailed(this ILogger logger, MlErrorKind kind, Exception exception);
 }

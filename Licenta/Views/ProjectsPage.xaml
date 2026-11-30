@@ -172,6 +172,21 @@
                             <ui:TextBox x:Name="RoiHeightInput" Grid.Row="3" Grid.Column="2" MaxLength="6" Text="{Binding RoiHeight, UpdateSourceTrigger=LostFocus}" />
                         </Grid>
                     </StackPanel>
+
+                    <TextBlock Text="{loc:Loc Projects_Thresholds_Title}" Style="{StaticResource FieldLabelStyle}" FontWeight="SemiBold" />
+                    <TextBlock Text="{loc:Loc Projects_Thresholds_Explanation}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{loc:Loc Projects_Thresholds_MinOk}" Margin="0,8,0,4" />
+                    <ui:TextBox x:Name="MinOkImagesInput" MaxLength="6" Width="120" HorizontalAlignment="Left"
+                                Text="{Binding FormMinOkImages, UpdateSourceTrigger=LostFocus}" />
+                    <TextBlock Text="{loc:Loc Projects_Thresholds_MinPerType}" Margin="0,8,0,4" />
+                    <ui:TextBox x:Name="MinPerDefectTypeInput" MaxLength="6" Width="120" HorizontalAlignment="Left"
+                                Text="{Binding FormMinPerDefectType, UpdateSourceTrigger=LostFocus}" />
+                    <TextBlock Text="{loc:Loc Projects_Thresholds_Target}" Margin="0,8,0,4" />
+                    <ui:TextBox x:Name="TargetAccuracyInput" MaxLength="5" Width="120" HorizontalAlignment="Left"
+                                Text="{Binding FormTargetAccuracy, UpdateSourceTrigger=LostFocus}" />
+                    <TextBlock Text="{loc:Loc Projects_Thresholds_TargetInfo}" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">

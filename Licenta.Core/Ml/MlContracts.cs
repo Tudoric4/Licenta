@@ -19,6 +19,17 @@ public static class MlApi
     public const string StageCheckingCuda = "checking_cuda";
     public const string StageTestingGpu = "testing_gpu";
 
+    /// <summary>The job of step 5: evaluates the dataset of a project (docs/evaluare-dataset.md).</summary>
+    public const string DatasetEvaluationJob = "dataset_evaluation";
+
+    /// <summary>Stages reported by the <see cref="DatasetEvaluationJob"/> job.</summary>
+    public const string StageReadingImages = "reading_images";
+    public const string StageChecking = "checking";
+    public const string StageLoadingModel = "loading_model";
+    public const string StageExtractingFeatures = "extracting_features";
+    public const string StageCheckingDiversity = "checking_diversity";
+    public const string StageEstimating = "estimating";
+
     /// <summary>A job id is 32 lower-case hexadecimal digits; anything else never reaches a URL.</summary>
     public static bool IsValidJobId(string? id)
     {

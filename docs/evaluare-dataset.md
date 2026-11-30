@@ -136,7 +136,7 @@ aleator, scor = cea mai mare distanță a unui petic față de bancă).
 
 | Cod | Gravitate | Când | Valori |
 |---|---|---|---|
-| `estimate_below_target` | warning | AUROC la 100% din date < țintă | `current_permille`, `target_permille`, `trend` (0 = plat, 1 = crește), `ok_train_needed` (lipsește dacă nu se poate estima sau depășește de 20 de ori numărul actual) |
+| `estimate_below_target` | warning | AUROC la 100% din date < țintă | `current_permille`, `target_permille`, `trend` (0 = plat, 1 = crește), `ok_train_have` (pozele OK de antrenare ale proiectului), `ok_train_needed` (câte ar fi necesare, pe aceeași scară; lipsește dacă nu se poate estima sau depășește de 20 de ori numărul actual) |
 | `weak_separation` | warning | AUROC la 100% < 0,70: defectele abia se deosebesc de pozele OK | `current_permille` |
 
 **Ce este și ce nu este acest număr.** Este o estimare a separabilității, făcută cu un model

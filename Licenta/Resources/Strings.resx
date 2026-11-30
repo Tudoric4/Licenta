@@ -801,4 +801,391 @@
   <data name="Dataset_Detail_Defect" xml:space="preserve">
     <value>{0} · {1} · {2}</value>
   </data>
+  <data name="Dataset_Tab_Editor" xml:space="preserve">
+    <value>Mark defects</value>
+  </data>
+  <data name="Dataset_Tab_Evaluation" xml:space="preserve">
+    <value>Evaluation</value>
+  </data>
+  <data name="Dataset_Filter_Finding" xml:space="preserve">
+    <value>From the evaluation</value>
+  </data>
+  <data name="Eval_Explanation" xml:space="preserve">
+    <value>Checks whether the pictures are enough and good enough for training, and says what is missing.</value>
+  </data>
+  <data name="Eval_Run" xml:space="preserve">
+    <value>Evaluate dataset</value>
+  </data>
+  <data name="Eval_Cancel" xml:space="preserve">
+    <value>Stop</value>
+  </data>
+  <data name="Eval_History" xml:space="preserve">
+    <value>Evaluation shown</value>
+  </data>
+  <data name="Eval_History_Name" xml:space="preserve">
+    <value>Stored evaluations</value>
+  </data>
+  <data name="Eval_NoReport" xml:space="preserve">
+    <value>This project has not been evaluated yet.</value>
+  </data>
+  <data name="Eval_Groups_Title" xml:space="preserve">
+    <value>Scores by group</value>
+  </data>
+  <data name="Eval_Groups_Name" xml:space="preserve">
+    <value>Scores by group of checks</value>
+  </data>
+  <data name="Eval_Findings_Title" xml:space="preserve">
+    <value>Findings and recommendations</value>
+  </data>
+  <data name="Eval_Findings_None" xml:space="preserve">
+    <value>Nothing to report: every check passed.</value>
+  </data>
+  <data name="Eval_Findings_Name" xml:space="preserve">
+    <value>Findings of the evaluation</value>
+  </data>
+  <data name="Eval_Estimate_Title" xml:space="preserve">
+    <value>Estimate (simplified model)</value>
+  </data>
+  <data name="Eval_Estimate_Name" xml:space="preserve">
+    <value>Points of the estimate</value>
+  </data>
+  <data name="Eval_Estimate_Note" xml:space="preserve">
+    <value>How well defects separate from OK pictures, measured by cross-validation on training pictures only. This is not the accuracy of the final model; that is measured on the test set, after training.</value>
+  </data>
+  <data name="Eval_Progress_Name" xml:space="preserve">
+    <value>Evaluation progress</value>
+  </data>
+  <data name="Projects_Thresholds_Title" xml:space="preserve">
+    <value>Dataset requirements</value>
+  </data>
+  <data name="Projects_Thresholds_Explanation" xml:space="preserve">
+    <value>What the dataset must contain before training. Changing these makes earlier evaluations outdated.</value>
+  </data>
+  <data name="Projects_Thresholds_MinOk" xml:space="preserve">
+    <value>Minimum OK pictures</value>
+  </data>
+  <data name="Projects_Thresholds_MinPerType" xml:space="preserve">
+    <value>Minimum pictures per defect type</value>
+  </data>
+  <data name="Projects_Thresholds_Target" xml:space="preserve">
+    <value>Target accuracy (%)</value>
+  </data>
+  <data name="Projects_Thresholds_TargetInfo" xml:space="preserve">
+    <value>The test set must hold 3 / (1 − target) pictures to support the target: 300 for 99%.</value>
+  </data>
+  <data name="Projects_Err_InvalidThresholds" xml:space="preserve">
+    <value>The dataset requirements are not valid. OK pictures: at least {0}; pictures per defect type: at least {1}; neither above {2}; target accuracy between {3} and {4}%.</value>
+  </data>
+  <data name="Eval_Stage_Preparing" xml:space="preserve">
+    <value>Reading the dataset…</value>
+  </data>
+  <data name="Eval_Stage_StartingServer" xml:space="preserve">
+    <value>Starting the ML server…</value>
+  </data>
+  <data name="Eval_Stage_ReadingImages" xml:space="preserve">
+    <value>Reading the pictures…</value>
+  </data>
+  <data name="Eval_Stage_Checking" xml:space="preserve">
+    <value>Checking quantity and quality…</value>
+  </data>
+  <data name="Eval_Stage_LoadingModel" xml:space="preserve">
+    <value>Loading the model…</value>
+  </data>
+  <data name="Eval_Stage_ExtractingFeatures" xml:space="preserve">
+    <value>Analysing the pictures…</value>
+  </data>
+  <data name="Eval_Stage_CheckingDiversity" xml:space="preserve">
+    <value>Checking diversity…</value>
+  </data>
+  <data name="Eval_Stage_Estimating" xml:space="preserve">
+    <value>Estimating how many pictures are needed…</value>
+  </data>
+  <data name="Eval_Stage_Saving" xml:space="preserve">
+    <value>Saving the report…</value>
+  </data>
+  <data name="Eval_Verdict_Red" xml:space="preserve">
+    <value>Red: not ready for training</value>
+  </data>
+  <data name="Eval_Verdict_Yellow" xml:space="preserve">
+    <value>Yellow: usable, with warnings</value>
+  </data>
+  <data name="Eval_Verdict_Green" xml:space="preserve">
+    <value>Green: ready for training</value>
+  </data>
+  <data name="Eval_Score" xml:space="preserve">
+    <value>{0} / 100</value>
+  </data>
+  <data name="Eval_State_Current" xml:space="preserve">
+    <value>The dataset has not changed since.</value>
+  </data>
+  <data name="Eval_State_Outdated" xml:space="preserve">
+    <value>The dataset has changed since: evaluate again.</value>
+  </data>
+  <data name="Eval_ReportHeader" xml:space="preserve">
+    <value>Evaluated on {0} by {1}, {2} pictures.</value>
+  </data>
+  <data name="Eval_History_Item" xml:space="preserve">
+    <value>{0} · {1} / 100 · {2} · {3}</value>
+  </data>
+  <data name="Eval_Readiness_NotEvaluated" xml:space="preserve">
+    <value>Training is blocked: the dataset has not been evaluated.</value>
+  </data>
+  <data name="Eval_Readiness_Outdated" xml:space="preserve">
+    <value>Training is blocked: the dataset changed after the last evaluation. Evaluate it again.</value>
+  </data>
+  <data name="Eval_Readiness_Blocked" xml:space="preserve">
+    <value>Training is blocked: the last evaluation is red. Fix the errors below, then evaluate again.</value>
+  </data>
+  <data name="Eval_Readiness_AllowedWithWarnings" xml:space="preserve">
+    <value>Training is allowed, with warnings. They are recorded when training starts.</value>
+  </data>
+  <data name="Eval_Readiness_Ready" xml:space="preserve">
+    <value>Training is allowed.</value>
+  </data>
+  <data name="Eval_Group_Quantity" xml:space="preserve">
+    <value>Quantity</value>
+  </data>
+  <data name="Eval_Group_Quality" xml:space="preserve">
+    <value>Quality</value>
+  </data>
+  <data name="Eval_Group_Diversity" xml:space="preserve">
+    <value>Diversity</value>
+  </data>
+  <data name="Eval_Group_Estimate" xml:space="preserve">
+    <value>Estimate</value>
+  </data>
+  <data name="Eval_Group_Score" xml:space="preserve">
+    <value>{0}: {1} / 100</value>
+  </data>
+  <data name="Eval_Group_NotRun" xml:space="preserve">
+    <value>{0}: not run ({1})</value>
+  </data>
+  <data name="Eval_Skip_Torch" xml:space="preserve">
+    <value>PyTorch is not installed</value>
+  </data>
+  <data name="Eval_Skip_Backbone" xml:space="preserve">
+    <value>the model weights are missing</value>
+  </data>
+  <data name="Eval_Skip_NotEnoughData" xml:space="preserve">
+    <value>too few pictures</value>
+  </data>
+  <data name="Eval_Severity_Error" xml:space="preserve">
+    <value>Error</value>
+  </data>
+  <data name="Eval_Severity_Warning" xml:space="preserve">
+    <value>Warning</value>
+  </data>
+  <data name="Eval_Severity_Info" xml:space="preserve">
+    <value>Note</value>
+  </data>
+  <data name="Eval_Msg_Done" xml:space="preserve">
+    <value>Evaluation finished: {0} / 100. {1}.</value>
+  </data>
+  <data name="Eval_Msg_Cancelled" xml:space="preserve">
+    <value>The evaluation was stopped. Nothing was saved.</value>
+  </data>
+  <data name="Eval_Err_DatasetChanged" xml:space="preserve">
+    <value>The dataset changed during the evaluation, so the result was not saved. Evaluate again.</value>
+  </data>
+  <data name="Eval_Err_TooManyImages" xml:space="preserve">
+    <value>The project has more than {0} pictures; one evaluation cannot cover that many.</value>
+  </data>
+  <data name="Eval_Err_Failed" xml:space="preserve">
+    <value>The evaluation failed. Details are in the log.</value>
+  </data>
+  <data name="Eval_Err_ReportUnreadable" xml:space="preserve">
+    <value>The stored report of this evaluation cannot be read.</value>
+  </data>
+  <data name="Eval_ShowImages" xml:space="preserve">
+    <value>Show pictures ({0})</value>
+  </data>
+  <data name="Eval_ShowImagesPartial" xml:space="preserve">
+    <value>Show pictures (first {0} of {1})</value>
+  </data>
+  <data name="Eval_Estimate_Point" xml:space="preserve">
+    <value>{0} OK pictures: {1}%</value>
+  </data>
+  <data name="Eval_Estimate_Target" xml:space="preserve">
+    <value>Target: {0}%</value>
+  </data>
+  <data name="Eval_UnknownType" xml:space="preserve">
+    <value>type {0}</value>
+  </data>
+  <data name="Eval_F_unknown" xml:space="preserve">
+    <value>Other finding ({0}).</value>
+  </data>
+  <data name="Eval_F_too_few_ok_images" xml:space="preserve">
+    <value>Too few OK pictures: {0} of {1}.</value>
+  </data>
+  <data name="Eval_A_too_few_ok_images" xml:space="preserve">
+    <value>Add about {0} more OK pictures.</value>
+  </data>
+  <data name="Eval_F_no_defect_types" xml:space="preserve">
+    <value>The project has no active defect type.</value>
+  </data>
+  <data name="Eval_A_no_defect_types" xml:space="preserve">
+    <value>Define the defect types on the Projects page, then add pictures of each and mark the defects.</value>
+  </data>
+  <data name="Eval_F_too_few_defect_images" xml:space="preserve">
+    <value>Too few pictures with the defect “{0}”: {1} of {2}.</value>
+  </data>
+  <data name="Eval_A_too_few_defect_images" xml:space="preserve">
+    <value>Add about {0} more pictures with the defect “{1}” and mark it on each.</value>
+  </data>
+  <data name="Eval_F_no_ok_in_test" xml:space="preserve">
+    <value>The test set has no OK picture.</value>
+  </data>
+  <data name="Eval_A_no_ok_in_test" xml:space="preserve">
+    <value>Add more OK pictures: about {0}% of them go to the test set.</value>
+  </data>
+  <data name="Eval_F_no_defect_in_test" xml:space="preserve">
+    <value>The test set has no picture with a defect.</value>
+  </data>
+  <data name="Eval_A_no_defect_in_test" xml:space="preserve">
+    <value>Add more pictures with defects: about {0}% of them go to the test set.</value>
+  </data>
+  <data name="Eval_F_defect_type_not_in_test" xml:space="preserve">
+    <value>The defect “{0}” does not appear in the test set.</value>
+  </data>
+  <data name="Eval_A_defect_type_not_in_test" xml:space="preserve">
+    <value>Add more pictures with this defect; without test pictures its detection cannot be measured.</value>
+  </data>
+  <data name="Eval_F_test_set_too_small" xml:space="preserve">
+    <value>The test set has {0} pictures; the project's target needs {1}.</value>
+  </data>
+  <data name="Eval_A_test_set_too_small" xml:space="preserve">
+    <value>With the current test set, an accuracy of at most {0}% can be claimed. To support the target, add about {1} more pictures in total.</value>
+  </data>
+  <data name="Eval_F_unannotated_defect_images" xml:space="preserve">
+    <value>{0} pictures labelled as defect have nothing marked.</value>
+  </data>
+  <data name="Eval_A_unannotated_defect_images" xml:space="preserve">
+    <value>Mark the defect with the Brush on each of them, or label them OK.</value>
+  </data>
+  <data name="Eval_F_defect_type_imbalance" xml:space="preserve">
+    <value>The defect types are unbalanced: “{0}” has {1} pictures, “{2}” has {3}.</value>
+  </data>
+  <data name="Eval_A_defect_type_imbalance" xml:space="preserve">
+    <value>Add pictures with the rarer defect types.</value>
+  </data>
+  <data name="Eval_F_unreadable_image" xml:space="preserve">
+    <value>{0} pictures cannot be read from the data folder.</value>
+  </data>
+  <data name="Eval_A_unreadable_image" xml:space="preserve">
+    <value>Delete them and import the original files again.</value>
+  </data>
+  <data name="Eval_F_unreadable_mask" xml:space="preserve">
+    <value>The mask of {0} pictures cannot be read.</value>
+  </data>
+  <data name="Eval_A_unreadable_mask" xml:space="preserve">
+    <value>Open each of them and mark the defect again.</value>
+  </data>
+  <data name="Eval_F_blurry_images" xml:space="preserve">
+    <value>{0} pictures are blurry compared with the rest.</value>
+  </data>
+  <data name="Eval_A_blurry_images" xml:space="preserve">
+    <value>Check the focus and replace them with sharp pictures.</value>
+  </data>
+  <data name="Eval_F_underexposed_images" xml:space="preserve">
+    <value>{0} pictures are much darker than the rest.</value>
+  </data>
+  <data name="Eval_A_underexposed_images" xml:space="preserve">
+    <value>Check the lighting and the exposure; replace them if details are lost.</value>
+  </data>
+  <data name="Eval_F_overexposed_images" xml:space="preserve">
+    <value>{0} pictures are much brighter than the rest.</value>
+  </data>
+  <data name="Eval_A_overexposed_images" xml:space="preserve">
+    <value>Check the lighting and the exposure; replace them if details are lost.</value>
+  </data>
+  <data name="Eval_F_low_resolution" xml:space="preserve">
+    <value>{0} pictures have a very low resolution.</value>
+  </data>
+  <data name="Eval_A_low_resolution" xml:space="preserve">
+    <value>Use pictures with at least 512 pixels on the long side of the inspected area.</value>
+  </data>
+  <data name="Eval_F_inconsistent_resolution" xml:space="preserve">
+    <value>{0} pictures have a different size than most ({1} sizes in the project).</value>
+  </data>
+  <data name="Eval_A_inconsistent_resolution" xml:space="preserve">
+    <value>If possible, take all pictures with the same camera and settings.</value>
+  </data>
+  <data name="Eval_F_near_duplicates" xml:space="preserve">
+    <value>{0} pictures are almost identical to another one.</value>
+  </data>
+  <data name="Eval_A_near_duplicates" xml:space="preserve">
+    <value>They add no information: delete the copies and add different pictures.</value>
+  </data>
+  <data name="Eval_F_train_test_leak" xml:space="preserve">
+    <value>{0} training pictures are almost identical to a test picture.</value>
+  </data>
+  <data name="Eval_A_train_test_leak" xml:space="preserve">
+    <value>Delete these training pictures; otherwise the measured accuracy would be too optimistic.</value>
+  </data>
+  <data name="Eval_F_empty_mask" xml:space="preserve">
+    <value>{0} masks have nothing marked.</value>
+  </data>
+  <data name="Eval_A_empty_mask" xml:space="preserve">
+    <value>Open each picture and mark the defect, or label it OK.</value>
+  </data>
+  <data name="Eval_F_tiny_mask" xml:space="preserve">
+    <value>{0} masks mark fewer than 16 pixels.</value>
+  </data>
+  <data name="Eval_A_tiny_mask" xml:space="preserve">
+    <value>Check that the whole defect is marked. A defect this small may vanish at 512×512: consider a region of interest.</value>
+  </data>
+  <data name="Eval_F_large_mask" xml:space="preserve">
+    <value>{0} masks cover more than 60% of the picture.</value>
+  </data>
+  <data name="Eval_A_large_mask" xml:space="preserve">
+    <value>Mark only the defect, not the whole part.</value>
+  </data>
+  <data name="Eval_F_unknown_mask_class" xml:space="preserve">
+    <value>{0} masks use a defect type that is not active.</value>
+  </data>
+  <data name="Eval_A_unknown_mask_class" xml:space="preserve">
+    <value>Reactivate the defect type on the Projects page or mark the pictures again.</value>
+  </data>
+  <data name="Eval_F_low_diversity" xml:space="preserve">
+    <value>{0}% of the OK training pictures are nearly the same as another one.</value>
+  </data>
+  <data name="Eval_A_low_diversity" xml:space="preserve">
+    <value>Add pictures that differ: other parts, positions and lighting that really occur on the line.</value>
+  </data>
+  <data name="Eval_F_unusual_images" xml:space="preserve">
+    <value>{0} OK pictures look very different from all the others.</value>
+  </data>
+  <data name="Eval_A_unusual_images" xml:space="preserve">
+    <value>Check that they show the right product and have the right label.</value>
+  </data>
+  <data name="Eval_F_test_differs_from_train" xml:space="preserve">
+    <value>The test pictures differ from the training pictures ({0} times farther than usual).</value>
+  </data>
+  <data name="Eval_A_test_differs_from_train" xml:space="preserve">
+    <value>Import pictures taken in the same conditions mixed together, not in separate batches.</value>
+  </data>
+  <data name="Eval_F_estimate_below_target" xml:space="preserve">
+    <value>The estimated separation, {0}%, is below the target of {1}%.</value>
+  </data>
+  <data name="Eval_A_estimate_improving_known" xml:space="preserve">
+    <value>The estimate improves with more pictures: about {0} more OK pictures should reach the target.</value>
+  </data>
+  <data name="Eval_A_estimate_improving_unknown" xml:space="preserve">
+    <value>The estimate improves with more pictures, but far more would be needed than the project has. Check the quality of the pictures and of the marking first.</value>
+  </data>
+  <data name="Eval_A_estimate_flat" xml:space="preserve">
+    <value>More pictures of the same kind are not expected to help. Check the lighting and the sharpness, and that defects are visible at 512×512.</value>
+  </data>
+  <data name="Eval_F_weak_separation" xml:space="preserve">
+    <value>Defects are barely distinguishable from OK pictures (estimate {0}%).</value>
+  </data>
+  <data name="Eval_A_weak_separation" xml:space="preserve">
+    <value>Check the labels and that the defects are visible in the working copy; consider a region of interest.</value>
+  </data>
+  <data name="Eval_F_ml_environment_incomplete" xml:space="preserve">
+    <value>Some checks did not run: the ML environment is incomplete.</value>
+  </data>
+  <data name="Eval_A_ml_environment_incomplete" xml:space="preserve">
+    <value>Run ml\setup.ps1, then evaluate again.</value>
+  </data>
 </root>
