@@ -27,8 +27,16 @@
     in CHECK constraints, that the verdict agrees with the numbers of errors and warnings, that
     the score respects the cap of its verdict and that the report is JSON of bounded size. The
     image counts of an evaluation are counted here, never received. A verdict that allows
-    training (yellow, green) is refused (5) while the database itself sees fewer OK images than
-    the project's MinOkImages.
+    training (yellow, green) is refused (5) while the database itself sees, under the project
+    lock, any of the following (each of them is an error of the contract, so the only consistent
+    verdict is red):
+    - fewer OK images than the project's MinOkImages;
+    - no active defect type;
+    - fewer images with a mask (a row in dbo.Annotations) than MinImagesPerDefectType: every
+      active type needs that many marked pictures, so fewer marked pictures in total can never
+      be enough;
+    - OK images, none of them in the test part;
+    - defect images, none of them in the test part.
 
     Dataset stamp (internal.ufn_DatasetStamp). SHA-256 over a canonical text: a version tag, the
     project id, the three thresholds, TestPercent, the region of interest, the defect types
@@ -476,8 +484,9 @@ BEGIN
         RETURN;
     END;
 
-    DECLARE @Status tinyint, @StillAdmin bit = 0, @Found bit = 0, @Archived bit, @MinOk int,
+    DECLARE @Status tinyint, @StillAdmin bit = 0, @Found bit = 0, @Archived bit, @MinOk int, @MinPerType int,
             @CurrentStamp binary(32), @Images int, @Ok int, @Defect int, @Test int,
+            @OkTest int, @DefectTest int, @Annotated int, @ActiveTypes int,
             @EvaluationId bigint = NULL;
 
     BEGIN TRY
@@ -486,7 +495,7 @@ BEGIN
         -- Lock order (header): the project row first, held to the end. Every procedure that
         -- changes the dataset takes this lock first, so from here to COMMIT the dataset cannot
         -- change: the stamp compared below is the stamp of the state the evaluation is stored for.
-        SELECT @Found = 1, @Archived = IsArchived, @MinOk = MinOkImages
+        SELECT @Found = 1, @Archived = IsArchived, @MinOk = MinOkImages, @MinPerType = MinImagesPerDefectType
         FROM dbo.Projects WITH (UPDLOCK, HOLDLOCK)
         WHERE ProjectId = @TargetId;
 
@@ -505,16 +514,32 @@ BEGIN
             SET @CurrentStamp = internal.ufn_DatasetStamp(@TargetId);
 
             SELECT @Images = CAST(COUNT(*) AS int),
-                   @Ok = CAST(ISNULL(SUM(CASE WHEN Label = 'ok' THEN 1 ELSE 0 END), 0) AS int),
-                   @Defect = CAST(ISNULL(SUM(CASE WHEN Label = 'defect' THEN 1 ELSE 0 END), 0) AS int),
-                   @Test = CAST(ISNULL(SUM(CASE WHEN Split = 'test' THEN 1 ELSE 0 END), 0) AS int)
-            FROM dbo.Images
-            WHERE ProjectId = @TargetId;
+                   @Ok = CAST(ISNULL(SUM(CASE WHEN i.Label = 'ok' THEN 1 ELSE 0 END), 0) AS int),
+                   @Defect = CAST(ISNULL(SUM(CASE WHEN i.Label = 'defect' THEN 1 ELSE 0 END), 0) AS int),
+                   @Test = CAST(ISNULL(SUM(CASE WHEN i.Split = 'test' THEN 1 ELSE 0 END), 0) AS int),
+                   @OkTest = CAST(ISNULL(SUM(CASE WHEN i.Label = 'ok' AND i.Split = 'test' THEN 1 ELSE 0 END), 0) AS int),
+                   @DefectTest = CAST(ISNULL(SUM(CASE WHEN i.Label = 'defect' AND i.Split = 'test' THEN 1 ELSE 0 END), 0) AS int),
+                   @Annotated = CAST(COUNT(a.ImageId) AS int)
+            FROM dbo.Images AS i
+            LEFT JOIN dbo.Annotations AS a ON a.ImageId = i.ImageId
+            WHERE i.ProjectId = @TargetId;
 
-            -- The dataset changed during the evaluation, or the verdict would allow training
-            -- although the database itself sees too few OK images.
+            SELECT @ActiveTypes = CAST(COUNT(*) AS int)
+            FROM dbo.DefectTypes
+            WHERE ProjectId = @TargetId AND IsActive = 1;
+
+            -- 5: the dataset changed during the evaluation, or the verdict would allow training
+            -- although the database itself sees that the dataset cannot satisfy the contract's
+            -- errors (see the header): too few OK images, no active defect type, fewer marked
+            -- pictures in total than one active type needs, or an OK / defect part with nothing
+            -- in test.
             IF @CurrentStamp IS NULL OR @CurrentStamp <> @ClientStamp
-               OR (@Verdict6 <> 'red' AND @Ok < @MinOk)
+               OR (@Verdict6 <> 'red'
+                   AND (@Ok < @MinOk
+                        OR @ActiveTypes = 0
+                        OR @Annotated < @MinPerType
+                        OR (@Ok > 0 AND @OkTest = 0)
+                        OR (@Defect > 0 AND @DefectTest = 0)))
                 SET @Status = 5;
             ELSE
             BEGIN

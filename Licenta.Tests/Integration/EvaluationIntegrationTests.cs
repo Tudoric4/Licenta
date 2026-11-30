@@ -151,9 +151,7 @@ public sealed class EvaluationIntegrationTests(SharedDatabaseFixture fixture)
     public async Task Save_stores_the_evaluation_with_the_counts_of_the_database()
     {
         var token = await Kit.Dataset.AdminTokenAsync();
-        var id = await Kit.ProjectWithOkImagesAsync(token, ok: 10, minOk: 10);
-        Assert.Equal(DatasetDbStatus.Done, (await Dataset.AddImageAsync(token, DatasetTestKit.NewImage(id, DatasetSplit.Test) with { Label = ImageLabel.Defect }, None)).Status);
-        Assert.Equal(DatasetDbStatus.Done, (await Dataset.AddImageAsync(token, DatasetTestKit.NewImage(id, DatasetSplit.Test), None)).Status);
+        var id = (await Kit.TrainableProjectAsync(token)).ProjectId;
 
         var stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
         var saved = await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Yellow, score: 89, errors: 0, warnings: 3) with { DurationMs = 1234 }, None);
@@ -166,7 +164,7 @@ public sealed class EvaluationIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(DateTimeKind.Utc, row.CreatedAtUtc.Kind);
         Assert.InRange(row.CreatedAtUtc, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(1));
         Assert.Equal((89, EvaluationDbVerdict.Yellow, 0, 3), (row.Score, row.Verdict, row.ErrorCount, row.WarningCount));
-        Assert.Equal((12, 11, 1, 2), (row.ImageCount, row.OkCount, row.DefectCount, row.TestCount));
+        Assert.Equal((18, 11, 7, 2), (row.ImageCount, row.OkCount, row.DefectCount, row.TestCount));
         Assert.Equal(1234, row.DurationMs);
         Assert.True(row.IsCurrent);
         Assert.Equal(stamp, await Kit.StoredStampAsync(saved.EvaluationId!.Value));
@@ -204,44 +202,124 @@ public sealed class EvaluationIntegrationTests(SharedDatabaseFixture fixture)
     }
 
     [SqlFact]
+    public async Task A_verdict_that_allows_training_is_stored_for_a_dataset_that_satisfies_every_rule()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.TrainableProjectAsync(token)).ProjectId;
+        var stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
+
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Yellow), None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Green), None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Red), None)).Status);
+        Assert.Equal(3, await Kit.CountEvaluationsAsync(id));
+    }
+
+    /// <summary>Rule a: fewer OK images than MinOkImages.</summary>
+    [SqlFact]
     public async Task A_verdict_that_allows_training_is_refused_while_the_database_sees_too_few_ok_images()
     {
         var token = await Kit.Dataset.AdminTokenAsync();
-        var id = await Kit.ProjectWithOkImagesAsync(token, ok: 9, minOk: 10);
-        for (var i = 0; i < 5; i++)
-        {
-            Assert.Equal(DatasetDbStatus.Done, (await Dataset.AddImageAsync(token, DatasetTestKit.NewImage(id) with { Label = ImageLabel.Defect }, None)).Status);
-        }
+        var project = await Kit.TrainableProjectAsync(token);
+        var id = project.ProjectId;
 
-        var stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
-        var before = await Kit.SnapshotAsync();
-        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Green), None)).Status);
-        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Yellow), None)).Status);
-        Assert.Equal(before, await Kit.SnapshotAsync());
-        Assert.Equal(DatasetDbStatus.Done, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Red), None)).Status);
+        // 11 OK images; 12 are asked for.
+        Assert.Equal(DatasetDbStatus.Done, await Repo.SetProjectThresholdsAsync(token, id, EvaluationTestKit.TrainableThresholds with { MinOkImages = 12 }, None));
+        await Kit.AssertOnlyRedIsStoredAsync(token, id);
 
-        // The tenth OK image: now a yellow or green verdict is accepted.
-        Assert.Equal(DatasetDbStatus.Done, (await Dataset.AddImageAsync(token, DatasetTestKit.NewImage(id, DatasetSplit.Test), None)).Status);
-        stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
-        Assert.Equal(DatasetDbStatus.Done, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Yellow), None)).Status);
-        Assert.Equal(DatasetDbStatus.Done, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Green), None)).Status);
+        // The twelfth OK image: now a yellow or green verdict is accepted.
+        Assert.Equal(DatasetDbStatus.Done, (await Dataset.AddImageAsync(token, DatasetTestKit.NewImage(id), None)).Status);
+        await Kit.AssertAllVerdictsAreStoredAsync(token, id);
 
         // Raising the threshold makes the stamp stale, and with the new stamp the rule applies again.
-        Assert.Equal(DatasetDbStatus.Done, await Repo.SetProjectThresholdsAsync(token, id, new QualityThresholds(11, 30, 990), None));
+        var stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
+        Assert.Equal(DatasetDbStatus.Done, await Repo.SetProjectThresholdsAsync(token, id, EvaluationTestKit.TrainableThresholds with { MinOkImages = 13 }, None));
         Assert.Equal(DatasetDbStatus.Conflict, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Red), None)).Status);
-        stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
-        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Green), None)).Status);
-        Assert.Equal(DatasetDbStatus.Done, (await Repo.SaveEvaluationAsync(token, EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Red), None)).Status);
+        await Kit.AssertOnlyRedIsStoredAsync(token, id);
+    }
+
+    /// <summary>Rule b: no active defect type.</summary>
+    [SqlFact]
+    public async Task A_verdict_that_allows_training_is_refused_without_an_active_defect_type()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.TrainableProjectAsync(token);
+
+        Assert.Equal(DatasetDbStatus.Done, await Dataset.UpdateDefectTypeAsync(token, project.DefectTypeId, "Scratch", false, None));
+        await Kit.AssertOnlyRedIsStoredAsync(token, project.ProjectId);
+
+        // A second type, inactive too: still none active.
+        var second = await Dataset.AddDefectTypeAsync(token, project.ProjectId, "Dent", None);
+        Assert.Equal(DatasetDbStatus.Done, await Dataset.UpdateDefectTypeAsync(token, second.DefectTypeId!.Value, "Dent", false, None));
+        await Kit.AssertOnlyRedIsStoredAsync(token, project.ProjectId);
+
+        Assert.Equal(DatasetDbStatus.Done, await Dataset.UpdateDefectTypeAsync(token, project.DefectTypeId, "Scratch", true, None));
+        await Kit.AssertAllVerdictsAreStoredAsync(token, project.ProjectId);
+    }
+
+    /// <summary>Rule c: fewer marked pictures than MinImagesPerDefectType.</summary>
+    [SqlFact]
+    public async Task A_verdict_that_allows_training_is_refused_with_fewer_marked_pictures_than_one_type_needs()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.TrainableProjectAsync(token);
+
+        // Two masks removed: 5 marked pictures, 6 needed. The images stay defect images, so it
+        // is the marks that are counted, not the labels.
+        foreach (var image in project.DefectTrainImageIds.Take(2))
+        {
+            Assert.Equal(DatasetDbStatus.Done, (await Dataset.DeleteAnnotationAsync(token, image, None)).Status);
+        }
+
+        await Kit.AssertOnlyRedIsStoredAsync(token, project.ProjectId);
+
+        // The threshold lowered to what there is: allowed again.
+        Assert.Equal(DatasetDbStatus.Done, await Repo.SetProjectThresholdsAsync(token, project.ProjectId, EvaluationTestKit.TrainableThresholds with { MinImagesPerDefectType = 5 }, None));
+        await Kit.AssertAllVerdictsAreStoredAsync(token, project.ProjectId);
+
+        // And raised above the 7 marks of an intact dataset: refused again.
+        var intact = await Kit.TrainableProjectAsync(token);
+        Assert.Equal(DatasetDbStatus.Done, await Repo.SetProjectThresholdsAsync(token, intact.ProjectId, EvaluationTestKit.TrainableThresholds with { MinImagesPerDefectType = 8 }, None));
+        await Kit.AssertOnlyRedIsStoredAsync(token, intact.ProjectId);
+    }
+
+    /// <summary>Rule d: OK images, none of them in test.</summary>
+    [SqlFact]
+    public async Task A_verdict_that_allows_training_is_refused_when_no_ok_image_is_in_test()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.TrainableProjectAsync(token);
+
+        Assert.Equal(DatasetDbStatus.Done, (await Dataset.DeleteImageAsync(token, project.OkTestImageId, None)).Status);
+        await Kit.AssertOnlyRedIsStoredAsync(token, project.ProjectId);
+
+        Assert.Equal(DatasetDbStatus.Done, (await Dataset.AddImageAsync(token, DatasetTestKit.NewImage(project.ProjectId, DatasetSplit.Test), None)).Status);
+        await Kit.AssertAllVerdictsAreStoredAsync(token, project.ProjectId);
+    }
+
+    /// <summary>Rule e: defect images, none of them in test.</summary>
+    [SqlFact]
+    public async Task A_verdict_that_allows_training_is_refused_when_no_defect_image_is_in_test()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.TrainableProjectAsync(token);
+
+        // 6 marked pictures remain, as many as needed: only rule e is broken.
+        Assert.Equal(DatasetDbStatus.Done, (await Dataset.DeleteImageAsync(token, project.DefectTestImageId, None)).Status);
+        await Kit.AssertOnlyRedIsStoredAsync(token, project.ProjectId);
+
+        // A defect image in test, even without a mask, satisfies the rule.
+        Assert.Equal(DatasetDbStatus.Done, (await Dataset.AddImageAsync(token, DatasetTestKit.NewImage(project.ProjectId, DatasetSplit.Test) with { Label = ImageLabel.Defect }, None)).Status);
+        await Kit.AssertAllVerdictsAreStoredAsync(token, project.ProjectId);
     }
 
     [SqlFact]
     public async Task Save_refuses_invalid_input()
     {
         var token = await Kit.Dataset.AdminTokenAsync();
-        var id = await Kit.ProjectWithOkImagesAsync(token, ok: 10, minOk: 10);
+        var id = (await Kit.TrainableProjectAsync(token)).ProjectId;
         var stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
 
-        var good = EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Yellow, score: 80, errors: 0, warnings: 2);
+        var good =EvaluationTestKit.Row(id, stamp, EvaluationDbVerdict.Yellow, score: 80, errors: 0, warnings: 2);
         var cases = new (string Label, NewEvaluationRow Row)[]
         {
             ("score 101 green", good with { Verdict = EvaluationDbVerdict.Green, Score = 101, WarningCount = 0 }),
@@ -411,7 +489,7 @@ public sealed class EvaluationIntegrationTests(SharedDatabaseFixture fixture)
     public async Task Get_returns_the_stored_report_unchanged()
     {
         var token = await Kit.Dataset.AdminTokenAsync();
-        var id = await Kit.ProjectWithOkImagesAsync(token, ok: 10, minOk: 10);
+        var id = (await Kit.TrainableProjectAsync(token)).ProjectId;
         var stamp = (await Repo.GetDatasetStampAsync(token, id, None)).Stamp!;
 
         // Non-ASCII text, a character outside the BMP, escapes and white space inside the JSON.
@@ -432,14 +510,14 @@ public sealed class EvaluationIntegrationTests(SharedDatabaseFixture fixture)
         var row = detail.Evaluation!;
         Assert.Equal(saved.EvaluationId, row.EvaluationId);
         Assert.Equal((97, EvaluationDbVerdict.Green, 0, 0, 777), (row.Score, row.Verdict, row.ErrorCount, row.WarningCount, row.DurationMs));
-        Assert.Equal((10, 10, 0, 0), (row.ImageCount, row.OkCount, row.DefectCount, row.TestCount));
+        Assert.Equal((18, 11, 7, 2), (row.ImageCount, row.OkCount, row.DefectCount, row.TestCount));
         Assert.Equal(SharedDatabaseFixture.AdminName, row.CreatedBy);
         Assert.Equal(DateTimeKind.Utc, row.CreatedAtUtc.Kind);
         Assert.True(row.IsCurrent);
         Assert.Equal(row, Assert.Single((await Repo.ListEvaluationsAsync(token, id, None)).Evaluations));
 
         // After a change it is no longer current.
-        Assert.Equal(DatasetDbStatus.Done, await Repo.SetProjectThresholdsAsync(token, id, new QualityThresholds(10, 6, 990), None));
+        Assert.Equal(DatasetDbStatus.Done, await Repo.SetProjectThresholdsAsync(token, id, new QualityThresholds(10, 5, 990), None));
         Assert.False((await Repo.GetEvaluationAsync(token, saved.EvaluationId!.Value, None)).Evaluation!.IsCurrent);
 
         Assert.Equal(new EvaluationDetailRecord(DatasetDbStatus.NotFound, null, null, null, null), await Repo.GetEvaluationAsync(token, long.MaxValue, None));
@@ -497,6 +575,9 @@ public sealed class EvaluationIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(4, await dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
     }
 }
+
+/// <summary>What <see cref="EvaluationTestKit.TrainableProjectAsync"/> built.</summary>
+internal sealed record TrainableProject(int ProjectId, int DefectTypeId, long OkTestImageId, long DefectTestImageId, IReadOnlyList<long> DefectTrainImageIds);
 
 /// <summary>Direct-call arguments of <c>app.usp_DatasetEvaluations_Save</c>; null sends NULL.</summary>
 internal sealed record SaveArgs(byte[]? SessionToken, int? ProjectId, byte[]? DatasetStamp)
@@ -579,6 +660,81 @@ internal sealed class EvaluationTestKit
 
         return id;
     }
+
+    /// <summary>
+    /// A project on which the database lets a yellow or green verdict through: thresholds 10 / 6,
+    /// one active defect type, 10 OK training images and 1 OK test image, 6 marked defect
+    /// training images and 1 marked defect test image (18 images, 11 OK, 7 defect, 2 in test,
+    /// 7 marked). Each rule of usp_DatasetEvaluations_Save can be broken on its own from here:
+    /// removing the OK or the defect test image, or two masks, breaks exactly one rule.
+    /// </summary>
+    public async Task<TrainableProject> TrainableProjectAsync(byte[] token)
+    {
+        var none = CancellationToken.None;
+        var id = await Dataset.CreateProjectAsync(token);
+        Assert.Equal(DatasetDbStatus.Done, await Repository.SetProjectThresholdsAsync(token, id, TrainableThresholds, none));
+        var type = await Dataset.Repository.AddDefectTypeAsync(token, id, "Scratch", none);
+        Assert.Equal(DatasetDbStatus.Done, type.Status);
+
+        async Task<long> AddAsync(ImageLabel label, DatasetSplit split)
+        {
+            var added = await Dataset.Repository.AddImageAsync(token, DatasetTestKit.NewImage(id, split) with { Label = label }, none);
+            Assert.Equal(DatasetDbStatus.Done, added.Status);
+            if (label == ImageLabel.Defect)
+            {
+                Assert.Equal(DatasetDbStatus.Done, (await Dataset.Repository.SaveAnnotationAsync(token, added.ImageId!.Value, Guid.NewGuid(), RandomNumberGenerator.GetBytes(32), 50, none)).Status);
+            }
+
+            return added.ImageId!.Value;
+        }
+
+        for (var i = 0; i < 10; i++)
+        {
+            await AddAsync(ImageLabel.Ok, DatasetSplit.Train);
+        }
+
+        var okTest = await AddAsync(ImageLabel.Ok, DatasetSplit.Test);
+        var defectTrain = new List<long>();
+        for (var i = 0; i < 6; i++)
+        {
+            defectTrain.Add(await AddAsync(ImageLabel.Defect, DatasetSplit.Train));
+        }
+
+        var defectTest = await AddAsync(ImageLabel.Defect, DatasetSplit.Test);
+        return new TrainableProject(id, type.DefectTypeId!.Value, okTest, defectTest, defectTrain);
+    }
+
+    /// <summary>
+    /// With the current stamp: a yellow and a green save are refused with 5 and store nothing,
+    /// while the same call with a red verdict is stored.
+    /// </summary>
+    public async Task AssertOnlyRedIsStoredAsync(byte[] token, int projectId)
+    {
+        var none = CancellationToken.None;
+        var stamp = (await Repository.GetDatasetStampAsync(token, projectId, none)).Stamp!;
+        var before = await SnapshotAsync();
+        foreach (var verdict in new[] { EvaluationDbVerdict.Yellow, EvaluationDbVerdict.Green })
+        {
+            Assert.Equal(new SaveEvaluationRecord(DatasetDbStatus.Conflict, null), await Repository.SaveEvaluationAsync(token, Row(projectId, stamp, verdict), none));
+        }
+
+        Assert.Equal(before, await SnapshotAsync());
+        Assert.Equal(DatasetDbStatus.Done, (await Repository.SaveEvaluationAsync(token, Row(projectId, stamp, EvaluationDbVerdict.Red), none)).Status);
+    }
+
+    /// <summary>With the current stamp: yellow, green and red are all stored.</summary>
+    public async Task AssertAllVerdictsAreStoredAsync(byte[] token, int projectId)
+    {
+        var none = CancellationToken.None;
+        var stamp = (await Repository.GetDatasetStampAsync(token, projectId, none)).Stamp!;
+        foreach (var verdict in new[] { EvaluationDbVerdict.Yellow, EvaluationDbVerdict.Green, EvaluationDbVerdict.Red })
+        {
+            Assert.Equal(DatasetDbStatus.Done, (await Repository.SaveEvaluationAsync(token, Row(projectId, stamp, verdict), none)).Status);
+        }
+    }
+
+    /// <summary>The thresholds of <see cref="TrainableProjectAsync"/>.</summary>
+    public static QualityThresholds TrainableThresholds { get; } = new(10, 6, 990);
 
     /// <summary>Saves a red evaluation with the current stamp and returns its id.</summary>
     public async Task<long> SaveRedAsync(byte[] token, int projectId)

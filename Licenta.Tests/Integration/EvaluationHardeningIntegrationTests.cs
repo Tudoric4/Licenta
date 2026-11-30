@@ -500,7 +500,7 @@ public sealed class EvaluationHardeningIntegrationTests(SharedDatabaseFixture fi
         var op = await kit.Dataset.TokenAsync("Evq.Operator", "evaluation qs operator pass");
 
         // Every procedure, with the success path and the refused paths.
-        var projectId = await kit.ProjectWithOkImagesAsync(admin, ok: 10, minOk: 10);
+        var projectId = (await kit.TrainableProjectAsync(admin)).ProjectId;
         Assert.Equal(DatasetDbStatus.Done, await repo.SetProjectThresholdsAsync(admin, projectId, new QualityThresholds(10, 6, 950), None));
         var stamp = (await repo.GetDatasetStampAsync(admin, projectId, None)).Stamp!;
         var saved = await repo.SaveEvaluationAsync(admin, EvaluationTestKit.Row(projectId, stamp, EvaluationDbVerdict.Green), None);
