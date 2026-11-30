@@ -17,6 +17,23 @@ public sealed class StorageOptionsTests
         Assert.Equal("Storage", StorageOptions.SectionName);
     }
 
+    [Fact]
+    public void The_default_data_root_is_in_the_profile_of_the_user_and_not_in_a_folder_shared_by_all_accounts()
+    {
+        var options = new StorageOptions();
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+        var shared = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+
+        Assert.StartsWith(profile, options.DataRoot, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(Path.Combine(profile, "Licenta", "data"), options.DataRoot);
+        if (!string.IsNullOrEmpty(shared) && !string.Equals(shared, profile, StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.False(options.DataRoot.StartsWith(shared, StringComparison.OrdinalIgnoreCase));
+        }
+
+        Assert.Equal(options.DataRoot, options.ResolveDataRoot());
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

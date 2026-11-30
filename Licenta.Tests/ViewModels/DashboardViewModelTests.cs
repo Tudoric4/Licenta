@@ -100,8 +100,25 @@ public sealed class DashboardViewModelTests : IDisposable
         PageViewModel[] pages =
         [
             Create(session),
-            new ProjectsViewModel(_localizer),
-            new DatasetViewModel(_localizer),
+            new ProjectsViewModel(
+                new FakeProjectService(),
+                new FakeDialogService(),
+                new FakeSessionGuard(),
+                new ProjectSelection(),
+                _localizer,
+                scope,
+                logs.CreateLogger<ProjectsViewModel>()),
+            new DatasetViewModel(
+                new FakeProjectService(),
+                new FakeDatasetService(),
+                new FakeCameraService(),
+                new FakeFilePicker(),
+                new FakeDialogService(),
+                new FakeSessionGuard(),
+                new ProjectSelection(),
+                _localizer,
+                scope,
+                logs.CreateLogger<DatasetViewModel>()),
             new TrainingViewModel(_localizer, _server),
             new InspectionViewModel(_localizer, _server),
             new HistoryViewModel(_localizer),
@@ -153,11 +170,11 @@ public sealed class DashboardViewModelTests : IDisposable
     [Fact]
     public async Task Placeholder_pages_have_nothing_to_load_on_navigation()
     {
-        using var page = new ProjectsViewModel(_localizer);
+        using var page = new HistoryViewModel(_localizer);
 
         await page.OnNavigatedToAsync();
 
-        Assert.Equal(AppPage.Projects, page.Page);
+        Assert.Equal(AppPage.History, page.Page);
     }
 
     // ===== ML server and environment check =====
