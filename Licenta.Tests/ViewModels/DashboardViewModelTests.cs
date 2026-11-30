@@ -102,6 +102,7 @@ public sealed class DashboardViewModelTests : IDisposable
             Create(session),
             new ProjectsViewModel(
                 new FakeProjectService(),
+                new FakeDatasetEvaluationService(),
                 new FakeDialogService(),
                 new FakeSessionGuard(),
                 new ProjectSelection(),
@@ -111,6 +112,7 @@ public sealed class DashboardViewModelTests : IDisposable
             new DatasetViewModel(
                 new FakeProjectService(),
                 new FakeDatasetService(),
+                new FakeDatasetEvaluationService(),
                 new FakeCameraService(),
                 new FakeFilePicker(),
                 new FakeDialogService(),

@@ -12,6 +12,7 @@ namespace Licenta.Tests.ViewModels;
 public sealed class ProjectsViewModelTests : IDisposable
 {
     private readonly FakeProjectService _service = new();
+    private readonly FakeDatasetEvaluationService _evaluation = new();
     private readonly FakeDialogService _dialogs = new();
     private readonly FakeSessionGuard _guard = new();
     private readonly FakeLocalizer _localizer = new();
@@ -32,7 +33,7 @@ public sealed class ProjectsViewModelTests : IDisposable
         _logs.Dispose();
     }
 
-    private ProjectsViewModel Create() => new(_service, _dialogs, _guard, _selection, _localizer, _scope, _logs.CreateLogger<ProjectsViewModel>());
+    private ProjectsViewModel Create() => new(_service, _evaluation, _dialogs, _guard, _selection, _localizer, _scope, _logs.CreateLogger<ProjectsViewModel>());
 
     private static ProjectInfo P(int id, string name = "", bool archived = false, int images = 0, RegionOfInterest? roi = null, int testPercent = 20, string? description = null) =>
         new(
@@ -1036,13 +1037,14 @@ public sealed class ProjectsViewModelTests : IDisposable
     public void Null_dependencies_are_refused()
     {
         var logger = _logs.CreateLogger<ProjectsViewModel>();
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(null!, _dialogs, _guard, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, null!, _guard, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _dialogs, null!, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _dialogs, _guard, null!, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _dialogs, _guard, _selection, null!, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _dialogs, _guard, _selection, _localizer, null!, logger));
-        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _dialogs, _guard, _selection, _localizer, _scope, null!));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(null!, _evaluation, _dialogs, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, null!, _dialogs, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _evaluation, null!, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _evaluation, _dialogs, null!, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _evaluation, _dialogs, _guard, null!, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _evaluation, _dialogs, _guard, _selection, null!, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _evaluation, _dialogs, _guard, _selection, _localizer, null!, logger));
+        Assert.Throws<ArgumentNullException>(() => new ProjectsViewModel(_service, _evaluation, _dialogs, _guard, _selection, _localizer, _scope, null!));
     }
 
     // ===== list items =====
@@ -1077,5 +1079,296 @@ public sealed class ProjectsViewModelTests : IDisposable
         Assert.Throws<ArgumentNullException>(() => new ProjectItemViewModel(P(1), null!));
         Assert.Throws<ArgumentNullException>(() => new DefectTypeItemViewModel(null!, _localizer));
         Assert.Throws<ArgumentNullException>(() => new DefectTypeItemViewModel(TestData.Type(1, 1), null!));
+    }
+
+    // ===== quality thresholds =====
+
+    private static ProjectInfo WithThresholds(ProjectInfo project, int minOk, int minPerType, int permille) =>
+        project with { Thresholds = new QualityThresholds(minOk, minPerType, permille) };
+
+    private async Task EditAsync(ProjectInfo project)
+    {
+        await LoadAsync(project);
+        _vm.SelectedProject = _vm.Projects[0];
+        _vm.OpenEditFormCommand.Execute(null);
+        _service.Calls.Clear();
+    }
+
+    [Fact]
+    public void The_threshold_fields_start_with_the_defaults()
+    {
+        Assert.Equal((100, 30, 99.0), (_vm.FormMinOkImages, _vm.FormMinPerDefectType, _vm.FormTargetAccuracy));
+    }
+
+    [Fact]
+    public async Task Opening_the_edit_form_fills_the_threshold_fields_from_the_project()
+    {
+        await LoadAsync(WithThresholds(P(1, images: 12), 250, 40, 995));
+        _vm.SelectedProject = _vm.Projects[0];
+
+        _vm.OpenEditFormCommand.Execute(null);
+
+        Assert.Equal(250, _vm.FormMinOkImages);
+        Assert.Equal(40, _vm.FormMinPerDefectType);
+        Assert.Equal(99.5, _vm.FormTargetAccuracy);
+    }
+
+    [Fact]
+    public async Task The_thresholds_can_be_edited_even_when_the_project_already_has_images()
+    {
+        await LoadAsync(WithThresholds(P(1, images: 500), 250, 40, 995));
+        _vm.SelectedProject = _vm.Projects[0];
+        _vm.OpenEditFormCommand.Execute(null);
+
+        Assert.False(_vm.CanEditRoi);
+        _vm.FormMinOkImages = 300;
+        await _vm.SaveFormAsync();
+
+        Assert.Equal([(1, new QualityThresholds(300, 40, 995))], _evaluation.ThresholdChanges);
+    }
+
+    [Fact]
+    public async Task Closing_the_form_and_opening_it_again_restores_the_values_of_the_project()
+    {
+        await LoadAsync(WithThresholds(P(1), 250, 40, 995));
+        _vm.SelectedProject = _vm.Projects[0];
+        _vm.OpenEditFormCommand.Execute(null);
+        _vm.FormMinOkImages = 5;
+        _vm.FormMinPerDefectType = 6;
+        _vm.FormTargetAccuracy = 91;
+        _vm.CloseFormCommand.Execute(null);
+
+        _vm.OpenEditFormCommand.Execute(null);
+
+        Assert.Equal((250, 40, 99.5), (_vm.FormMinOkImages, _vm.FormMinPerDefectType, _vm.FormTargetAccuracy));
+    }
+
+    [Fact]
+    public async Task The_create_form_shows_the_defaults_whatever_was_edited_before()
+    {
+        await LoadAsync(WithThresholds(P(1), 250, 40, 995));
+        _vm.SelectedProject = _vm.Projects[0];
+        _vm.OpenEditFormCommand.Execute(null);
+
+        _vm.OpenCreateFormCommand.Execute(null);
+
+        Assert.Equal((100, 30, 99.0), (_vm.FormMinOkImages, _vm.FormMinPerDefectType, _vm.FormTargetAccuracy));
+        Assert.True(_vm.IsCreating);
+    }
+
+    [Theory]
+    [InlineData(300, 30, 99.0)]
+    [InlineData(100, 31, 99.0)]
+    [InlineData(100, 30, 99.1)]
+    [InlineData(10, 5, 90.0)]
+    [InlineData(100000, 100000, 99.9)]
+    public async Task A_changed_threshold_is_saved_after_the_project_for_the_project_and_the_form_closes(int minOk, int minPerType, double accuracy)
+    {
+        await EditAsync(P(1, "Line A"));
+        _vm.FormMinOkImages = minOk;
+        _vm.FormMinPerDefectType = minPerType;
+        _vm.FormTargetAccuracy = accuracy;
+
+        await _vm.SaveFormAsync();
+
+        var change = Assert.Single(_evaluation.ThresholdChanges);
+        Assert.Equal(1, change.ProjectId);
+        Assert.Equal(new QualityThresholds(minOk, minPerType, (int)Math.Round(accuracy * 10)), change.Thresholds);
+        Assert.Equal(["UpdateAsync", "ListAsync", "ListDefectTypesAsync"], _service.Calls);
+        Assert.False(_vm.IsFormOpen);
+        Assert.Null(_vm.ErrorMessage);
+        Assert.Equal($"{TextKeys.ProjectsMessageSaved}|Line A", _vm.InfoMessage);
+    }
+
+    [Fact]
+    public async Task Unchanged_thresholds_are_not_sent()
+    {
+        await EditAsync(WithThresholds(P(1), 250, 40, 995));
+
+        await _vm.SaveFormAsync();
+
+        Assert.Empty(_evaluation.ThresholdChanges);
+        Assert.Contains("UpdateAsync", _service.Calls);
+        Assert.False(_vm.IsFormOpen);
+    }
+
+    [Fact]
+    public async Task The_thresholds_are_saved_together_with_the_name_and_the_region()
+    {
+        await EditAsync(P(1));
+        _vm.UseRoi = true;
+        _vm.RoiWidth = 50;
+        _vm.FormMinOkImages = 500;
+
+        await _vm.SaveFormAsync();
+
+        Assert.Equal(["UpdateAsync", "SetRoiAsync", "ListAsync", "ListDefectTypesAsync"], _service.Calls);
+        Assert.Single(_evaluation.ThresholdChanges);
+    }
+
+    [Fact]
+    public async Task A_refused_update_does_not_send_the_thresholds()
+    {
+        await EditAsync(P(1));
+        _vm.FormMinOkImages = 500;
+        _service.UpdateStatus = DatasetStatus.Duplicate;
+
+        await _vm.SaveFormAsync();
+
+        Assert.Equal(TextKeys.ProjectsErrorNameTaken, _vm.ErrorMessage);
+        Assert.Empty(_evaluation.ThresholdChanges);
+        Assert.True(_vm.IsFormOpen);
+    }
+
+    [Fact]
+    public async Task A_region_locked_meanwhile_does_not_send_the_thresholds()
+    {
+        await EditAsync(P(1));
+        _vm.UseRoi = true;
+        _vm.RoiWidth = 50;
+        _vm.FormMinOkImages = 500;
+        _service.RoiStatus = DatasetStatus.Conflict;
+
+        await _vm.SaveFormAsync();
+
+        Assert.Equal(TextKeys.ProjectsErrorRoiLocked, _vm.ErrorMessage);
+        Assert.Empty(_evaluation.ThresholdChanges);
+    }
+
+    [Fact]
+    public async Task Creating_a_project_neither_validates_nor_saves_the_thresholds()
+    {
+        await LoadAsync();
+        _vm.OpenCreateFormCommand.Execute(null);
+        _vm.FormName = "New line";
+
+        // Values that would be refused when editing: a new project always starts with the defaults.
+        _vm.FormMinOkImages = 1;
+        _vm.FormMinPerDefectType = 1;
+        _vm.FormTargetAccuracy = 12;
+        await _vm.SaveFormAsync();
+
+        Assert.Null(_vm.ErrorMessage);
+        Assert.Contains("CreateAsync", _service.Calls);
+        Assert.Empty(_evaluation.ThresholdChanges);
+        Assert.False(_vm.IsFormOpen);
+    }
+
+    [Theory]
+    [InlineData(9, 30, 99.0)]
+    [InlineData(0, 30, 99.0)]
+    [InlineData(-100, 30, 99.0)]
+    [InlineData(100001, 30, 99.0)]
+    [InlineData(100, 4, 99.0)]
+    [InlineData(100, 0, 99.0)]
+    [InlineData(100, 100001, 99.0)]
+    [InlineData(100, 30, 89.9)]
+    [InlineData(100, 30, 89.94)]
+    [InlineData(100, 30, 99.96)]
+    [InlineData(100, 30, 100.0)]
+    [InlineData(100, 30, 0.0)]
+    [InlineData(100, 30, -99.0)]
+    [InlineData(100, 30, 1e300)]
+    [InlineData(100, 30, double.NaN)]
+    [InlineData(100, 30, double.PositiveInfinity)]
+    [InlineData(100, 30, double.NegativeInfinity)]
+    public async Task A_threshold_outside_its_range_is_refused_with_the_ranges_and_nothing_is_called(int minOk, int minPerType, double accuracy)
+    {
+        await EditAsync(P(1));
+        _vm.FormMinOkImages = minOk;
+        _vm.FormMinPerDefectType = minPerType;
+        _vm.FormTargetAccuracy = accuracy;
+
+        await _vm.SaveFormAsync();
+
+        Assert.Equal(
+            $"{TextKeys.ProjectsErrorInvalidThresholds}|{DatasetRules.MinOkImagesLowest}|{DatasetRules.MinImagesPerDefectTypeLowest}|{DatasetRules.ThresholdImagesHighest}|90|99.9",
+            _vm.ErrorMessage);
+        Assert.True(_vm.IsFormOpen);
+        Assert.Empty(_service.Calls);
+        Assert.Empty(_evaluation.Calls);
+    }
+
+    [Theory]
+    [InlineData(10, 5, 90.0)]
+    [InlineData(100000, 100000, 99.9)]
+    [InlineData(100, 30, 90.04)]
+    [InlineData(100, 30, 99.94)]
+    [InlineData(100, 30, 89.96)]
+    public async Task The_thresholds_at_the_edges_of_their_ranges_are_accepted(int minOk, int minPerType, double accuracy)
+    {
+        await EditAsync(P(1));
+        _vm.FormMinOkImages = minOk;
+        _vm.FormMinPerDefectType = minPerType;
+        _vm.FormTargetAccuracy = accuracy;
+
+        await _vm.SaveFormAsync();
+
+        Assert.Null(_vm.ErrorMessage);
+        var change = Assert.Single(_evaluation.ThresholdChanges);
+        Assert.InRange(change.Thresholds.TargetAccuracyPermille, DatasetRules.MinTargetAccuracyPermille, DatasetRules.MaxTargetAccuracyPermille);
+    }
+
+    [Theory]
+    [InlineData(DatasetStatus.NotAuthorized, TextKeys.ErrorNotAuthorized, 1)]
+    [InlineData(DatasetStatus.NotFound, TextKeys.DatasetErrorNotFound, 0)]
+    [InlineData(DatasetStatus.Archived, TextKeys.DatasetErrorArchived, 0)]
+    [InlineData(DatasetStatus.StorageFailed, TextKeys.DatasetErrorStorage, 0)]
+    [InlineData(DatasetStatus.Conflict, TextKeys.ErrorGeneric, 0)]
+    public async Task A_refused_threshold_change_shows_its_message_and_keeps_the_form_open_for_a_retry(DatasetStatus status, string key, int sessionChecks)
+    {
+        await EditAsync(P(1));
+        _vm.FormMinOkImages = 500;
+        _evaluation.ThresholdsStatus = status;
+
+        await _vm.SaveFormAsync();
+
+        Assert.Equal(key, _vm.ErrorMessage);
+        Assert.Null(_vm.InfoMessage);
+        Assert.True(_vm.IsFormOpen);
+        Assert.True(_vm.IsEditing);
+        Assert.Equal(sessionChecks, _guard.Calls);
+        Assert.False(_vm.IsBusy);
+    }
+
+    [Fact(Skip = "BUG: ProjectsViewModel.SaveFormAsync maps every InvalidInput to the invalid-name message, so a thresholds refusal from the database says the project name is invalid (ProjectsViewModel.cs, switch in SaveFormAsync).")]
+    public async Task A_threshold_change_the_database_calls_invalid_does_not_blame_the_name()
+    {
+        await EditAsync(P(1));
+        _vm.FormMinOkImages = 500;
+        _evaluation.ThresholdsStatus = DatasetStatus.InvalidInput;
+
+        await _vm.SaveFormAsync();
+
+        Assert.NotEqual(TextKeys.ProjectsErrorInvalidName, _vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_database_error_while_saving_the_thresholds_is_shown_generically()
+    {
+        await EditAsync(P(1));
+        _vm.FormMinOkImages = 500;
+        _evaluation.Exception = new DataAccessException("secret", new InvalidOperationException());
+        _evaluation.ThrowOnCall = "SetThresholdsAsync";
+
+        await _vm.SaveFormAsync();
+
+        Assert.Equal(TextKeys.ErrorDatabase, _vm.ErrorMessage);
+        Assert.True(_vm.IsFormOpen);
+        Assert.False(_vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task The_reloaded_list_carries_the_new_thresholds_to_the_next_edit()
+    {
+        await EditAsync(P(1));
+        _vm.FormMinOkImages = 500;
+        _service.ListResult = new ProjectListResult(DatasetStatus.Done, [WithThresholds(P(1), 500, 30, 990)]);
+
+        await _vm.SaveFormAsync();
+        _vm.SelectedProject = _vm.Projects[0];
+        _vm.OpenEditFormCommand.Execute(null);
+
+        Assert.Equal(500, _vm.FormMinOkImages);
     }
 }

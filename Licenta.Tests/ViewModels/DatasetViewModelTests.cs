@@ -12,6 +12,7 @@ public sealed class DatasetViewModelTests : IDisposable
 {
     private readonly FakeProjectService _projects = new();
     private readonly FakeDatasetService _dataset = new();
+    private readonly FakeDatasetEvaluationService _evaluation = new();
     private readonly FakeCameraService _camera = new();
     private readonly FakeFilePicker _picker = new();
     private readonly FakeDialogService _dialogs = new();
@@ -24,7 +25,7 @@ public sealed class DatasetViewModelTests : IDisposable
 
     public DatasetViewModelTests()
     {
-        _vm = new DatasetViewModel(_projects, _dataset, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, _logs.CreateLogger<DatasetViewModel>());
+        _vm = new DatasetViewModel(_projects, _dataset, _evaluation, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, _logs.CreateLogger<DatasetViewModel>());
     }
 
     public void Dispose()
@@ -130,7 +131,7 @@ public sealed class DatasetViewModelTests : IDisposable
     [Fact]
     public async Task The_project_chosen_on_the_projects_page_is_the_one_this_page_opens()
     {
-        var projectsPage = new ProjectsViewModel(_projects, _dialogs, _guard, _selection, _localizer, _scope, _logs.CreateLogger<ProjectsViewModel>());
+        var projectsPage = new ProjectsViewModel(_projects, _evaluation, _dialogs, _guard, _selection, _localizer, _scope, _logs.CreateLogger<ProjectsViewModel>());
         using var _ = projectsPage;
         _projects.ListResult = new ProjectListResult(DatasetStatus.Done, [TestData.Project(1), TestData.Project(2)]);
         await projectsPage.OnNavigatedToAsync();
@@ -308,7 +309,7 @@ public sealed class DatasetViewModelTests : IDisposable
     public void The_filter_and_label_choices_list_every_value_with_localized_names()
     {
         Assert.Equal(
-            [ImageFilter.All, ImageFilter.Ok, ImageFilter.Defect, ImageFilter.Test, ImageFilter.NotAnnotated],
+            [ImageFilter.All, ImageFilter.Ok, ImageFilter.Defect, ImageFilter.Test, ImageFilter.NotAnnotated, ImageFilter.Finding],
             _vm.Filters.Select(f => f.Value));
         Assert.Equal([ImageLabel.Ok, ImageLabel.Defect], _vm.Labels.Select(l => l.Value));
         Assert.Equal(TextKeys.DatasetFilterAll, _vm.Filters[0].Name);
@@ -1467,16 +1468,17 @@ public sealed class DatasetViewModelTests : IDisposable
     public void Null_dependencies_are_refused()
     {
         var logger = _logs.CreateLogger<DatasetViewModel>();
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(null!, _dataset, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, null!, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, null!, _picker, _dialogs, _guard, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _camera, null!, _dialogs, _guard, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _camera, _picker, null!, _guard, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _camera, _picker, _dialogs, null!, _selection, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _camera, _picker, _dialogs, _guard, null!, _localizer, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _camera, _picker, _dialogs, _guard, _selection, null!, _scope, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _camera, _picker, _dialogs, _guard, _selection, _localizer, null!, logger));
-        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, null!));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(null!, _dataset, _evaluation, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, null!, _evaluation, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, null!, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, null!, _picker, _dialogs, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, _camera, null!, _dialogs, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, _camera, _picker, null!, _guard, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, _camera, _picker, _dialogs, null!, _selection, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, _camera, _picker, _dialogs, _guard, null!, _localizer, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, _camera, _picker, _dialogs, _guard, _selection, null!, _scope, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, _camera, _picker, _dialogs, _guard, _selection, _localizer, null!, logger));
+        Assert.Throws<ArgumentNullException>(() => new DatasetViewModel(_projects, _dataset, _evaluation, _camera, _picker, _dialogs, _guard, _selection, _localizer, _scope, null!));
     }
 
     [Fact]

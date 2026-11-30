@@ -2,6 +2,8 @@ using Licenta.Core;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
+using Licenta.Core.Evaluation;
+using Licenta.Core.Ml;
 using Licenta.Core.Storage;
 using Licenta.Core.ViewModels;
 using Licenta.Tests.Fakes;
@@ -27,7 +29,12 @@ public sealed class DatasetRegistrationTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IDatasetRepository>(new FakeDatasetRepository());
+
+        // The SQL implementation of IEvaluationRepository is registered by AddLicentaCore once it exists.
+        services.AddSingleton<IEvaluationRepository>(new FakeEvaluationRepository());
         services.AddSingleton<SessionContext>();
+        services.AddLicentaMl();
+        services.Configure<MlOptions>(o => o.ServerDirectory = Path.Combine(Path.GetTempPath(), "licenta-registration-test-ml"));
         services.Configure<StorageOptions>(o =>
         {
             o.DataRoot = _root;
@@ -44,6 +51,7 @@ public sealed class DatasetRegistrationTests : IDisposable
 
         Assert.IsType<ProjectService>(provider.GetRequiredService<IProjectService>());
         Assert.IsType<DatasetService>(provider.GetRequiredService<IDatasetService>());
+        Assert.IsType<DatasetEvaluationService>(provider.GetRequiredService<IDatasetEvaluationService>());
         Assert.IsType<ProjectStore>(provider.GetRequiredService<IProjectStore>());
         Assert.IsType<DataRootGuard>(provider.GetRequiredService<IDataRootGuard>());
         Assert.Same(TimeProvider.System, provider.GetRequiredService<TimeProvider>());
@@ -56,6 +64,7 @@ public sealed class DatasetRegistrationTests : IDisposable
 
         Assert.Same(provider.GetRequiredService<IProjectService>(), provider.GetRequiredService<IProjectService>());
         Assert.Same(provider.GetRequiredService<IDatasetService>(), provider.GetRequiredService<IDatasetService>());
+        Assert.Same(provider.GetRequiredService<IDatasetEvaluationService>(), provider.GetRequiredService<IDatasetEvaluationService>());
         Assert.Same(provider.GetRequiredService<IProjectStore>(), provider.GetRequiredService<IProjectStore>());
         Assert.Same(provider.GetRequiredService<IDataRootGuard>(), provider.GetRequiredService<IDataRootGuard>());
     }
@@ -67,6 +76,7 @@ public sealed class DatasetRegistrationTests : IDisposable
 
         _ = provider.GetRequiredService<IProjectService>();
         _ = provider.GetRequiredService<IDatasetService>();
+        _ = provider.GetRequiredService<IDatasetEvaluationService>();
         _ = provider.GetRequiredService<IProjectStore>();
         _ = provider.GetRequiredService<IDataRootGuard>();
         _ = provider.GetRequiredService<IOptions<StorageOptions>>().Value;
@@ -106,6 +116,7 @@ public sealed class DatasetRegistrationTests : IDisposable
 
         Assert.Single(services, d => d.ServiceType == typeof(IProjectService));
         Assert.Single(services, d => d.ServiceType == typeof(IDatasetService));
+        Assert.Single(services, d => d.ServiceType == typeof(IDatasetEvaluationService));
         Assert.Single(services, d => d.ServiceType == typeof(IProjectStore));
         Assert.Single(services, d => d.ServiceType == typeof(IDataRootGuard));
         Assert.Single(services, d => d.ServiceType == typeof(IValidateOptions<StorageOptions>));
@@ -119,6 +130,27 @@ public sealed class DatasetRegistrationTests : IDisposable
         services.AddLicentaMl();
 
         Assert.Single(services, d => d.ServiceType == typeof(IValidateOptions<StorageOptions>));
+    }
+
+    [Fact]
+    public async Task The_evaluation_service_resolves_with_core_ml_and_dataset_registered()
+    {
+        // Core does not register IEvaluationRepository yet (its SQL implementation comes later): the fake stands in for it.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddLicentaCore(o => o.ConnectionString = "Server=localhost;Database=Licenta;User Id=sa;Password=Placeholder1!;Encrypt=True;TrustServerCertificate=True");
+        services.AddSingleton<IEvaluationRepository>(new FakeEvaluationRepository());
+        services.AddLicentaMl();
+        services.AddLicentaDataset();
+        services.Configure<MlOptions>(o => o.ServerDirectory = Path.Combine(Path.GetTempPath(), "licenta-registration-test-ml"));
+        services.Configure<StorageOptions>(o => o.DataRoot = _root);
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+
+        var service = provider.GetRequiredService<IDatasetEvaluationService>();
+
+        Assert.IsType<DatasetEvaluationService>(service);
+        Assert.Same(service, provider.GetRequiredService<IDatasetEvaluationService>());
+        Assert.False(Directory.Exists(_root));
     }
 
     [Fact]
