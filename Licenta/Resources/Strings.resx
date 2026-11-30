@@ -922,7 +922,7 @@
     <value>The dataset has changed since: evaluate again.</value>
   </data>
   <data name="Eval_ReportHeader" xml:space="preserve">
-    <value>Evaluated on {0} by {1}, {2} pictures.</value>
+    <value>Evaluated on {0} by {1}. Pictures: {2}.</value>
   </data>
   <data name="Eval_History_Item" xml:space="preserve">
     <value>{0} · {1} / 100 · {2} · {3}</value>
@@ -1018,7 +1018,7 @@
     <value>Too few OK pictures: {0} of {1}.</value>
   </data>
   <data name="Eval_A_too_few_ok_images" xml:space="preserve">
-    <value>Add about {0} more OK pictures.</value>
+    <value>OK pictures still to add: about {0}.</value>
   </data>
   <data name="Eval_F_no_defect_types" xml:space="preserve">
     <value>The project has no active defect type.</value>
@@ -1030,7 +1030,7 @@
     <value>Too few pictures with the defect “{0}”: {1} of {2}.</value>
   </data>
   <data name="Eval_A_too_few_defect_images" xml:space="preserve">
-    <value>Add about {0} more pictures with the defect “{1}” and mark it on each.</value>
+    <value>Pictures with the defect “{1}” still to add and mark: about {0}.</value>
   </data>
   <data name="Eval_F_no_ok_in_test" xml:space="preserve">
     <value>The test set has no OK picture.</value>
@@ -1051,97 +1051,97 @@
     <value>Add more pictures with this defect; without test pictures its detection cannot be measured.</value>
   </data>
   <data name="Eval_F_test_set_too_small" xml:space="preserve">
-    <value>The test set has {0} pictures; the project's target needs {1}.</value>
+    <value>Pictures in the test set: {0}; the project's target needs {1}.</value>
   </data>
   <data name="Eval_A_test_set_too_small" xml:space="preserve">
-    <value>With the current test set, an accuracy of at most {0}% can be claimed. To support the target, add about {1} more pictures in total.</value>
+    <value>With the current test set, an accuracy of at most {0}% can be claimed. Pictures to add in total to support the target: about {1}.</value>
   </data>
   <data name="Eval_F_unannotated_defect_images" xml:space="preserve">
-    <value>{0} pictures labelled as defect have nothing marked.</value>
+    <value>Pictures labelled as defect with nothing marked: {0}.</value>
   </data>
   <data name="Eval_A_unannotated_defect_images" xml:space="preserve">
     <value>Mark the defect with the Brush on each of them, or label them OK.</value>
   </data>
   <data name="Eval_F_defect_type_imbalance" xml:space="preserve">
-    <value>The defect types are unbalanced: “{0}” has {1} pictures, “{2}” has {3}.</value>
+    <value>The defect types are unbalanced: “{0}” appears in {1} pictures, “{2}” in {3}.</value>
   </data>
   <data name="Eval_A_defect_type_imbalance" xml:space="preserve">
     <value>Add pictures with the rarer defect types.</value>
   </data>
   <data name="Eval_F_unreadable_image" xml:space="preserve">
-    <value>{0} pictures cannot be read from the data folder.</value>
+    <value>Pictures that cannot be read from the data folder: {0}.</value>
   </data>
   <data name="Eval_A_unreadable_image" xml:space="preserve">
     <value>Delete them and import the original files again.</value>
   </data>
   <data name="Eval_F_unreadable_mask" xml:space="preserve">
-    <value>The mask of {0} pictures cannot be read.</value>
+    <value>Pictures whose mask cannot be read: {0}.</value>
   </data>
   <data name="Eval_A_unreadable_mask" xml:space="preserve">
     <value>Open each of them and mark the defect again.</value>
   </data>
   <data name="Eval_F_blurry_images" xml:space="preserve">
-    <value>{0} pictures are blurry compared with the rest.</value>
+    <value>Pictures that are blurry compared with the rest: {0}.</value>
   </data>
   <data name="Eval_A_blurry_images" xml:space="preserve">
     <value>Check the focus and replace them with sharp pictures.</value>
   </data>
   <data name="Eval_F_underexposed_images" xml:space="preserve">
-    <value>{0} pictures are much darker than the rest.</value>
+    <value>Pictures much darker than the rest: {0}.</value>
   </data>
   <data name="Eval_A_underexposed_images" xml:space="preserve">
     <value>Check the lighting and the exposure; replace them if details are lost.</value>
   </data>
   <data name="Eval_F_overexposed_images" xml:space="preserve">
-    <value>{0} pictures are much brighter than the rest.</value>
+    <value>Pictures much brighter than the rest: {0}.</value>
   </data>
   <data name="Eval_A_overexposed_images" xml:space="preserve">
     <value>Check the lighting and the exposure; replace them if details are lost.</value>
   </data>
   <data name="Eval_F_low_resolution" xml:space="preserve">
-    <value>{0} pictures have a very low resolution.</value>
+    <value>Pictures with a very low resolution: {0}.</value>
   </data>
   <data name="Eval_A_low_resolution" xml:space="preserve">
     <value>Use pictures with at least 512 pixels on the long side of the inspected area.</value>
   </data>
   <data name="Eval_F_inconsistent_resolution" xml:space="preserve">
-    <value>{0} pictures have a different size than most ({1} sizes in the project).</value>
+    <value>Pictures with a different size than most: {0} (sizes in the project: {1}).</value>
   </data>
   <data name="Eval_A_inconsistent_resolution" xml:space="preserve">
     <value>If possible, take all pictures with the same camera and settings.</value>
   </data>
   <data name="Eval_F_near_duplicates" xml:space="preserve">
-    <value>{0} pictures are almost identical to another one.</value>
+    <value>Pictures almost identical to another one: {0}.</value>
   </data>
   <data name="Eval_A_near_duplicates" xml:space="preserve">
     <value>They add no information: delete the copies and add different pictures.</value>
   </data>
   <data name="Eval_F_train_test_leak" xml:space="preserve">
-    <value>{0} training pictures are almost identical to a test picture.</value>
+    <value>Training pictures almost identical to a test picture: {0}.</value>
   </data>
   <data name="Eval_A_train_test_leak" xml:space="preserve">
     <value>Delete these training pictures; otherwise the measured accuracy would be too optimistic.</value>
   </data>
   <data name="Eval_F_empty_mask" xml:space="preserve">
-    <value>{0} masks have nothing marked.</value>
+    <value>Masks with nothing marked: {0}.</value>
   </data>
   <data name="Eval_A_empty_mask" xml:space="preserve">
     <value>Open each picture and mark the defect, or label it OK.</value>
   </data>
   <data name="Eval_F_tiny_mask" xml:space="preserve">
-    <value>{0} masks mark fewer than 16 pixels.</value>
+    <value>Masks that mark fewer than 16 pixels: {0}.</value>
   </data>
   <data name="Eval_A_tiny_mask" xml:space="preserve">
     <value>Check that the whole defect is marked. A defect this small may vanish at 512×512: consider a region of interest.</value>
   </data>
   <data name="Eval_F_large_mask" xml:space="preserve">
-    <value>{0} masks cover more than 60% of the picture.</value>
+    <value>Masks that cover more than 60% of the picture: {0}.</value>
   </data>
   <data name="Eval_A_large_mask" xml:space="preserve">
     <value>Mark only the defect, not the whole part.</value>
   </data>
   <data name="Eval_F_unknown_mask_class" xml:space="preserve">
-    <value>{0} masks use a defect type that is not active.</value>
+    <value>Masks that use a defect type that is not active: {0}.</value>
   </data>
   <data name="Eval_A_unknown_mask_class" xml:space="preserve">
     <value>Reactivate the defect type on the Projects page or mark the pictures again.</value>
@@ -1153,7 +1153,7 @@
     <value>Add pictures that differ: other parts, positions and lighting that really occur on the line.</value>
   </data>
   <data name="Eval_F_unusual_images" xml:space="preserve">
-    <value>{0} OK pictures look very different from all the others.</value>
+    <value>OK pictures that look very different from all the others: {0}.</value>
   </data>
   <data name="Eval_A_unusual_images" xml:space="preserve">
     <value>Check that they show the right product and have the right label.</value>
@@ -1168,7 +1168,7 @@
     <value>The estimated separation, {0}%, is below the target of {1}%.</value>
   </data>
   <data name="Eval_A_estimate_improving_known" xml:space="preserve">
-    <value>The estimate improves with more pictures: about {0} more OK pictures should reach the target.</value>
+    <value>The estimate improves with more pictures. OK pictures to add to reach the target: about {0}.</value>
   </data>
   <data name="Eval_A_estimate_improving_unknown" xml:space="preserve">
     <value>The estimate improves with more pictures, but far more would be needed than the project has. Check the quality of the pictures and of the marking first.</value>

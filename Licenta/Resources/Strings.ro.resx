@@ -922,7 +922,7 @@
     <value>Datasetul s-a schimbat de atunci: evaluează din nou.</value>
   </data>
   <data name="Eval_ReportHeader" xml:space="preserve">
-    <value>Evaluat la {0} de {1}, {2} poze.</value>
+    <value>Evaluat la {0} de {1}. Poze: {2}.</value>
   </data>
   <data name="Eval_History_Item" xml:space="preserve">
     <value>{0} · {1} / 100 · {2} · {3}</value>
@@ -1018,7 +1018,7 @@
     <value>Prea puține poze OK: {0} din {1}.</value>
   </data>
   <data name="Eval_A_too_few_ok_images" xml:space="preserve">
-    <value>Mai adaugă aproximativ {0} poze OK.</value>
+    <value>Poze OK de adăugat: aproximativ {0}.</value>
   </data>
   <data name="Eval_F_no_defect_types" xml:space="preserve">
     <value>Proiectul nu are niciun tip de defect activ.</value>
@@ -1030,7 +1030,7 @@
     <value>Prea puține poze cu defectul „{0}”: {1} din {2}.</value>
   </data>
   <data name="Eval_A_too_few_defect_images" xml:space="preserve">
-    <value>Mai adaugă aproximativ {0} poze cu defectul „{1}” și marchează-l pe fiecare.</value>
+    <value>Poze cu defectul „{1}” de adăugat și marcat: aproximativ {0}.</value>
   </data>
   <data name="Eval_F_no_ok_in_test" xml:space="preserve">
     <value>Setul de test nu are nicio poză OK.</value>
@@ -1051,97 +1051,97 @@
     <value>Mai adaugă poze cu acest defect; fără poze de test, detectarea lui nu poate fi măsurată.</value>
   </data>
   <data name="Eval_F_test_set_too_small" xml:space="preserve">
-    <value>Setul de test are {0} poze; ținta proiectului cere {1}.</value>
+    <value>Poze în setul de test: {0}; ținta proiectului cere {1}.</value>
   </data>
   <data name="Eval_A_test_set_too_small" xml:space="preserve">
-    <value>Cu setul de test actual se poate susține o acuratețe de cel mult {0}%. Pentru țintă, mai adaugă aproximativ {1} poze în total.</value>
+    <value>Cu setul de test actual se poate susține o acuratețe de cel mult {0}%. Poze de adăugat în total pentru țintă: aproximativ {1}.</value>
   </data>
   <data name="Eval_F_unannotated_defect_images" xml:space="preserve">
-    <value>{0} poze cu eticheta „defect” nu au nimic marcat.</value>
+    <value>Poze cu eticheta „defect” fără nimic marcat: {0}.</value>
   </data>
   <data name="Eval_A_unannotated_defect_images" xml:space="preserve">
     <value>Marchează defectul cu Brush pe fiecare sau schimbă-le eticheta în OK.</value>
   </data>
   <data name="Eval_F_defect_type_imbalance" xml:space="preserve">
-    <value>Tipurile de defecte sunt dezechilibrate: „{0}” are {1} poze, „{2}” are {3}.</value>
+    <value>Tipurile de defecte sunt dezechilibrate: „{0}” apare în {1} poze, „{2}” în {3}.</value>
   </data>
   <data name="Eval_A_defect_type_imbalance" xml:space="preserve">
     <value>Adaugă poze cu tipurile de defecte mai rare.</value>
   </data>
   <data name="Eval_F_unreadable_image" xml:space="preserve">
-    <value>{0} poze nu pot fi citite din folderul de date.</value>
+    <value>Poze care nu pot fi citite din folderul de date: {0}.</value>
   </data>
   <data name="Eval_A_unreadable_image" xml:space="preserve">
     <value>Șterge-le și importă din nou fișierele originale.</value>
   </data>
   <data name="Eval_F_unreadable_mask" xml:space="preserve">
-    <value>Masca a {0} poze nu poate fi citită.</value>
+    <value>Poze a căror mască nu poate fi citită: {0}.</value>
   </data>
   <data name="Eval_A_unreadable_mask" xml:space="preserve">
     <value>Deschide-le pe rând și marchează din nou defectul.</value>
   </data>
   <data name="Eval_F_blurry_images" xml:space="preserve">
-    <value>{0} poze sunt neclare față de restul.</value>
+    <value>Poze neclare față de restul: {0}.</value>
   </data>
   <data name="Eval_A_blurry_images" xml:space="preserve">
     <value>Verifică focalizarea și înlocuiește-le cu poze clare.</value>
   </data>
   <data name="Eval_F_underexposed_images" xml:space="preserve">
-    <value>{0} poze sunt mult mai întunecate decât restul.</value>
+    <value>Poze mult mai întunecate decât restul: {0}.</value>
   </data>
   <data name="Eval_A_underexposed_images" xml:space="preserve">
     <value>Verifică iluminarea și expunerea; înlocuiește-le dacă se pierd detalii.</value>
   </data>
   <data name="Eval_F_overexposed_images" xml:space="preserve">
-    <value>{0} poze sunt mult mai luminoase decât restul.</value>
+    <value>Poze mult mai luminoase decât restul: {0}.</value>
   </data>
   <data name="Eval_A_overexposed_images" xml:space="preserve">
     <value>Verifică iluminarea și expunerea; înlocuiește-le dacă se pierd detalii.</value>
   </data>
   <data name="Eval_F_low_resolution" xml:space="preserve">
-    <value>{0} poze au o rezoluție foarte mică.</value>
+    <value>Poze cu rezoluție foarte mică: {0}.</value>
   </data>
   <data name="Eval_A_low_resolution" xml:space="preserve">
     <value>Folosește poze cu cel puțin 512 pixeli pe latura mare a zonei inspectate.</value>
   </data>
   <data name="Eval_F_inconsistent_resolution" xml:space="preserve">
-    <value>{0} poze au altă mărime decât majoritatea ({1} mărimi în proiect).</value>
+    <value>Poze cu altă mărime decât majoritatea: {0} (mărimi în proiect: {1}).</value>
   </data>
   <data name="Eval_A_inconsistent_resolution" xml:space="preserve">
     <value>Dacă se poate, fă toate pozele cu aceeași cameră și aceleași setări.</value>
   </data>
   <data name="Eval_F_near_duplicates" xml:space="preserve">
-    <value>{0} poze sunt aproape identice cu o alta.</value>
+    <value>Poze aproape identice cu o alta: {0}.</value>
   </data>
   <data name="Eval_A_near_duplicates" xml:space="preserve">
     <value>Nu aduc informație: șterge copiile și adaugă poze diferite.</value>
   </data>
   <data name="Eval_F_train_test_leak" xml:space="preserve">
-    <value>{0} poze de antrenare sunt aproape identice cu o poză de test.</value>
+    <value>Poze de antrenare aproape identice cu o poză de test: {0}.</value>
   </data>
   <data name="Eval_A_train_test_leak" xml:space="preserve">
     <value>Șterge aceste poze de antrenare; altfel acuratețea măsurată ar ieși prea optimistă.</value>
   </data>
   <data name="Eval_F_empty_mask" xml:space="preserve">
-    <value>{0} măști nu au nimic marcat.</value>
+    <value>Măști fără nimic marcat: {0}.</value>
   </data>
   <data name="Eval_A_empty_mask" xml:space="preserve">
     <value>Deschide fiecare poză și marchează defectul sau schimbă-i eticheta în OK.</value>
   </data>
   <data name="Eval_F_tiny_mask" xml:space="preserve">
-    <value>{0} măști marchează mai puțin de 16 pixeli.</value>
+    <value>Măști care marchează mai puțin de 16 pixeli: {0}.</value>
   </data>
   <data name="Eval_A_tiny_mask" xml:space="preserve">
     <value>Verifică dacă tot defectul este marcat. Un defect atât de mic poate dispărea la 512×512: ia în calcul o zonă de interes.</value>
   </data>
   <data name="Eval_F_large_mask" xml:space="preserve">
-    <value>{0} măști acoperă peste 60% din poză.</value>
+    <value>Măști care acoperă peste 60% din poză: {0}.</value>
   </data>
   <data name="Eval_A_large_mask" xml:space="preserve">
     <value>Marchează doar defectul, nu toată piesa.</value>
   </data>
   <data name="Eval_F_unknown_mask_class" xml:space="preserve">
-    <value>{0} măști folosesc un tip de defect care nu este activ.</value>
+    <value>Măști care folosesc un tip de defect care nu este activ: {0}.</value>
   </data>
   <data name="Eval_A_unknown_mask_class" xml:space="preserve">
     <value>Reactivează tipul de defect în pagina Proiecte sau marchează din nou pozele.</value>
@@ -1153,7 +1153,7 @@
     <value>Adaugă poze care diferă: alte piese, poziții și iluminări care apar cu adevărat pe linie.</value>
   </data>
   <data name="Eval_F_unusual_images" xml:space="preserve">
-    <value>{0} poze OK arată foarte diferit de toate celelalte.</value>
+    <value>Poze OK care arată foarte diferit de toate celelalte: {0}.</value>
   </data>
   <data name="Eval_A_unusual_images" xml:space="preserve">
     <value>Verifică dacă arată produsul corect și au eticheta corectă.</value>
@@ -1168,7 +1168,7 @@
     <value>Separarea estimată, {0}%, este sub ținta de {1}%.</value>
   </data>
   <data name="Eval_A_estimate_improving_known" xml:space="preserve">
-    <value>Estimarea crește cu numărul de poze: cu aproximativ {0} poze OK în plus ținta ar trebui atinsă.</value>
+    <value>Estimarea crește cu numărul de poze. Poze OK de adăugat pentru a atinge ținta: aproximativ {0}.</value>
   </data>
   <data name="Eval_A_estimate_improving_unknown" xml:space="preserve">
     <value>Estimarea crește cu numărul de poze, dar ar fi nevoie de mult mai multe decât are proiectul. Verifică întâi calitatea pozelor și a marcajelor.</value>
