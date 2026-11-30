@@ -35,7 +35,9 @@ Decizii care se aplică la toți pașii:
   Fiecare pas adaugă doar tabelele de care are nevoie. Tabela `dbo.SchemaVersion` ține
   evidența; aplicația refuză să pornească dacă versiunea bazei de date nu se potrivește.
 - **Imaginile și modelele stau pe disc, metadatele în SQL.** Rădăcina datelor este
-  configurabilă (implicit `%ProgramData%\Licenta\data`), cu un folder per proiect.
+  configurabilă, cu un folder per proiect. Datele sunt ale unui singur cont Windows, deci
+  valoarea implicită este `%LOCALAPPDATA%\Licenta\data` (decis pe 2026-11-30; până la Pasul 4
+  codul are încă `%ProgramData%\Licenta\data`, în care nu se scrie nimic).
 - **Aplicația vorbește cu serverul Python prin HTTP pe `127.0.0.1`**, pe un port ales de
   server la fiecare pornire, cu token trimis procesului prin variabilă de mediu, nu prin linia
   de comandă.
@@ -338,9 +340,10 @@ Se măsoară și se notează în `memory.md`: RAM și VRAM în fiecare stare (do
   de primul fișier scris acolo: aplicația creează rădăcina cu drepturi explicite (fără
   moștenirea de la `%ProgramData%`), refuză să pornească pe o rădăcină al cărei proprietar nu
   este contul curent sau grupul administratorilor, iar deschiderea unui fișier după validarea
-  căii nu urmează legături apărute între timp. De decis cu utilizatorul: datele sunt ale unui
-  singur cont Windows (atunci implicit devine `%LOCALAPPDATA%`) sau comune mai multor conturi
-  de pe același calculator (atunci drepturile se dau unui grup, la instalare).
+  căii nu urmează legături apărute între timp. **Decis de utilizator pe 2026-11-30: datele
+  sunt ale unui singur cont Windows.** Valoarea implicită devine `%LOCALAPPDATA%\Licenta\data`,
+  unde are acces doar acel cont; verificarea proprietarului rămâne, pentru cazul în care
+  rădăcina este mutată din configurare în alt loc.
 
 Risc cunoscut, de discutat cu utilizatorul la acest pas: un defect foarte mic pe o poză mare
 poate dispărea la 512×512. Soluții posibile: ROI sau împărțirea imaginii în bucăți.

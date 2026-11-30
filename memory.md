@@ -466,6 +466,7 @@ Toate sunt închise, cu o precizare la a cincea:
 | Joburile rulează pe un fir din procesul serverului, unul singur activ | Modelul de inspecție va sta în același proces; tot VRAM-ul se eliberează doar la oprirea procesului |
 | `MlServerHost` este singleton și trăiește peste autentificări | Procesul ține de aplicație, nu de utilizatorul autentificat |
 | Dependențele Python sunt instalate doar cu verificare prin hash | Cerința de securitate a proiectului |
+| Datele (poze, modele) sunt ale unui singur cont Windows; rădăcina de date implicită devine `%LOCALAPPDATA%\Licenta\data` (decis de utilizator pe 2026-11-30; se aplică la Pasul 4) | În `%ProgramData%` orice cont poate crea și scrie foldere; în `%LOCALAPPDATA%` are acces doar contul care folosește aplicația |
 | Testele de integrare pe Windows rulează pe LocalDB | SQL Server Express acceptă implicit doar autentificare Windows; LocalDB acceptă și conturi SQL și nu cere drepturi de administrator |
 
 ## Cerințe ale utilizatorului de ținut minte
@@ -525,10 +526,6 @@ Toate sunt închise, cu o precizare la a cincea:
 
 - Cele două conversații din claude.ai menționate de utilizator nu pot fi citite din sesiunea
   de cod; dacă au decizii importante, trebuie lipite aici.
-- **Datele (poze, modele) sunt ale unui singur cont Windows sau comune mai multor conturi de
-  pe același calculator?** De răspuns înainte de Pasul 4. Un singur cont: rădăcina de date se
-  mută implicit în `%LOCALAPPDATA%`, unde doar acel cont are acces. Mai multe conturi: rămâne
-  în `%ProgramData%`, dar drepturile trebuie date unui grup, la instalare, de un administrator.
 - **Parolă de schimbat la primul login?** Acum, parola pusă de un Admin la crearea contului
   sau la resetare rămâne valabilă până o schimbă utilizatorul din Settings. Se poate adăuga
   obligația de a o schimba la prima autentificare (o coloană în `Users`, o migrare nouă și un
@@ -538,8 +535,10 @@ Toate sunt închise, cu o precizare la a cincea:
 
 Specificația completă este în `docs/plan.md`, secțiunea „Pasul 4”. De ținut cont din Pasul 3:
 
-- **Întâi drepturile pe rădăcina de date** (constatarea review-ului, descrisă în plan la
-  Pasul 4) și răspunsul utilizatorului la întrebarea de mai sus despre conturile Windows.
+- **Întâi rădăcina de date**: utilizatorul a decis că datele sunt ale unui singur cont
+  Windows. Valoarea implicită se mută în `%LOCALAPPDATA%\Licenta\data` (`StorageOptions` și
+  `appsettings.json`, cu testele lor), iar aplicația verifică la pornire că proprietarul
+  folderului este contul curent (detaliile sunt în plan, la Pasul 4).
 - `StorageOptions.ResolveDataRoot()` dă rădăcina; serverul ML primește aceeași valoare.
 - Pasul 4 nu are nevoie de serverul ML: imaginile sunt prelucrate de aplicație.
 - O pagină care va avea nevoie de server îl cere prin `IMlClient`; cine ține un job sau o
