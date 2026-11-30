@@ -423,4 +423,367 @@
   <data name="Settings_Password_WrongCurrent" xml:space="preserve">
     <value>Parola curentă este incorectă.</value>
   </data>
+  <data name="Error_DataRoot" xml:space="preserve">
+    <value>Folderul în care se păstrează imaginile nu poate fi folosit: nu a putut fi creat sau alt cont Windows îl poate modifica. Verifică Storage:DataRoot în configurare. Detaliile au fost salvate în log.</value>
+  </data>
+  <data name="Dataset_Err_NotFound" xml:space="preserve">
+    <value>Acest element nu mai există. Lista a fost reîncărcată.</value>
+  </data>
+  <data name="Dataset_Err_Archived" xml:space="preserve">
+    <value>Acest proiect este arhivat, deci nimic din el nu poate fi schimbat. Restaurează-l întâi din pagina Proiecte.</value>
+  </data>
+  <data name="Dataset_Err_Storage" xml:space="preserve">
+    <value>Un fișier nu a putut fi citit sau scris în folderul de date. Detaliile au fost salvate în log.</value>
+  </data>
+  <data name="Projects_New" xml:space="preserve">
+    <value>Proiect nou</value>
+  </data>
+  <data name="Projects_Edit" xml:space="preserve">
+    <value>Editează</value>
+  </data>
+  <data name="Projects_Archive" xml:space="preserve">
+    <value>Arhivează</value>
+  </data>
+  <data name="Projects_Restore" xml:space="preserve">
+    <value>Restaurează</value>
+  </data>
+  <data name="Projects_ShowArchived" xml:space="preserve">
+    <value>Arată proiectele arhivate</value>
+  </data>
+  <data name="Projects_Column_Name" xml:space="preserve">
+    <value>Proiect</value>
+  </data>
+  <data name="Projects_Column_Images" xml:space="preserve">
+    <value>Imagini</value>
+  </data>
+  <data name="Projects_Column_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Projects_Column_Defect" xml:space="preserve">
+    <value>Defect</value>
+  </data>
+  <data name="Projects_Column_Test" xml:space="preserve">
+    <value>Test</value>
+  </data>
+  <data name="Projects_Column_Status" xml:space="preserve">
+    <value>Stare</value>
+  </data>
+  <data name="Projects_Column_Created" xml:space="preserve">
+    <value>Creat</value>
+  </data>
+  <data name="Projects_Status_Active" xml:space="preserve">
+    <value>Activ</value>
+  </data>
+  <data name="Projects_Status_Archived" xml:space="preserve">
+    <value>Arhivat</value>
+  </data>
+  <data name="Projects_Form_CreateTitle" xml:space="preserve">
+    <value>Proiect nou</value>
+  </data>
+  <data name="Projects_Form_EditTitle" xml:space="preserve">
+    <value>Detaliile proiectului</value>
+  </data>
+  <data name="Projects_Form_Save" xml:space="preserve">
+    <value>Salvează</value>
+  </data>
+  <data name="Projects_Field_Name" xml:space="preserve">
+    <value>Nume</value>
+  </data>
+  <data name="Projects_Field_Description" xml:space="preserve">
+    <value>Descriere (opțional)</value>
+  </data>
+  <data name="Projects_Field_TestPercent" xml:space="preserve">
+    <value>Imagini păstrate pentru test (%)</value>
+  </data>
+  <data name="Projects_TestPercent_Info" xml:space="preserve">
+    <value>Această parte din imaginile importate este pusă deoparte ca set fix de test. Acele imagini nu sunt folosite niciodată la antrenare, iar procentul nu mai poate fi schimbat.</value>
+  </data>
+  <data name="Projects_Roi_Title" xml:space="preserve">
+    <value>Zonă de interes</value>
+  </data>
+  <data name="Projects_Roi_Explanation" xml:space="preserve">
+    <value>Opțional. Din fiecare imagine se folosește doar această parte, în procente din lățimea și înălțimea imaginii. Util când produsul ocupă o parte mică din poză.</value>
+  </data>
+  <data name="Projects_Roi_Locked" xml:space="preserve">
+    <value>Proiectul are deja imagini, deci zona nu mai poate fi schimbată.</value>
+  </data>
+  <data name="Projects_Roi_Use" xml:space="preserve">
+    <value>Folosește o zonă de interes</value>
+  </data>
+  <data name="Projects_Roi_Left" xml:space="preserve">
+    <value>Stânga (%)</value>
+  </data>
+  <data name="Projects_Roi_Top" xml:space="preserve">
+    <value>Sus (%)</value>
+  </data>
+  <data name="Projects_Roi_Width" xml:space="preserve">
+    <value>Lățime (%)</value>
+  </data>
+  <data name="Projects_Roi_Height" xml:space="preserve">
+    <value>Înălțime (%)</value>
+  </data>
+  <data name="Projects_Archive_ConfirmTitle" xml:space="preserve">
+    <value>Arhivezi acest proiect?</value>
+  </data>
+  <data name="Projects_Archive_ConfirmMessage" xml:space="preserve">
+    <value>„{0}” rămâne așa cum este, cu toate imaginile lui, dar nimic din el nu poate fi schimbat până când este restaurat.</value>
+  </data>
+  <data name="Projects_Msg_Created" xml:space="preserve">
+    <value>Proiectul „{0}” a fost creat.</value>
+  </data>
+  <data name="Projects_Msg_Saved" xml:space="preserve">
+    <value>Proiectul „{0}” a fost salvat.</value>
+  </data>
+  <data name="Projects_Msg_Archived" xml:space="preserve">
+    <value>Proiectul „{0}” a fost arhivat.</value>
+  </data>
+  <data name="Projects_Msg_Restored" xml:space="preserve">
+    <value>Proiectul „{0}” a fost restaurat.</value>
+  </data>
+  <data name="Projects_Err_InvalidName" xml:space="preserve">
+    <value>Scrie un nume de cel mult 100 de caractere.</value>
+  </data>
+  <data name="Projects_Err_InvalidDescription" xml:space="preserve">
+    <value>Descrierea poate avea cel mult 500 de caractere.</value>
+  </data>
+  <data name="Projects_Err_InvalidTestPercent" xml:space="preserve">
+    <value>Procentul de test trebuie să fie un număr întreg între {0} și {1}.</value>
+  </data>
+  <data name="Projects_Err_InvalidRoi" xml:space="preserve">
+    <value>Zona de interes nu este validă. Lățimea și înălțimea trebuie să fie de cel puțin 5%, iar zona trebuie să încapă în imagine.</value>
+  </data>
+  <data name="Projects_Err_RoiLocked" xml:space="preserve">
+    <value>Celelalte detalii au fost salvate, dar zona de interes nu: între timp au fost adăugate imagini în proiect.</value>
+  </data>
+  <data name="Projects_Err_NameTaken" xml:space="preserve">
+    <value>Există deja un proiect cu acest nume.</value>
+  </data>
+  <data name="DefectTypes_Title" xml:space="preserve">
+    <value>Tipurile de defecte ale proiectului „{0}”</value>
+  </data>
+  <data name="DefectTypes_Explanation" xml:space="preserve">
+    <value>Felurile de defecte pe care le marchezi pe imagini cu unealta Brush. Un tip nu poate fi șters, pentru că măștile deja desenate îl folosesc; dezactivează-l ca să nu mai fie oferit.</value>
+  </data>
+  <data name="DefectTypes_Column_Index" xml:space="preserve">
+    <value>Nr.</value>
+  </data>
+  <data name="DefectTypes_Column_Name" xml:space="preserve">
+    <value>Tip de defect</value>
+  </data>
+  <data name="DefectTypes_Column_Status" xml:space="preserve">
+    <value>Stare</value>
+  </data>
+  <data name="DefectTypes_Status_Active" xml:space="preserve">
+    <value>Activ</value>
+  </data>
+  <data name="DefectTypes_Status_Inactive" xml:space="preserve">
+    <value>Inactiv</value>
+  </data>
+  <data name="DefectTypes_NewName" xml:space="preserve">
+    <value>Tip de defect nou</value>
+  </data>
+  <data name="DefectTypes_Add" xml:space="preserve">
+    <value>Adaugă</value>
+  </data>
+  <data name="DefectTypes_SelectedName" xml:space="preserve">
+    <value>Numele tipului selectat</value>
+  </data>
+  <data name="DefectTypes_Rename" xml:space="preserve">
+    <value>Redenumește</value>
+  </data>
+  <data name="DefectTypes_Activate" xml:space="preserve">
+    <value>Activează</value>
+  </data>
+  <data name="DefectTypes_Deactivate" xml:space="preserve">
+    <value>Dezactivează</value>
+  </data>
+  <data name="DefectTypes_Msg_Added" xml:space="preserve">
+    <value>Tipul de defect „{0}” a fost adăugat.</value>
+  </data>
+  <data name="DefectTypes_Msg_Saved" xml:space="preserve">
+    <value>Tipul de defect „{0}” a fost salvat.</value>
+  </data>
+  <data name="DefectTypes_Err_InvalidName" xml:space="preserve">
+    <value>Scrie un nume de cel mult 60 de caractere.</value>
+  </data>
+  <data name="DefectTypes_Err_NameTaken" xml:space="preserve">
+    <value>Proiectul are deja un tip de defect cu acest nume.</value>
+  </data>
+  <data name="DefectTypes_Err_Limit" xml:space="preserve">
+    <value>Un proiect poate avea cel mult {0} tipuri de defecte.</value>
+  </data>
+  <data name="Dataset_Project" xml:space="preserve">
+    <value>Proiect</value>
+  </data>
+  <data name="Dataset_ImportAs" xml:space="preserve">
+    <value>Adaugă imaginile ca</value>
+  </data>
+  <data name="Dataset_ImportFiles" xml:space="preserve">
+    <value>Adaugă fișiere</value>
+  </data>
+  <data name="Dataset_ImportFolder" xml:space="preserve">
+    <value>Adaugă un folder</value>
+  </data>
+  <data name="Dataset_CancelImport" xml:space="preserve">
+    <value>Oprește</value>
+  </data>
+  <data name="Dataset_Filter" xml:space="preserve">
+    <value>Arată</value>
+  </data>
+  <data name="Dataset_Filter_All" xml:space="preserve">
+    <value>Toate imaginile</value>
+  </data>
+  <data name="Dataset_Label_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Dataset_Label_Defect" xml:space="preserve">
+    <value>Defect</value>
+  </data>
+  <data name="Dataset_Split_Train" xml:space="preserve">
+    <value>Antrenare</value>
+  </data>
+  <data name="Dataset_Split_Test" xml:space="preserve">
+    <value>Test</value>
+  </data>
+  <data name="Dataset_Marked" xml:space="preserve">
+    <value>Marcat</value>
+  </data>
+  <data name="Dataset_NotMarked" xml:space="preserve">
+    <value>Nemarcat încă</value>
+  </data>
+  <data name="Dataset_Summary" xml:space="preserve">
+    <value>{0} imagini: {1} OK, {2} cu defecte, {3} în setul de test</value>
+  </data>
+  <data name="Dataset_Hint_SelectImage" xml:space="preserve">
+    <value>Selectează o imagine din listă ca să o vezi aici.</value>
+  </data>
+  <data name="Dataset_Hint_OkImage" xml:space="preserve">
+    <value>Această imagine are eticheta OK. Marcheaz-o ca defect ca să poți desena pe ea.</value>
+  </data>
+  <data name="Dataset_Hint_NoDefectTypes" xml:space="preserve">
+    <value>Proiectul nu are niciun tip de defect activ. Adaugă unul în pagina Proiecte.</value>
+  </data>
+  <data name="Dataset_Brush_Type" xml:space="preserve">
+    <value>Tip de defect</value>
+  </data>
+  <data name="Dataset_Brush_Size" xml:space="preserve">
+    <value>Mărimea pensulei</value>
+  </data>
+  <data name="Dataset_Brush_Eraser" xml:space="preserve">
+    <value>Radieră</value>
+  </data>
+  <data name="Dataset_Undo" xml:space="preserve">
+    <value>Anulează</value>
+  </data>
+  <data name="Dataset_Redo" xml:space="preserve">
+    <value>Refă</value>
+  </data>
+  <data name="Dataset_ClearMask" xml:space="preserve">
+    <value>Șterge tot</value>
+  </data>
+  <data name="Dataset_FitView" xml:space="preserve">
+    <value>Încadrează</value>
+  </data>
+  <data name="Dataset_SaveMask" xml:space="preserve">
+    <value>Salvează masca</value>
+  </data>
+  <data name="Dataset_Discard" xml:space="preserve">
+    <value>Renunță</value>
+  </data>
+  <data name="Dataset_MarkAsOk" xml:space="preserve">
+    <value>Marchează ca OK</value>
+  </data>
+  <data name="Dataset_MarkAsDefect" xml:space="preserve">
+    <value>Marchează ca defect</value>
+  </data>
+  <data name="Dataset_Delete" xml:space="preserve">
+    <value>Șterge imaginea</value>
+  </data>
+  <data name="Dataset_Editor_Help" xml:space="preserve">
+    <value>Butonul stâng: desenezi. Butonul drept: muți imaginea. Rotița: zoom. Ctrl+Z, Ctrl+Y: anulezi și refaci. Ctrl+S: salvezi.</value>
+  </data>
+  <data name="Dataset_MarkOk_ConfirmTitle" xml:space="preserve">
+    <value>Marchezi imaginea ca OK?</value>
+  </data>
+  <data name="Dataset_MarkOk_ConfirmMessage" xml:space="preserve">
+    <value>Ce este desenat pe această imagine va fi șters.</value>
+  </data>
+  <data name="Dataset_Delete_ConfirmTitle" xml:space="preserve">
+    <value>Ștergi această imagine?</value>
+  </data>
+  <data name="Dataset_Delete_ConfirmMessage" xml:space="preserve">
+    <value>„{0}” și masca ei vor fi scoase din proiect. Operația nu poate fi anulată.</value>
+  </data>
+  <data name="Dataset_Delete_ConfirmTestMessage" xml:space="preserve">
+    <value>„{0}” face parte din setul fix de test. Ștergerea ei micșorează setul de test, deci acuratețea se măsoară pe mai puține imagini. Operația nu poate fi anulată.</value>
+  </data>
+  <data name="Dataset_Unsaved_Title" xml:space="preserve">
+    <value>Salvezi masca?</value>
+  </data>
+  <data name="Dataset_Unsaved_Message" xml:space="preserve">
+    <value>Ce ai desenat pe „{0}” nu este încă salvat.</value>
+  </data>
+  <data name="Dataset_Import_Progress" xml:space="preserve">
+    <value>{0} din {1}</value>
+  </data>
+  <data name="Dataset_Import_Summary" xml:space="preserve">
+    <value>Adăugate: {0} ({1} în setul de test). Deja în proiect: {2}. Respinse: {3}.</value>
+  </data>
+  <data name="Dataset_Import_NearDuplicates" xml:space="preserve">
+    <value>{0} dintre ele seamănă cu o imagine deja existentă în proiect și au mers în aceeași parte cu ea.</value>
+  </data>
+  <data name="Dataset_Import_Cancelled" xml:space="preserve">
+    <value>Importul a fost oprit înainte de final.</value>
+  </data>
+  <data name="Dataset_Import_RejectedHint" xml:space="preserve">
+    <value>Un fișier este respins când nu este o poză JPEG, PNG, BMP sau WebP, este deteriorat, are peste 50 MB sau are o latură sub 16 sau peste 12000 de pixeli.</value>
+  </data>
+  <data name="Dataset_Msg_MaskSaved" xml:space="preserve">
+    <value>Masca a fost salvată.</value>
+  </data>
+  <data name="Dataset_Msg_Deleted" xml:space="preserve">
+    <value>„{0}” a fost ștearsă.</value>
+  </data>
+  <data name="Dataset_Err_NoImagesInFolder" xml:space="preserve">
+    <value>În acel folder nu a fost găsit niciun fișier imagine.</value>
+  </data>
+  <data name="Dataset_Err_TooManyFiles" xml:space="preserve">
+    <value>Se pot adăuga cel mult {0} fișiere odată.</value>
+  </data>
+  <data name="Dataset_Err_Camera" xml:space="preserve">
+    <value>Camera nu a putut fi deschisă. Verifică dacă este conectată și nu este folosită de altă aplicație.</value>
+  </data>
+  <data name="Dataset_Err_ImageUnreadable" xml:space="preserve">
+    <value>Poza acestei imagini nu a putut fi citită din folderul de date.</value>
+  </data>
+  <data name="Dataset_Err_MaskUnreadable" xml:space="preserve">
+    <value>Masca salvată a acestei imagini nu a putut fi citită. Editorul pornește gol; la salvare, masca veche este înlocuită.</value>
+  </data>
+  <data name="Dataset_Picker_FilesTitle" xml:space="preserve">
+    <value>Alege imaginile de adăugat</value>
+  </data>
+  <data name="Dataset_Picker_FilesFilter" xml:space="preserve">
+    <value>Imagini</value>
+  </data>
+  <data name="Dataset_Picker_FolderTitle" xml:space="preserve">
+    <value>Alege folderul cu imagini</value>
+  </data>
+  <data name="Dataset_Camera_Open" xml:space="preserve">
+    <value>Cameră</value>
+  </data>
+  <data name="Dataset_Camera_Index" xml:space="preserve">
+    <value>Numărul camerei (0 este prima)</value>
+  </data>
+  <data name="Dataset_Camera_Title" xml:space="preserve">
+    <value>Cameră</value>
+  </data>
+  <data name="Dataset_Camera_Explanation" xml:space="preserve">
+    <value>Fiecare poză făcută este adăugată în proiect cu eticheta aleasă mai sus.</value>
+  </data>
+  <data name="Dataset_Camera_Capture" xml:space="preserve">
+    <value>Fă o poză</value>
+  </data>
+  <data name="Dataset_Camera_Close" xml:space="preserve">
+    <value>Închide camera</value>
+  </data>
 </root>

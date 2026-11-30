@@ -1,0 +1,1027 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Licenta.Core.Data;
+using Licenta.Core.Dataset;
+using Licenta.Core.Logging;
+using Licenta.Core.Storage;
+using Licenta.Core.Ui;
+using Microsoft.Extensions.Logging;
+
+namespace Licenta.Core.ViewModels;
+
+/// <summary>Which images the list of the Dataset page shows.</summary>
+public enum ImageFilter
+{
+    All,
+    Ok,
+    Defect,
+    Test,
+
+    /// <summary>Labelled as defect but with nothing marked yet.</summary>
+    NotAnnotated,
+}
+
+/// <summary>One image in the list of the Dataset page.</summary>
+public sealed class ImageItemViewModel : ObservableObject
+{
+    private readonly ILocalizer _localizer;
+    private readonly Func<DatasetImage, CancellationToken, Task<byte[]?>> _readWorkImage;
+
+    public ImageItemViewModel(DatasetImage image, ILocalizer localizer, Func<DatasetImage, CancellationToken, Task<byte[]?>> readWorkImage)
+    {
+        Image = image ?? throw new ArgumentNullException(nameof(image));
+        _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
+        _readWorkImage = readWorkImage ?? throw new ArgumentNullException(nameof(readWorkImage));
+    }
+
+    public DatasetImage Image { get; private set; }
+
+    public long ImageId => Image.ImageId;
+
+    public string Name => Image.OriginalName;
+
+    public bool IsDefect => Image.Label == ImageLabel.Defect;
+
+    public bool IsTest => Image.Split == DatasetSplit.Test;
+
+    public bool IsAnnotated => Image.MaskKey is not null;
+
+    public string LabelText => _localizer[IsDefect ? TextKeys.DatasetLabelDefect : TextKeys.DatasetLabelOk];
+
+    public string SplitText => _localizer[IsTest ? TextKeys.DatasetSplitTest : TextKeys.DatasetSplitTrain];
+
+    /// <summary>Label, part and whether something is marked, on one line.</summary>
+    public string DetailText
+    {
+        get
+        {
+            var detail = $"{LabelText} · {SplitText}";
+            return IsDefect
+                ? $"{detail} · {_localizer[IsAnnotated ? TextKeys.DatasetMarked : TextKeys.DatasetNotMarked]}"
+                : detail;
+        }
+    }
+
+    /// <summary>The 512×512 working copy as PNG bytes, or null when it cannot be read. For the thumbnail and the editor.</summary>
+    public Task<byte[]?> ReadWorkImageAsync(CancellationToken cancellationToken = default) => _readWorkImage(Image, cancellationToken);
+
+    public void Update(DatasetImage image)
+    {
+        Image = image ?? throw new ArgumentNullException(nameof(image));
+        OnPropertyChanged(string.Empty);
+    }
+
+    public void RefreshTexts() => OnPropertyChanged(string.Empty);
+
+    /// <summary>The name: what assistive technology reads for the row.</summary>
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// The Dataset page (administrators only): choose a project, add images from files, a folder
+/// or the camera, and mark defects on an image with the Brush tool. The mask being edited lives
+/// in <see cref="Mask"/>; the view draws on it directly and this class saves it.
+/// </summary>
+public sealed partial class DatasetViewModel : DatasetPageViewModel
+{
+    private readonly IProjectService _projects;
+    private readonly IDatasetService _dataset;
+    private readonly ICameraService _camera;
+    private readonly IFilePicker _files;
+    private readonly IDialogService _dialogs;
+    private readonly ProjectSelection _selection;
+
+    private readonly List<ImageItemViewModel> _allImages = [];
+    private CancellationTokenSource? _importCancellation;
+    private ICameraSession? _cameraSession;
+    private int _editorVersion;
+    private bool _settingSelection;
+
+    public DatasetViewModel(
+        IProjectService projects,
+        IDatasetService dataset,
+        ICameraService camera,
+        IFilePicker files,
+        IDialogService dialogs,
+        ISessionGuard guard,
+        ProjectSelection selection,
+        ILocalizer localizer,
+        ViewScope scope,
+        ILogger<DatasetViewModel> logger)
+        : base(localizer, guard, scope, logger)
+    {
+        _projects = projects ?? throw new ArgumentNullException(nameof(projects));
+        _dataset = dataset ?? throw new ArgumentNullException(nameof(dataset));
+        _camera = camera ?? throw new ArgumentNullException(nameof(camera));
+        _files = files ?? throw new ArgumentNullException(nameof(files));
+        _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
+        _selection = selection ?? throw new ArgumentNullException(nameof(selection));
+
+        Labels =
+        [
+            new(ImageLabel.Ok, Localizer[TextKeys.DatasetLabelOk]),
+            new(ImageLabel.Defect, Localizer[TextKeys.DatasetLabelDefect]),
+        ];
+        Filters =
+        [
+            new(ImageFilter.All, Localizer[TextKeys.DatasetFilterAll]),
+            new(ImageFilter.Ok, Localizer[TextKeys.DatasetLabelOk]),
+            new(ImageFilter.Defect, Localizer[TextKeys.DatasetLabelDefect]),
+            new(ImageFilter.Test, Localizer[TextKeys.DatasetSplitTest]),
+            new(ImageFilter.NotAnnotated, Localizer[TextKeys.DatasetNotMarked]),
+        ];
+        ImportLabel = ImageLabel.Ok;
+        Filter = ImageFilter.All;
+        BrushRadius = 8;
+        SummaryText = string.Empty;
+        ImportProgressText = string.Empty;
+    }
+
+    /// <summary>Raised on a background thread when the camera has a newer picture for the preview.</summary>
+    public event EventHandler? CameraFrameAvailable;
+
+    public override AppPage Page => AppPage.Dataset;
+
+    public ObservableCollection<ProjectInfo> Projects { get; } = [];
+
+    /// <summary>The images of the project that pass the filter.</summary>
+    public ObservableCollection<ImageItemViewModel> Images { get; } = [];
+
+    /// <summary>The defect types the brush can paint: the active ones of the project.</summary>
+    public ObservableCollection<DefectType> DefectTypes { get; } = [];
+
+    public IReadOnlyList<Choice<ImageLabel>> Labels { get; }
+
+    public IReadOnlyList<Choice<ImageFilter>> Filters { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProject), nameof(CanChangeProject))]
+    public partial ProjectInfo? SelectedProject { get; set; }
+
+    public bool HasProject => SelectedProject is not null;
+
+    /// <summary>False while a project's dataset cannot be changed (archived).</summary>
+    public bool CanChangeProject => SelectedProject is { IsArchived: false };
+
+    [ObservableProperty]
+    public partial string SummaryText { get; private set; }
+
+    [ObservableProperty]
+    public partial ImageFilter Filter { get; set; }
+
+    /// <summary>The label given to the images that are imported next.</summary>
+    [ObservableProperty]
+    public partial ImageLabel ImportLabel { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsImporting { get; private set; }
+
+    [ObservableProperty]
+    public partial int ImportProcessed { get; private set; }
+
+    [ObservableProperty]
+    public partial int ImportTotal { get; private set; }
+
+    [ObservableProperty]
+    public partial string ImportProgressText { get; private set; }
+
+    // ----- editor -----
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasImage), nameof(LabelToggleText), nameof(CanPaint), nameof(EditorHint))]
+    public partial ImageItemViewModel? SelectedImage { get; set; }
+
+    public bool HasImage => SelectedImage is not null;
+
+    /// <summary>The working copy of the selected image as PNG bytes; null while none is loaded.</summary>
+    [ObservableProperty]
+    public partial byte[]? EditorImage { get; private set; }
+
+    /// <summary>The mask of the selected image; null while none is loaded.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanPaint), nameof(EditorHint))]
+    public partial MaskDocument? Mask { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ActiveClassIndex), nameof(CanPaint), nameof(EditorHint))]
+    public partial DefectType? ActiveType { get; set; }
+
+    /// <summary>The value the brush paints: the class index of <see cref="ActiveType"/>, 0 when there is none.</summary>
+    public byte ActiveClassIndex => ActiveType?.ClassIndex ?? 0;
+
+    [ObservableProperty]
+    public partial int BrushRadius { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsEraser { get; set; }
+
+    /// <summary>True when drawing on the selected image is possible: a defect image of an active project, with a defect type chosen.</summary>
+    public bool CanPaint => Mask is not null && CanChangeProject && SelectedImage is { IsDefect: true } && ActiveType is not null;
+
+    /// <summary>Why the brush is not available, when it is not.</summary>
+    public string EditorHint
+    {
+        get
+        {
+            if (SelectedImage is not { } image)
+            {
+                return Localizer[TextKeys.DatasetHintSelectImage];
+            }
+
+            if (!CanChangeProject)
+            {
+                return Localizer[TextKeys.DatasetErrorArchived];
+            }
+
+            if (!image.IsDefect)
+            {
+                return Localizer[TextKeys.DatasetHintOkImage];
+            }
+
+            return ActiveType is null ? Localizer[TextKeys.DatasetHintNoDefectTypes] : string.Empty;
+        }
+    }
+
+    /// <summary>"Mark as defect" or "Mark as OK", depending on the selected image.</summary>
+    public string LabelToggleText => Localizer[SelectedImage is { IsDefect: true } ? TextKeys.DatasetMarkAsOk : TextKeys.DatasetMarkAsDefect];
+
+    // ----- camera -----
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CaptureCommand), nameof(OpenCameraCommand))]
+    public partial bool IsCameraOpen { get; private set; }
+
+    /// <summary>Index of the camera to open; 0 is the first one.</summary>
+    [ObservableProperty]
+    public partial int CameraIndex { get; set; }
+
+    /// <summary>The most recent picture of the open camera, for the preview; <paramref name="buffer"/> is reused when it fits.</summary>
+    public CameraFrame? GetCameraPreviewFrame(byte[]? buffer) => _cameraSession?.GetLatestFrame(buffer);
+
+    public override Task OnNavigatedToAsync()
+    {
+        ClearMessages();
+        return RunAsync(nameof(OnNavigatedToAsync), ReloadProjectsAsync);
+    }
+
+    /// <summary>Called by the view when the page is hidden: the camera must not stay on behind another page.</summary>
+    public Task OnNavigatedFromAsync() => CloseCameraAsync();
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    public Task RefreshAsync()
+    {
+        ClearMessages();
+        return RunAsync(nameof(RefreshAsync), ReloadProjectsAsync);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanImport))]
+    public async Task ImportFilesAsync()
+    {
+        if (!CanImport())
+        {
+            return;
+        }
+
+        ClearMessages();
+        var files = await _files.PickImageFilesAsync(ScopeToken);
+        if (files.Count > 0)
+        {
+            await ImportAsync(files);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanImport))]
+    public async Task ImportFolderAsync()
+    {
+        if (!CanImport())
+        {
+            return;
+        }
+
+        ClearMessages();
+        var folder = await _files.PickFolderAsync(ScopeToken);
+        if (folder is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<string> files = [];
+        await RunAsync(nameof(ImportFolderAsync), async token => files = await _dataset.FindImageFilesAsync(folder, token));
+        if (files.Count == 0)
+        {
+            ErrorMessage ??= Localizer[TextKeys.DatasetErrorNoImagesInFolder];
+            return;
+        }
+
+        await ImportAsync(files);
+    }
+
+    [RelayCommand]
+    public void CancelImport() => _importCancellation?.Cancel();
+
+    [RelayCommand(CanExecute = nameof(CanOpenCamera))]
+    public async Task OpenCameraAsync()
+    {
+        if (!CanOpenCamera())
+        {
+            return;
+        }
+
+        ClearMessages();
+        await RunAsync(nameof(OpenCameraAsync), async token =>
+        {
+            var session = await _camera.OpenAsync(Math.Clamp(CameraIndex, 0, 9), token);
+            if (session is null)
+            {
+                ErrorMessage = Localizer[TextKeys.DatasetErrorCamera];
+                return;
+            }
+
+            _cameraSession = session;
+            session.FrameAvailable += OnCameraFrame;
+            IsCameraOpen = true;
+        });
+    }
+
+    [RelayCommand]
+    public async Task CloseCameraAsync()
+    {
+        if (_cameraSession is not { } session)
+        {
+            return;
+        }
+
+        _cameraSession = null;
+        IsCameraOpen = false;
+        session.FrameAvailable -= OnCameraFrame;
+        await session.DisposeAsync();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCapture))]
+    public async Task CaptureAsync()
+    {
+        if (!CanCapture() || SelectedProject is not { } project || _cameraSession?.GetLatestFrame() is not { } frame)
+        {
+            return;
+        }
+
+        ClearMessages();
+        var label = ImportLabel;
+        await RunAsync(nameof(CaptureAsync), async token =>
+        {
+            var result = await _dataset.ImportFrameAsync(project, frame, label, token);
+            await ShowImportResultAsync(result, token);
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUndo))]
+    public void Undo() => Mask?.Undo();
+
+    [RelayCommand(CanExecute = nameof(CanRedo))]
+    public void Redo() => Mask?.Redo();
+
+    [RelayCommand(CanExecute = nameof(CanClearMask))]
+    public void ClearMask() => Mask?.Clear();
+
+    [RelayCommand(CanExecute = nameof(CanSaveMask))]
+    public async Task SaveMaskAsync()
+    {
+        if (!CanSaveMask())
+        {
+            return;
+        }
+
+        ClearMessages();
+        await RunAsync(nameof(SaveMaskAsync), async token =>
+        {
+            if (await SaveCurrentMaskAsync(token))
+            {
+                InfoMessage = Localizer[TextKeys.DatasetMessageMaskSaved];
+            }
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(CanChangeImage))]
+    public async Task ToggleLabelAsync()
+    {
+        if (!CanChangeImage() || SelectedProject is not { } project || SelectedImage is not { } item)
+        {
+            return;
+        }
+
+        ClearMessages();
+        var toOk = item.IsDefect;
+        await RunAsync(nameof(ToggleLabelAsync), async token =>
+        {
+            // Marking a defect image as OK throws away what was drawn on it.
+            if (toOk && (item.IsAnnotated || Mask is { IsDirty: true }) && !await _dialogs.ConfirmAsync(
+                    Localizer[TextKeys.DatasetMarkOkConfirmTitle],
+                    Localizer[TextKeys.DatasetMarkOkConfirmMessage],
+                    Localizer[TextKeys.DatasetMarkAsOk],
+                    Localizer[TextKeys.CommonCancel],
+                    token))
+            {
+                return;
+            }
+
+            var result = await _dataset.SetLabelAsync(project, item.Image, toOk ? ImageLabel.Ok : ImageLabel.Defect, token);
+            if (result.Status != DatasetStatus.Done || result.Image is null)
+            {
+                await ShowFailureAsync(result.Status, nameof(ToggleLabelAsync), token);
+                return;
+            }
+
+            item.Update(result.Image);
+            if (toOk)
+            {
+                Mask = new MaskDocument();
+            }
+
+            RefreshAfterImageChange();
+        });
+    }
+
+    [RelayCommand(CanExecute = nameof(CanChangeImage))]
+    public async Task DeleteImageAsync()
+    {
+        if (!CanChangeImage() || SelectedProject is not { } project || SelectedImage is not { } item)
+        {
+            return;
+        }
+
+        ClearMessages();
+        await RunAsync(nameof(DeleteImageAsync), async token =>
+        {
+            if (!await _dialogs.ConfirmAsync(
+                    Localizer[TextKeys.DatasetDeleteConfirmTitle],
+                    Localizer.Format(item.IsTest ? TextKeys.DatasetDeleteConfirmTestMessage : TextKeys.DatasetDeleteConfirmMessage, item.Name),
+                    Localizer[TextKeys.DatasetDelete],
+                    Localizer[TextKeys.CommonCancel],
+                    token))
+            {
+                return;
+            }
+
+            var status = await _dataset.DeleteImageAsync(project, item.Image, token);
+            if (status is not (DatasetStatus.Done or DatasetStatus.NotFound))
+            {
+                await ShowFailureAsync(status, nameof(DeleteImageAsync), token);
+                return;
+            }
+
+            // Gone either way; the editor must not offer to save a mask for it.
+            DropEditor();
+            _allImages.Remove(item);
+            ApplyFilter(null);
+            UpdateSummary();
+            InfoMessage = Localizer.Format(TextKeys.DatasetMessageDeleted, item.Name);
+        });
+    }
+
+    protected override void OnBusyChanged()
+    {
+        RefreshCommand.NotifyCanExecuteChanged();
+        ImportFilesCommand.NotifyCanExecuteChanged();
+        ImportFolderCommand.NotifyCanExecuteChanged();
+        OpenCameraCommand.NotifyCanExecuteChanged();
+        CaptureCommand.NotifyCanExecuteChanged();
+        NotifyEditorCommands();
+    }
+
+    protected override void OnUiLanguageChanged()
+    {
+        Labels[0].Name = Localizer[TextKeys.DatasetLabelOk];
+        Labels[1].Name = Localizer[TextKeys.DatasetLabelDefect];
+        Filters[0].Name = Localizer[TextKeys.DatasetFilterAll];
+        Filters[1].Name = Localizer[TextKeys.DatasetLabelOk];
+        Filters[2].Name = Localizer[TextKeys.DatasetLabelDefect];
+        Filters[3].Name = Localizer[TextKeys.DatasetSplitTest];
+        Filters[4].Name = Localizer[TextKeys.DatasetNotMarked];
+
+        foreach (var image in _allImages)
+        {
+            image.RefreshTexts();
+        }
+
+        UpdateSummary();
+        OnPropertyChanged(nameof(LabelToggleText));
+        OnPropertyChanged(nameof(EditorHint));
+        ClearMessages();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _importCancellation?.Cancel();
+            _importCancellation?.Dispose();
+            _importCancellation = null;
+            if (Mask is { } mask)
+            {
+                mask.Changed -= OnMaskChanged;
+            }
+
+            if (_cameraSession is { } session)
+            {
+                _cameraSession = null;
+                session.FrameAvailable -= OnCameraFrame;
+
+                // Releases the device; nothing waits for it.
+                _ = session.DisposeAsync().AsTask();
+            }
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private static bool Matches(ImageItemViewModel item, ImageFilter filter) => filter switch
+    {
+        ImageFilter.Ok => !item.IsDefect,
+        ImageFilter.Defect => item.IsDefect,
+        ImageFilter.Test => item.IsTest,
+        ImageFilter.NotAnnotated => item.IsDefect && !item.IsAnnotated,
+        _ => true,
+    };
+
+    private bool CanImport() => !IsBusy && !IsImporting && CanChangeProject;
+
+    private bool CanOpenCamera() => CanImport() && !IsCameraOpen;
+
+    private bool CanCapture() => CanImport() && IsCameraOpen;
+
+    private bool CanChangeImage() => !IsBusy && !IsImporting && CanChangeProject && SelectedImage is not null && Mask is not null;
+
+    private bool CanUndo() => !IsBusy && Mask is { CanUndo: true };
+
+    private bool CanRedo() => !IsBusy && Mask is { CanRedo: true };
+
+    private bool CanClearMask() => !IsBusy && CanPaint;
+
+    private bool CanSaveMask() => !IsBusy && CanChangeProject && SelectedImage is { IsDefect: true } && Mask is { IsDirty: true };
+
+    private void NotifyEditorCommands()
+    {
+        UndoCommand.NotifyCanExecuteChanged();
+        RedoCommand.NotifyCanExecuteChanged();
+        ClearMaskCommand.NotifyCanExecuteChanged();
+        SaveMaskCommand.NotifyCanExecuteChanged();
+        ToggleLabelCommand.NotifyCanExecuteChanged();
+        DeleteImageCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnMaskChanged(object? sender, EventArgs e) => NotifyEditorCommands();
+
+    private void OnCameraFrame(object? sender, EventArgs e) => CameraFrameAvailable?.Invoke(this, EventArgs.Empty);
+
+    private async Task ImportAsync(IReadOnlyList<string> files)
+    {
+        if (SelectedProject is not { } project)
+        {
+            return;
+        }
+
+        if (files.Count > IDatasetService.MaxFilesPerImport)
+        {
+            ErrorMessage = Localizer.Format(TextKeys.DatasetErrorTooManyFiles, IDatasetService.MaxFilesPerImport);
+            return;
+        }
+
+        var label = ImportLabel;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ScopeToken);
+        _importCancellation = cancellation;
+        ImportProcessed = 0;
+        ImportTotal = files.Count;
+        ImportProgressText = Localizer.Format(TextKeys.DatasetImportProgress, 0, files.Count);
+        IsImporting = true;
+        try
+        {
+            // Progress is delivered on this (UI) thread by Progress<T>.
+            var progress = new Progress<ImportProgress>(p =>
+            {
+                ImportProcessed = p.Processed;
+                ImportProgressText = Localizer.Format(TextKeys.DatasetImportProgress, p.Processed, p.Total);
+            });
+
+            await RunAsync(nameof(ImportAsync), async token =>
+            {
+                var result = await _dataset.ImportFilesAsync(project, files, label, progress, cancellation.Token);
+                await ShowImportResultAsync(result, token);
+            });
+        }
+        finally
+        {
+            IsImporting = false;
+            _importCancellation = null;
+        }
+    }
+
+    private async Task ShowImportResultAsync(ImportResult result, CancellationToken token)
+    {
+        // Whatever happened, the list shows what is in the project now.
+        if (result.Imported > 0 && SelectedProject is { } project)
+        {
+            await LoadImagesAsync(project, token);
+        }
+
+        if (result.Status != DatasetStatus.Done)
+        {
+            await ShowFailureAsync(result.Status, nameof(ImportAsync), token);
+            if (result.Imported == 0)
+            {
+                return;
+            }
+        }
+
+        var summary = Localizer.Format(TextKeys.DatasetImportSummary, result.Imported, result.Test, result.Duplicates, result.Rejected);
+        if (result.NearDuplicates > 0)
+        {
+            summary = $"{summary} {Localizer.Format(TextKeys.DatasetImportNearDuplicates, result.NearDuplicates)}";
+        }
+
+        if (result.Cancelled)
+        {
+            summary = $"{summary} {Localizer[TextKeys.DatasetImportCancelled]}";
+        }
+
+        if (result.Rejected > 0 || result.Imported == 0)
+        {
+            ErrorMessage ??= result.Rejected > 0 ? $"{summary} {Localizer[TextKeys.DatasetImportRejectedHint]}" : summary;
+        }
+        else
+        {
+            InfoMessage = summary;
+        }
+    }
+
+    private async Task ReloadProjectsAsync(CancellationToken token)
+    {
+        // Archived projects are listed too, so their datasets can still be looked at.
+        var result = await _projects.ListAsync(includeArchived: true, token);
+        if (result.Status != DatasetStatus.Done)
+        {
+            Projects.Clear();
+            SetProject(null);
+            await ShowFailureAsync(result.Status, nameof(ReloadProjectsAsync), token);
+            return;
+        }
+
+        var wantedId = _selection.ProjectId ?? SelectedProject?.ProjectId;
+        Projects.Clear();
+        ProjectInfo? selected = null;
+        foreach (var project in result.Projects)
+        {
+            Projects.Add(project);
+            if (project.ProjectId == wantedId)
+            {
+                selected = project;
+            }
+        }
+
+        selected ??= result.Projects.Count == 1 ? result.Projects[0] : null;
+        SetProject(selected);
+        if (selected is not null)
+        {
+            await LoadProjectAsync(selected, token);
+        }
+    }
+
+    /// <summary>Sets the selection without starting the load the property setter starts.</summary>
+    private void SetProject(ProjectInfo? project)
+    {
+        _settingSelection = true;
+        try
+        {
+            SelectedProject = project;
+        }
+        finally
+        {
+            _settingSelection = false;
+        }
+
+        if (project is null)
+        {
+            DropEditor();
+            _allImages.Clear();
+            Images.Clear();
+            DefectTypes.Clear();
+            ActiveType = null;
+            UpdateSummary();
+        }
+
+        OnBusyChanged();
+    }
+
+    private async Task LoadProjectAsync(ProjectInfo project, CancellationToken token)
+    {
+        var types = await _projects.ListDefectTypesAsync(project.ProjectId, token);
+        if (SelectedProject?.ProjectId != project.ProjectId)
+        {
+            return;
+        }
+
+        var activeId = ActiveType?.DefectTypeId;
+        DefectTypes.Clear();
+        if (types.Status == DatasetStatus.Done)
+        {
+            foreach (var type in types.Types)
+            {
+                if (type.IsActive)
+                {
+                    DefectTypes.Add(type);
+                }
+            }
+        }
+
+        ActiveType = DefectTypes.FirstOrDefault(t => t.DefectTypeId == activeId) ?? DefectTypes.FirstOrDefault();
+        await LoadImagesAsync(project, token);
+    }
+
+    private async Task LoadImagesAsync(ProjectInfo project, CancellationToken token)
+    {
+        var result = await _dataset.ListImagesAsync(project.ProjectId, token);
+        if (SelectedProject?.ProjectId != project.ProjectId)
+        {
+            return;
+        }
+
+        if (result.Status != DatasetStatus.Done)
+        {
+            DropEditor();
+            _allImages.Clear();
+            Images.Clear();
+            UpdateSummary();
+            await ShowFailureAsync(result.Status, nameof(LoadImagesAsync), token);
+            return;
+        }
+
+        var selectedId = SelectedImage?.ImageId;
+        _allImages.Clear();
+        foreach (var image in result.Images)
+        {
+            _allImages.Add(new ImageItemViewModel(image, Localizer, (i, ct) => _dataset.ReadWorkImageAsync(project, i, ct)));
+        }
+
+        ApplyFilter(selectedId);
+        UpdateSummary();
+    }
+
+    /// <summary>Rebuilds the visible list; keeps the image with <paramref name="keepSelectedId"/> selected if it is still shown.</summary>
+    private void ApplyFilter(long? keepSelectedId)
+    {
+        var current = SelectedImage;
+        Images.Clear();
+        ImageItemViewModel? selected = null;
+        foreach (var item in _allImages)
+        {
+            if (Matches(item, Filter))
+            {
+                Images.Add(item);
+                if (item.ImageId == keepSelectedId)
+                {
+                    selected = item;
+                }
+            }
+        }
+
+        // The same image stays in the editor untouched, even when the list was rebuilt around it.
+        if (selected is not null && current is not null && selected.ImageId == current.ImageId && Mask is not null)
+        {
+            _settingSelection = true;
+            try
+            {
+                SelectedImage = selected;
+            }
+            finally
+            {
+                _settingSelection = false;
+            }
+        }
+        else
+        {
+            SelectedImage = selected;
+        }
+    }
+
+    private void UpdateSummary()
+    {
+        if (SelectedProject is null)
+        {
+            SummaryText = string.Empty;
+            return;
+        }
+
+        int ok = 0, defect = 0, test = 0;
+        foreach (var item in _allImages)
+        {
+            if (item.IsDefect)
+            {
+                defect++;
+            }
+            else
+            {
+                ok++;
+            }
+
+            if (item.IsTest)
+            {
+                test++;
+            }
+        }
+
+        SummaryText = Localizer.Format(TextKeys.DatasetSummary, _allImages.Count, ok, defect, test);
+    }
+
+    private void RefreshAfterImageChange()
+    {
+        UpdateSummary();
+        OnPropertyChanged(nameof(LabelToggleText));
+        OnPropertyChanged(nameof(CanPaint));
+        OnPropertyChanged(nameof(EditorHint));
+        NotifyEditorCommands();
+    }
+
+    /// <summary>Stores the mask in the editor. Returns false after showing why it could not.</summary>
+    private async Task<bool> SaveCurrentMaskAsync(CancellationToken token)
+    {
+        if (SelectedProject is not { } project || SelectedImage is not { } item || Mask is not { } mask)
+        {
+            return false;
+        }
+
+        var result = await _dataset.SaveMaskAsync(project, item.Image, mask.Pixels.ToArray(), token);
+        if (result.Status != DatasetStatus.Done || result.Image is null)
+        {
+            await ShowFailureAsync(result.Status, nameof(SaveMaskAsync), token);
+            return false;
+        }
+
+        mask.MarkSaved();
+        item.Update(result.Image);
+        RefreshAfterImageChange();
+        return true;
+    }
+
+    private void DropEditor()
+    {
+        _editorVersion++;
+        if (Mask is { } mask)
+        {
+            mask.Changed -= OnMaskChanged;
+        }
+
+        Mask = null;
+        EditorImage = null;
+        _settingSelection = true;
+        try
+        {
+            SelectedImage = null;
+        }
+        finally
+        {
+            _settingSelection = false;
+        }
+
+        NotifyEditorCommands();
+    }
+
+    /// <summary>Loads the picture and the mask of the newly selected image into the editor.</summary>
+    private async Task OpenEditorAsync(ImageItemViewModel? previous, MaskDocument? previousMask, ImageItemViewModel? item)
+    {
+        var version = ++_editorVersion;
+        try
+        {
+            // Unsaved drawing on the image being left: ask before it is lost.
+            if (previous is not null && previousMask is { IsDirty: true } && SelectedProject is { IsArchived: false } project && previous.IsDefect
+                && await _dialogs.ConfirmAsync(
+                    Localizer[TextKeys.DatasetUnsavedTitle],
+                    Localizer.Format(TextKeys.DatasetUnsavedMessage, previous.Name),
+                    Localizer[TextKeys.DatasetSaveMask],
+                    Localizer[TextKeys.DatasetDiscard],
+                    ScopeToken))
+            {
+                var saved = await _dataset.SaveMaskAsync(project, previous.Image, previousMask.Pixels.ToArray(), ScopeToken);
+                if (saved.Status == DatasetStatus.Done && saved.Image is not null)
+                {
+                    previous.Update(saved.Image);
+                    UpdateSummary();
+                }
+                else
+                {
+                    await ShowFailureAsync(saved.Status, nameof(SaveMaskAsync), ScopeToken);
+                }
+            }
+
+            if (version != _editorVersion || item is null || SelectedProject is not { } current)
+            {
+                return;
+            }
+
+            var picture = await item.ReadWorkImageAsync(ScopeToken);
+            var mask = await _dataset.LoadMaskAsync(current, item.Image, ScopeToken);
+            if (version != _editorVersion)
+            {
+                return;
+            }
+
+            if (picture is null)
+            {
+                ErrorMessage = Localizer[TextKeys.DatasetErrorImageUnreadable];
+            }
+            else if (mask.Status == DatasetStatus.StorageFailed)
+            {
+                ErrorMessage = Localizer[TextKeys.DatasetErrorMaskUnreadable];
+            }
+
+            var document = new MaskDocument(mask.Pixels);
+            document.Changed += OnMaskChanged;
+            EditorImage = picture;
+            Mask = document;
+            NotifyEditorCommands();
+        }
+        catch (DataAccessException ex)
+        {
+            Logger.UiDatabaseError(nameof(OpenEditorAsync), ex);
+            ErrorMessage = Localizer[TextKeys.ErrorDatabase];
+        }
+        catch (StorageException ex)
+        {
+            Logger.DatasetStorageFailed(nameof(OpenEditorAsync), ex);
+            ErrorMessage = Localizer[TextKeys.DatasetErrorStorage];
+        }
+        catch (OperationCanceledException)
+        {
+            // The window was closed.
+        }
+    }
+
+    private async Task ShowFailureAsync(DatasetStatus status, string operation, CancellationToken token)
+    {
+        if (await ShowCommonFailureAsync(status, token))
+        {
+            return;
+        }
+
+        if (status == DatasetStatus.Conflict)
+        {
+            ErrorMessage = Localizer[TextKeys.DatasetHintOkImage];
+            return;
+        }
+
+        Logger.UiUnexpectedStatus(operation, status.ToString());
+        ErrorMessage = Localizer[TextKeys.ErrorGeneric];
+    }
+
+    private async Task LoadSelectedProjectAsync(ProjectInfo project)
+    {
+        ClearMessages();
+        await RunAsync(nameof(LoadSelectedProjectAsync), token => LoadProjectAsync(project, token));
+    }
+
+    partial void OnFilterChanged(ImageFilter value) => ApplyFilter(SelectedImage?.ImageId);
+
+    partial void OnIsImportingChanged(bool value) => OnBusyChanged();
+
+    partial void OnSelectedProjectChanged(ProjectInfo? value)
+    {
+        if (_settingSelection)
+        {
+            return;
+        }
+
+        // Chosen by the user from the list of projects.
+        _selection.ProjectId = value?.ProjectId;
+        DropEditor();
+        _allImages.Clear();
+        Images.Clear();
+        DefectTypes.Clear();
+        ActiveType = null;
+        UpdateSummary();
+        OnBusyChanged();
+        if (value is not null)
+        {
+            _ = LoadSelectedProjectAsync(value);
+        }
+    }
+
+    partial void OnSelectedImageChanged(ImageItemViewModel? oldValue, ImageItemViewModel? newValue)
+    {
+        if (_settingSelection)
+        {
+            return;
+        }
+
+        var previousMask = Mask;
+        if (previousMask is not null)
+        {
+            previousMask.Changed -= OnMaskChanged;
+        }
+
+        Mask = null;
+        EditorImage = null;
+        NotifyEditorCommands();
+        _ = OpenEditorAsync(oldValue, previousMask, newValue);
+    }
+
+    partial void OnActiveTypeChanged(DefectType? value) => NotifyEditorCommands();
+}

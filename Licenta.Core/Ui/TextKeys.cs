@@ -111,6 +111,81 @@ public static class TextKeys
     public const string SettingsPasswordChanged = "Settings_Password_Changed";
     public const string SettingsPasswordWrongCurrent = "Settings_Password_WrongCurrent";
 
+    public const string ErrorDataRoot = "Error_DataRoot";
+
+    public const string DatasetErrorNotFound = "Dataset_Err_NotFound";
+    public const string DatasetErrorArchived = "Dataset_Err_Archived";
+    public const string DatasetErrorStorage = "Dataset_Err_Storage";
+
+    public const string ProjectsStatusActive = "Projects_Status_Active";
+    public const string ProjectsStatusArchived = "Projects_Status_Archived";
+    public const string ProjectsArchive = "Projects_Archive";
+    public const string ProjectsRestore = "Projects_Restore";
+    public const string ProjectsFormCreateTitle = "Projects_Form_CreateTitle";
+    public const string ProjectsFormEditTitle = "Projects_Form_EditTitle";
+    public const string ProjectsArchiveConfirmTitle = "Projects_Archive_ConfirmTitle";
+    public const string ProjectsArchiveConfirmMessage = "Projects_Archive_ConfirmMessage";
+    public const string ProjectsMessageCreated = "Projects_Msg_Created";
+    public const string ProjectsMessageSaved = "Projects_Msg_Saved";
+    public const string ProjectsMessageArchived = "Projects_Msg_Archived";
+    public const string ProjectsMessageRestored = "Projects_Msg_Restored";
+    public const string ProjectsErrorInvalidName = "Projects_Err_InvalidName";
+    public const string ProjectsErrorInvalidDescription = "Projects_Err_InvalidDescription";
+    public const string ProjectsErrorInvalidTestPercent = "Projects_Err_InvalidTestPercent";
+    public const string ProjectsErrorInvalidRoi = "Projects_Err_InvalidRoi";
+    public const string ProjectsErrorRoiLocked = "Projects_Err_RoiLocked";
+    public const string ProjectsErrorNameTaken = "Projects_Err_NameTaken";
+
+    public const string DefectTypesTitle = "DefectTypes_Title";
+    public const string DefectTypesStatusActive = "DefectTypes_Status_Active";
+    public const string DefectTypesStatusInactive = "DefectTypes_Status_Inactive";
+    public const string DefectTypesActivate = "DefectTypes_Activate";
+    public const string DefectTypesDeactivate = "DefectTypes_Deactivate";
+    public const string DefectTypesMessageAdded = "DefectTypes_Msg_Added";
+    public const string DefectTypesMessageSaved = "DefectTypes_Msg_Saved";
+    public const string DefectTypesErrorInvalidName = "DefectTypes_Err_InvalidName";
+    public const string DefectTypesErrorNameTaken = "DefectTypes_Err_NameTaken";
+    public const string DefectTypesErrorLimit = "DefectTypes_Err_Limit";
+
+    public const string DatasetLabelOk = "Dataset_Label_Ok";
+    public const string DatasetLabelDefect = "Dataset_Label_Defect";
+    public const string DatasetSplitTrain = "Dataset_Split_Train";
+    public const string DatasetSplitTest = "Dataset_Split_Test";
+    public const string DatasetMarked = "Dataset_Marked";
+    public const string DatasetNotMarked = "Dataset_NotMarked";
+    public const string DatasetFilterAll = "Dataset_Filter_All";
+    public const string DatasetSummary = "Dataset_Summary";
+    public const string DatasetHintSelectImage = "Dataset_Hint_SelectImage";
+    public const string DatasetHintOkImage = "Dataset_Hint_OkImage";
+    public const string DatasetHintNoDefectTypes = "Dataset_Hint_NoDefectTypes";
+    public const string DatasetMarkAsOk = "Dataset_MarkAsOk";
+    public const string DatasetMarkAsDefect = "Dataset_MarkAsDefect";
+    public const string DatasetMarkOkConfirmTitle = "Dataset_MarkOk_ConfirmTitle";
+    public const string DatasetMarkOkConfirmMessage = "Dataset_MarkOk_ConfirmMessage";
+    public const string DatasetDelete = "Dataset_Delete";
+    public const string DatasetDeleteConfirmTitle = "Dataset_Delete_ConfirmTitle";
+    public const string DatasetDeleteConfirmMessage = "Dataset_Delete_ConfirmMessage";
+    public const string DatasetDeleteConfirmTestMessage = "Dataset_Delete_ConfirmTestMessage";
+    public const string DatasetSaveMask = "Dataset_SaveMask";
+    public const string DatasetDiscard = "Dataset_Discard";
+    public const string DatasetUnsavedTitle = "Dataset_Unsaved_Title";
+    public const string DatasetUnsavedMessage = "Dataset_Unsaved_Message";
+    public const string DatasetImportProgress = "Dataset_Import_Progress";
+    public const string DatasetImportSummary = "Dataset_Import_Summary";
+    public const string DatasetImportNearDuplicates = "Dataset_Import_NearDuplicates";
+    public const string DatasetImportCancelled = "Dataset_Import_Cancelled";
+    public const string DatasetImportRejectedHint = "Dataset_Import_RejectedHint";
+    public const string DatasetMessageMaskSaved = "Dataset_Msg_MaskSaved";
+    public const string DatasetMessageDeleted = "Dataset_Msg_Deleted";
+    public const string DatasetErrorNoImagesInFolder = "Dataset_Err_NoImagesInFolder";
+    public const string DatasetErrorTooManyFiles = "Dataset_Err_TooManyFiles";
+    public const string DatasetErrorCamera = "Dataset_Err_Camera";
+    public const string DatasetErrorImageUnreadable = "Dataset_Err_ImageUnreadable";
+    public const string DatasetErrorMaskUnreadable = "Dataset_Err_MaskUnreadable";
+    public const string DatasetPickerFilesTitle = "Dataset_Picker_FilesTitle";
+    public const string DatasetPickerFilesFilter = "Dataset_Picker_FilesFilter";
+    public const string DatasetPickerFolderTitle = "Dataset_Picker_FolderTitle";
+
     public static string ForRole(Role role) => role switch
     {
         Role.Admin => RoleAdmin,

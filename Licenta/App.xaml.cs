@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using Licenta.Core;
 using Licenta.Core.App;
 using Licenta.Core.Data;
+using Licenta.Core.Dataset;
 using Licenta.Core.Ml;
 using Licenta.Core.Storage;
 using Licenta.Core.Ui;
@@ -147,6 +148,19 @@ public partial class App : Application
         IHost host = _host!;
         await host.StartAsync(_lifetime.Token);
 
+        // Before anything can be stored: the data root exists and no other Windows account
+        // controls it. The reason for a refusal is in the log.
+        try
+        {
+            IDataRootGuard dataRoot = host.Services.GetRequiredService<IDataRootGuard>();
+            await Task.Run(dataRoot.EnsureReady, _lifetime.Token);
+        }
+        catch (DataRootException)
+        {
+            FailStartup(TextKeys.ErrorDataRoot);
+            return;
+        }
+
         DatabaseState state = await appState.GetDatabaseStateAsync(_lifetime.Token);
         WindowNavigator navigator = host.Services.GetRequiredService<WindowNavigator>();
 
@@ -227,6 +241,11 @@ public partial class App : Application
         services.Configure<MlOptions>(builder.Configuration.GetSection(MlOptions.SectionName));
         services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.SectionName));
         services.AddHostedService<MlServerShutdown>();
+
+        // Projects, dataset and the files below the data root.
+        services.AddLicentaDataset();
+        services.AddSingleton<IFilePicker, FilePicker>();
+        services.AddSingleton<ICameraService, OpenCvCameraService>();
 
         services.AddSingleton<Localizer>();
         services.AddSingleton<ILocalizer>(static sp => sp.GetRequiredService<Localizer>());

@@ -9,11 +9,12 @@ public sealed class StorageOptions
 
     /// <summary>
     /// Root folder of the data, one sub-folder per project. May contain environment variables
-    /// (<c>%ProgramData%</c>). Every path the application or the ML server works with is relative
-    /// to it and may not leave it.
+    /// (<c>%LOCALAPPDATA%</c>). Every path the application or the ML server works with is relative
+    /// to it and may not leave it. The data belongs to one Windows account, so the default is in
+    /// that account's profile, where no other account can write (see <see cref="DataRootGuard"/>).
     /// </summary>
     public string DataRoot { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
         "Licenta",
         "data");
 

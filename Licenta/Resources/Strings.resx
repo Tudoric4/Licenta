@@ -423,4 +423,367 @@
   <data name="Settings_Password_WrongCurrent" xml:space="preserve">
     <value>The current password is incorrect.</value>
   </data>
+  <data name="Error_DataRoot" xml:space="preserve">
+    <value>The folder where images are kept cannot be used: it could not be created, or another Windows account can change it. Check Storage:DataRoot in the configuration. The details were saved to the log.</value>
+  </data>
+  <data name="Dataset_Err_NotFound" xml:space="preserve">
+    <value>This item no longer exists. The list was refreshed.</value>
+  </data>
+  <data name="Dataset_Err_Archived" xml:space="preserve">
+    <value>This project is archived, so nothing in it can be changed. Restore it from the Projects page first.</value>
+  </data>
+  <data name="Dataset_Err_Storage" xml:space="preserve">
+    <value>A file could not be read or written in the data folder. The details were saved to the log.</value>
+  </data>
+  <data name="Projects_New" xml:space="preserve">
+    <value>New project</value>
+  </data>
+  <data name="Projects_Edit" xml:space="preserve">
+    <value>Edit</value>
+  </data>
+  <data name="Projects_Archive" xml:space="preserve">
+    <value>Archive</value>
+  </data>
+  <data name="Projects_Restore" xml:space="preserve">
+    <value>Restore</value>
+  </data>
+  <data name="Projects_ShowArchived" xml:space="preserve">
+    <value>Show archived projects</value>
+  </data>
+  <data name="Projects_Column_Name" xml:space="preserve">
+    <value>Project</value>
+  </data>
+  <data name="Projects_Column_Images" xml:space="preserve">
+    <value>Images</value>
+  </data>
+  <data name="Projects_Column_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Projects_Column_Defect" xml:space="preserve">
+    <value>Defect</value>
+  </data>
+  <data name="Projects_Column_Test" xml:space="preserve">
+    <value>Test</value>
+  </data>
+  <data name="Projects_Column_Status" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="Projects_Column_Created" xml:space="preserve">
+    <value>Created</value>
+  </data>
+  <data name="Projects_Status_Active" xml:space="preserve">
+    <value>Active</value>
+  </data>
+  <data name="Projects_Status_Archived" xml:space="preserve">
+    <value>Archived</value>
+  </data>
+  <data name="Projects_Form_CreateTitle" xml:space="preserve">
+    <value>New project</value>
+  </data>
+  <data name="Projects_Form_EditTitle" xml:space="preserve">
+    <value>Project details</value>
+  </data>
+  <data name="Projects_Form_Save" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="Projects_Field_Name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="Projects_Field_Description" xml:space="preserve">
+    <value>Description (optional)</value>
+  </data>
+  <data name="Projects_Field_TestPercent" xml:space="preserve">
+    <value>Images kept for testing (%)</value>
+  </data>
+  <data name="Projects_TestPercent_Info" xml:space="preserve">
+    <value>This share of the imported images is set aside as the fixed test set. Those images are never used for training, and the share cannot be changed later.</value>
+  </data>
+  <data name="Projects_Roi_Title" xml:space="preserve">
+    <value>Region of interest</value>
+  </data>
+  <data name="Projects_Roi_Explanation" xml:space="preserve">
+    <value>Optional. Only this part of every image is used, in percent of the image width and height. Useful when the product fills a small part of the picture.</value>
+  </data>
+  <data name="Projects_Roi_Locked" xml:space="preserve">
+    <value>The project already has images, so the region can no longer be changed.</value>
+  </data>
+  <data name="Projects_Roi_Use" xml:space="preserve">
+    <value>Use a region of interest</value>
+  </data>
+  <data name="Projects_Roi_Left" xml:space="preserve">
+    <value>Left (%)</value>
+  </data>
+  <data name="Projects_Roi_Top" xml:space="preserve">
+    <value>Top (%)</value>
+  </data>
+  <data name="Projects_Roi_Width" xml:space="preserve">
+    <value>Width (%)</value>
+  </data>
+  <data name="Projects_Roi_Height" xml:space="preserve">
+    <value>Height (%)</value>
+  </data>
+  <data name="Projects_Archive_ConfirmTitle" xml:space="preserve">
+    <value>Archive this project?</value>
+  </data>
+  <data name="Projects_Archive_ConfirmMessage" xml:space="preserve">
+    <value>"{0}" will be kept as it is, with all its images, but nothing in it can be changed until it is restored.</value>
+  </data>
+  <data name="Projects_Msg_Created" xml:space="preserve">
+    <value>Project "{0}" was created.</value>
+  </data>
+  <data name="Projects_Msg_Saved" xml:space="preserve">
+    <value>Project "{0}" was saved.</value>
+  </data>
+  <data name="Projects_Msg_Archived" xml:space="preserve">
+    <value>Project "{0}" was archived.</value>
+  </data>
+  <data name="Projects_Msg_Restored" xml:space="preserve">
+    <value>Project "{0}" was restored.</value>
+  </data>
+  <data name="Projects_Err_InvalidName" xml:space="preserve">
+    <value>Enter a name of at most 100 characters.</value>
+  </data>
+  <data name="Projects_Err_InvalidDescription" xml:space="preserve">
+    <value>The description can have at most 500 characters.</value>
+  </data>
+  <data name="Projects_Err_InvalidTestPercent" xml:space="preserve">
+    <value>The test share must be a whole number between {0} and {1}.</value>
+  </data>
+  <data name="Projects_Err_InvalidRoi" xml:space="preserve">
+    <value>The region of interest is not valid. Width and height must be at least 5%, and the region must fit inside the image.</value>
+  </data>
+  <data name="Projects_Err_RoiLocked" xml:space="preserve">
+    <value>The other details were saved, but the region of interest was not: images were added to the project in the meantime.</value>
+  </data>
+  <data name="Projects_Err_NameTaken" xml:space="preserve">
+    <value>Another project already has this name.</value>
+  </data>
+  <data name="DefectTypes_Title" xml:space="preserve">
+    <value>Defect types of "{0}"</value>
+  </data>
+  <data name="DefectTypes_Explanation" xml:space="preserve">
+    <value>The kinds of defects you mark on images with the Brush tool. A type cannot be deleted, because masks already drawn refer to it; deactivate it to stop offering it.</value>
+  </data>
+  <data name="DefectTypes_Column_Index" xml:space="preserve">
+    <value>No.</value>
+  </data>
+  <data name="DefectTypes_Column_Name" xml:space="preserve">
+    <value>Defect type</value>
+  </data>
+  <data name="DefectTypes_Column_Status" xml:space="preserve">
+    <value>Status</value>
+  </data>
+  <data name="DefectTypes_Status_Active" xml:space="preserve">
+    <value>Active</value>
+  </data>
+  <data name="DefectTypes_Status_Inactive" xml:space="preserve">
+    <value>Inactive</value>
+  </data>
+  <data name="DefectTypes_NewName" xml:space="preserve">
+    <value>New defect type</value>
+  </data>
+  <data name="DefectTypes_Add" xml:space="preserve">
+    <value>Add</value>
+  </data>
+  <data name="DefectTypes_SelectedName" xml:space="preserve">
+    <value>Name of the selected type</value>
+  </data>
+  <data name="DefectTypes_Rename" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="DefectTypes_Activate" xml:space="preserve">
+    <value>Activate</value>
+  </data>
+  <data name="DefectTypes_Deactivate" xml:space="preserve">
+    <value>Deactivate</value>
+  </data>
+  <data name="DefectTypes_Msg_Added" xml:space="preserve">
+    <value>Defect type "{0}" was added.</value>
+  </data>
+  <data name="DefectTypes_Msg_Saved" xml:space="preserve">
+    <value>Defect type "{0}" was saved.</value>
+  </data>
+  <data name="DefectTypes_Err_InvalidName" xml:space="preserve">
+    <value>Enter a name of at most 60 characters.</value>
+  </data>
+  <data name="DefectTypes_Err_NameTaken" xml:space="preserve">
+    <value>This project already has a defect type with this name.</value>
+  </data>
+  <data name="DefectTypes_Err_Limit" xml:space="preserve">
+    <value>A project can have at most {0} defect types.</value>
+  </data>
+  <data name="Dataset_Project" xml:space="preserve">
+    <value>Project</value>
+  </data>
+  <data name="Dataset_ImportAs" xml:space="preserve">
+    <value>Add images as</value>
+  </data>
+  <data name="Dataset_ImportFiles" xml:space="preserve">
+    <value>Add files</value>
+  </data>
+  <data name="Dataset_ImportFolder" xml:space="preserve">
+    <value>Add a folder</value>
+  </data>
+  <data name="Dataset_CancelImport" xml:space="preserve">
+    <value>Stop</value>
+  </data>
+  <data name="Dataset_Filter" xml:space="preserve">
+    <value>Show</value>
+  </data>
+  <data name="Dataset_Filter_All" xml:space="preserve">
+    <value>All images</value>
+  </data>
+  <data name="Dataset_Label_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Dataset_Label_Defect" xml:space="preserve">
+    <value>Defect</value>
+  </data>
+  <data name="Dataset_Split_Train" xml:space="preserve">
+    <value>Training</value>
+  </data>
+  <data name="Dataset_Split_Test" xml:space="preserve">
+    <value>Test</value>
+  </data>
+  <data name="Dataset_Marked" xml:space="preserve">
+    <value>Marked</value>
+  </data>
+  <data name="Dataset_NotMarked" xml:space="preserve">
+    <value>Not marked yet</value>
+  </data>
+  <data name="Dataset_Summary" xml:space="preserve">
+    <value>{0} images: {1} OK, {2} with defects, {3} in the test set</value>
+  </data>
+  <data name="Dataset_Hint_SelectImage" xml:space="preserve">
+    <value>Select an image from the list to see it here.</value>
+  </data>
+  <data name="Dataset_Hint_OkImage" xml:space="preserve">
+    <value>This image is labelled OK. Mark it as defect to draw on it.</value>
+  </data>
+  <data name="Dataset_Hint_NoDefectTypes" xml:space="preserve">
+    <value>The project has no active defect type. Add one on the Projects page.</value>
+  </data>
+  <data name="Dataset_Brush_Type" xml:space="preserve">
+    <value>Defect type</value>
+  </data>
+  <data name="Dataset_Brush_Size" xml:space="preserve">
+    <value>Brush size</value>
+  </data>
+  <data name="Dataset_Brush_Eraser" xml:space="preserve">
+    <value>Eraser</value>
+  </data>
+  <data name="Dataset_Undo" xml:space="preserve">
+    <value>Undo</value>
+  </data>
+  <data name="Dataset_Redo" xml:space="preserve">
+    <value>Redo</value>
+  </data>
+  <data name="Dataset_ClearMask" xml:space="preserve">
+    <value>Clear all</value>
+  </data>
+  <data name="Dataset_FitView" xml:space="preserve">
+    <value>Fit</value>
+  </data>
+  <data name="Dataset_SaveMask" xml:space="preserve">
+    <value>Save mask</value>
+  </data>
+  <data name="Dataset_Discard" xml:space="preserve">
+    <value>Discard</value>
+  </data>
+  <data name="Dataset_MarkAsOk" xml:space="preserve">
+    <value>Mark as OK</value>
+  </data>
+  <data name="Dataset_MarkAsDefect" xml:space="preserve">
+    <value>Mark as defect</value>
+  </data>
+  <data name="Dataset_Delete" xml:space="preserve">
+    <value>Delete image</value>
+  </data>
+  <data name="Dataset_Editor_Help" xml:space="preserve">
+    <value>Left button: draw. Right button: move the picture. Wheel: zoom. Ctrl+Z, Ctrl+Y: undo and redo. Ctrl+S: save.</value>
+  </data>
+  <data name="Dataset_MarkOk_ConfirmTitle" xml:space="preserve">
+    <value>Mark this image as OK?</value>
+  </data>
+  <data name="Dataset_MarkOk_ConfirmMessage" xml:space="preserve">
+    <value>What is drawn on this image will be removed.</value>
+  </data>
+  <data name="Dataset_Delete_ConfirmTitle" xml:space="preserve">
+    <value>Delete this image?</value>
+  </data>
+  <data name="Dataset_Delete_ConfirmMessage" xml:space="preserve">
+    <value>"{0}" and its mask will be removed from the project. This cannot be undone.</value>
+  </data>
+  <data name="Dataset_Delete_ConfirmTestMessage" xml:space="preserve">
+    <value>"{0}" belongs to the fixed test set. Deleting it makes the test set smaller, so accuracy is measured on fewer images. This cannot be undone.</value>
+  </data>
+  <data name="Dataset_Unsaved_Title" xml:space="preserve">
+    <value>Save the mask?</value>
+  </data>
+  <data name="Dataset_Unsaved_Message" xml:space="preserve">
+    <value>What you drew on "{0}" is not saved yet.</value>
+  </data>
+  <data name="Dataset_Import_Progress" xml:space="preserve">
+    <value>{0} of {1}</value>
+  </data>
+  <data name="Dataset_Import_Summary" xml:space="preserve">
+    <value>Added: {0} ({1} to the test set). Already in the project: {2}. Rejected: {3}.</value>
+  </data>
+  <data name="Dataset_Import_NearDuplicates" xml:space="preserve">
+    <value>{0} of them look like an image already in the project and went to the same part as it.</value>
+  </data>
+  <data name="Dataset_Import_Cancelled" xml:space="preserve">
+    <value>The import was stopped before the end.</value>
+  </data>
+  <data name="Dataset_Import_RejectedHint" xml:space="preserve">
+    <value>A file is rejected when it is not a JPEG, PNG, BMP or WebP picture, is damaged, is larger than 50 MB, or is smaller than 16 or larger than 12000 pixels on a side.</value>
+  </data>
+  <data name="Dataset_Msg_MaskSaved" xml:space="preserve">
+    <value>The mask was saved.</value>
+  </data>
+  <data name="Dataset_Msg_Deleted" xml:space="preserve">
+    <value>"{0}" was deleted.</value>
+  </data>
+  <data name="Dataset_Err_NoImagesInFolder" xml:space="preserve">
+    <value>No image files were found in that folder.</value>
+  </data>
+  <data name="Dataset_Err_TooManyFiles" xml:space="preserve">
+    <value>At most {0} files can be added at once.</value>
+  </data>
+  <data name="Dataset_Err_Camera" xml:space="preserve">
+    <value>The camera could not be opened. Check that it is connected and not used by another application.</value>
+  </data>
+  <data name="Dataset_Err_ImageUnreadable" xml:space="preserve">
+    <value>The picture of this image could not be read from the data folder.</value>
+  </data>
+  <data name="Dataset_Err_MaskUnreadable" xml:space="preserve">
+    <value>The saved mask of this image could not be read. The editor starts empty; saving replaces the old mask.</value>
+  </data>
+  <data name="Dataset_Picker_FilesTitle" xml:space="preserve">
+    <value>Choose the images to add</value>
+  </data>
+  <data name="Dataset_Picker_FilesFilter" xml:space="preserve">
+    <value>Images</value>
+  </data>
+  <data name="Dataset_Picker_FolderTitle" xml:space="preserve">
+    <value>Choose the folder with images</value>
+  </data>
+  <data name="Dataset_Camera_Open" xml:space="preserve">
+    <value>Camera</value>
+  </data>
+  <data name="Dataset_Camera_Index" xml:space="preserve">
+    <value>Camera number (0 is the first)</value>
+  </data>
+  <data name="Dataset_Camera_Title" xml:space="preserve">
+    <value>Camera</value>
+  </data>
+  <data name="Dataset_Camera_Explanation" xml:space="preserve">
+    <value>Each picture you take is added to the project with the label chosen above.</value>
+  </data>
+  <data name="Dataset_Camera_Capture" xml:space="preserve">
+    <value>Take picture</value>
+  </data>
+  <data name="Dataset_Camera_Close" xml:space="preserve">
+    <value>Close camera</value>
+  </data>
 </root>

@@ -1,6 +1,7 @@
 using Licenta.Core.App;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
+using Licenta.Core.Dataset;
 using Licenta.Core.Ml;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
@@ -43,6 +44,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAuthRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IUserAdminRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IPreferencesRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
+        services.TryAddSingleton<IDatasetRepository>(static sp => (IDatasetRepository)(object)sp.GetRequiredService<SqlAuthRepository>()); // TEMP-MERGE
         services.TryAddSingleton<IPasswordHasher, BCryptPasswordHasher>();
 
         services.TryAddSingleton<SessionContext>();
@@ -51,6 +53,29 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAppStateService, AppStateService>();
         services.TryAddSingleton<IUserAdminService, UserAdminService>();
         services.TryAddSingleton<IUserPreferencesService, UserPreferencesService>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers projects, dataset and the files below the data root, as singletons. Nothing is
+    /// touched on disk here: the data root is created and checked when
+    /// <see cref="IDataRootGuard.EnsureReady"/> is first called, which the application does at
+    /// start-up. The caller must configure <see cref="StorageOptions"/>, register logging and call
+    /// <see cref="AddLicentaCore"/>.
+    /// </summary>
+    public static IServiceCollection AddLicentaDataset(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddOptions<StorageOptions>().ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<StorageOptions>, StorageOptionsValidator>());
+        services.TryAddSingleton(TimeProvider.System);
+
+        services.TryAddSingleton<IDataRootGuard, DataRootGuard>();
+        services.TryAddSingleton<IProjectStore, ProjectStore>();
+        services.TryAddSingleton<IProjectService, ProjectService>();
+        services.TryAddSingleton<IDatasetService, DatasetService>();
 
         return services;
     }
@@ -106,6 +131,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ShellViewModel>();
         services.TryAddScoped<ISessionGuard>(static sp => sp.GetRequiredService<ShellViewModel>());
         services.TryAddScoped<DashboardViewModel>();
+        services.TryAddScoped<ProjectSelection>();
         services.TryAddScoped<ProjectsViewModel>();
         services.TryAddScoped<DatasetViewModel>();
         services.TryAddScoped<TrainingViewModel>();

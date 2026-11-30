@@ -5,10 +5,231 @@
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
       Title="{loc:Loc Nav_Dataset}">
-    <StackPanel Margin="32,16,32,24">
-        <TextBlock Text="{loc:Loc Nav_Dataset}" Style="{StaticResource PageTitleStyle}" />
-        <TextBlock Text="{loc:Loc Dataset_Description}" Style="{StaticResource PageDescriptionStyle}" />
-        <views:MessageBar Severity="Informational"
-                    Message="{loc:Loc Page_NotAvailableYet}" />
-    </StackPanel>
+    <Page.Resources>
+        <views:ClassIndexToBrushConverter x:Key="ClassIndexToBrush" />
+    </Page.Resources>
+    <Page.InputBindings>
+        <KeyBinding Modifiers="Ctrl" Key="Z" Command="{Binding UndoCommand}" />
+        <KeyBinding Modifiers="Ctrl" Key="Y" Command="{Binding RedoCommand}" />
+        <KeyBinding Modifiers="Ctrl" Key="S" Command="{Binding SaveMaskCommand}" />
+    </Page.InputBindings>
+    <Grid Margin="32,16,32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Row="0" Grid.ColumnSpan="3">
+            <TextBlock Text="{loc:Loc Nav_Dataset}" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock Text="{loc:Loc Dataset_Description}" Style="{StaticResource PageDescriptionStyle}" />
+        </StackPanel>
+
+        <WrapPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,0,0,8">
+            <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{loc:Loc Dataset_Project}" Margin="0,0,0,4" />
+                <ComboBox x:Name="ProjectInput" Width="240" ItemsSource="{Binding Projects}" DisplayMemberPath="Name"
+                          SelectedItem="{Binding SelectedProject, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{loc:Loc Dataset_ImportAs}" Margin="0,0,0,4" />
+                <ComboBox x:Name="ImportLabelInput" Width="150" ItemsSource="{Binding Labels}" DisplayMemberPath="Name"
+                          SelectedValuePath="Value" SelectedValue="{Binding ImportLabel, Mode=TwoWay}" />
+            </StackPanel>
+            <ui:Button x:Name="ImportFilesButton" Content="{loc:Loc Dataset_ImportFiles}" Appearance="Primary"
+                       Icon="{ui:SymbolIcon ImageAdd24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding ImportFilesCommand}" />
+            <ui:Button x:Name="ImportFolderButton" Content="{loc:Loc Dataset_ImportFolder}"
+                       Icon="{ui:SymbolIcon FolderAdd24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding ImportFolderCommand}" />
+            <ui:Button x:Name="OpenCameraButton" Content="{loc:Loc Dataset_Camera_Open}"
+                       Icon="{ui:SymbolIcon Camera24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding OpenCameraCommand}" />
+            <ui:Button x:Name="RefreshDatasetButton" Content="{loc:Loc Common_Refresh}"
+                       Icon="{ui:SymbolIcon ArrowClockwise24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding RefreshCommand}" />
+        </WrapPanel>
+
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="3">
+            <views:MessageBar x:Name="ErrorBar" Severity="Error" Margin="0,0,0,8"
+                        Message="{Binding ErrorMessage}" />
+            <views:MessageBar x:Name="InfoBar" Severity="Success" Margin="0,0,0,8"
+                        Message="{Binding InfoMessage}" />
+        </StackPanel>
+
+        <!-- Progress: a counted bar during import, an indeterminate one for everything else -->
+        <StackPanel Grid.Row="3" Grid.ColumnSpan="3">
+            <Grid Margin="0,0,0,8" Visibility="{Binding IsImporting, Converter={StaticResource BooleanToVisibility}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ProgressBar x:Name="ImportProgressBar" Grid.Column="0" VerticalAlignment="Center" Minimum="0"
+                             Maximum="{Binding ImportTotal, Mode=OneWay}" Value="{Binding ImportProcessed, Mode=OneWay}" />
+                <TextBlock x:Name="ImportProgressText" Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
+                           Text="{Binding ImportProgressText, Mode=OneWay}" />
+                <ui:Button x:Name="CancelImportButton" Grid.Column="2" Content="{loc:Loc Dataset_CancelImport}"
+                           Command="{Binding CancelImportCommand}" />
+            </Grid>
+            <ProgressBar IsIndeterminate="True" Margin="0,0,0,8">
+                <ProgressBar.Style>
+                    <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsBusy}" Value="True" />
+                                    <Condition Binding="{Binding IsImporting}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ProgressBar.Style>
+            </ProgressBar>
+        </StackPanel>
+
+        <!-- Images of the project -->
+        <Grid Grid.Row="4" Grid.Column="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="SummaryText" Grid.Row="0" Text="{Binding SummaryText, Mode=OneWay}" TextWrapping="Wrap"
+                       FontWeight="SemiBold" Margin="0,0,0,8" />
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                <TextBlock Text="{loc:Loc Dataset_Filter}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="FilterInput" Width="190" ItemsSource="{Binding Filters}" DisplayMemberPath="Name"
+                          SelectedValuePath="Value" SelectedValue="{Binding Filter, Mode=TwoWay}" />
+            </StackPanel>
+            <ListBox x:Name="ImagesList" Grid.Row="2" ItemsSource="{Binding Images}"
+                     SelectedItem="{Binding SelectedImage, Mode=TwoWay}" SelectionMode="Single"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Height="56">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="56" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="48" Height="48" Background="Black" CornerRadius="4">
+                                <views:ThumbnailImage Item="{Binding}" Stretch="Uniform" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
+                                <TextBlock Text="{Binding Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding DetailText, Mode=OneWay}" TextTrimming="CharacterEllipsis" FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+
+        <!-- Brush editor -->
+        <Grid Grid.Row="4" Grid.Column="1" Margin="16,0,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <WrapPanel Grid.Row="0" IsEnabled="{Binding HasImage}">
+                <StackPanel Margin="0,0,12,4">
+                    <TextBlock Text="{loc:Loc Dataset_Brush_Type}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="DefectTypeInput" Width="200" ItemsSource="{Binding DefectTypes}"
+                              SelectedItem="{Binding ActiveType, Mode=TwoWay}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="14" Height="14" RadiusX="3" RadiusY="3" Margin="0,0,8,0" VerticalAlignment="Center"
+                                               Fill="{Binding ClassIndex, Converter={StaticResource ClassIndexToBrush}}" />
+                                    <TextBlock Text="{Binding Name, Mode=OneWay}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,4">
+                    <TextBlock Text="{loc:Loc Dataset_Brush_Size}" Margin="0,0,0,4" />
+                    <Slider x:Name="BrushSizeInput" Width="150" Minimum="1" Maximum="64" SmallChange="1" LargeChange="4"
+                            IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,6,0,0"
+                            Value="{Binding BrushRadius, Mode=TwoWay}" />
+                </StackPanel>
+                <ToggleButton x:Name="EraserButton" Content="{loc:Loc Dataset_Brush_Eraser}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                              IsChecked="{Binding IsEraser, Mode=TwoWay}" />
+                <ui:Button x:Name="UndoButton" Content="{loc:Loc Dataset_Undo}" Icon="{ui:SymbolIcon ArrowUndo24}"
+                           Margin="0,0,8,4" VerticalAlignment="Bottom" Command="{Binding UndoCommand}" />
+                <ui:Button x:Name="RedoButton" Content="{loc:Loc Dataset_Redo}" Icon="{ui:SymbolIcon ArrowRedo24}"
+                           Margin="0,0,8,4" VerticalAlignment="Bottom" Command="{Binding RedoCommand}" />
+                <ui:Button x:Name="ClearMaskButton" Content="{loc:Loc Dataset_ClearMask}" Icon="{ui:SymbolIcon Eraser24}"
+                           Margin="0,0,8,4" VerticalAlignment="Bottom" Command="{Binding ClearMaskCommand}" />
+                <ui:Button x:Name="FitViewButton" Content="{loc:Loc Dataset_FitView}" Icon="{ui:SymbolIcon ZoomFit24}"
+                           Margin="0,0,8,4" VerticalAlignment="Bottom" Click="OnFitViewClick" />
+            </WrapPanel>
+
+            <WrapPanel Grid.Row="1" Margin="0,4,0,8" IsEnabled="{Binding HasImage}">
+                <ui:Button x:Name="SaveMaskButton" Content="{loc:Loc Dataset_SaveMask}" Appearance="Primary"
+                           Icon="{ui:SymbolIcon Save24}" Margin="0,0,8,4" Command="{Binding SaveMaskCommand}" />
+                <ui:Button x:Name="ToggleLabelButton" Content="{Binding LabelToggleText, Mode=OneWay}"
+                           Icon="{ui:SymbolIcon Tag24}" Margin="0,0,8,4" Command="{Binding ToggleLabelCommand}" />
+                <ui:Button x:Name="DeleteImageButton" Content="{loc:Loc Dataset_Delete}"
+                           Icon="{ui:SymbolIcon Delete24}" Margin="0,0,8,4" Command="{Binding DeleteImageCommand}" />
+            </WrapPanel>
+
+            <Border Grid.Row="2" Background="#FF1E1E1E" CornerRadius="6" ClipToBounds="True" MinHeight="200">
+                <views:MaskCanvas x:Name="Canvas"
+                                  ImageBytes="{Binding EditorImage, Mode=OneWay}"
+                                  Document="{Binding Mask, Mode=OneWay}"
+                                  ActiveClass="{Binding ActiveClassIndex, Mode=OneWay}"
+                                  BrushRadius="{Binding BrushRadius, Mode=OneWay}"
+                                  IsEraser="{Binding IsEraser, Mode=OneWay}"
+                                  CanPaint="{Binding CanPaint, Mode=OneWay}" />
+            </Border>
+
+            <StackPanel Grid.Row="3" Margin="0,8,0,0">
+                <TextBlock x:Name="EditorHintText" Text="{Binding EditorHint, Mode=OneWay}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                <TextBlock Text="{loc:Loc Dataset_Editor_Help}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Camera -->
+        <ui:Card x:Name="CameraCard" Grid.Row="4" Grid.Column="2" Width="340" Margin="16,0,0,0" VerticalAlignment="Top"
+                 Visibility="{Binding IsCameraOpen, Converter={StaticResource BooleanToVisibility}}">
+            <StackPanel>
+                <TextBlock Text="{loc:Loc Dataset_Camera_Title}" Style="{StaticResource SectionTitleStyle}" />
+                <Border Background="Black" CornerRadius="4" Height="230">
+                    <Image x:Name="CameraPreview" Stretch="Uniform" />
+                </Border>
+                <TextBlock Text="{loc:Loc Dataset_Camera_Explanation}" TextWrapping="Wrap" Margin="0,8,0,0"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                    <ui:Button x:Name="CloseCameraButton" Content="{loc:Loc Dataset_Camera_Close}" Margin="0,0,8,0"
+                               Command="{Binding CloseCameraCommand}" />
+                    <ui:Button x:Name="CaptureButton" Content="{loc:Loc Dataset_Camera_Capture}" Appearance="Primary"
+                               Icon="{ui:SymbolIcon Camera24}" Command="{Binding CaptureCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </ui:Card>
+
+        <!-- Which camera to open: shown only while none is open -->
+        <StackPanel Grid.Row="4" Grid.Column="2" Width="140" Margin="16,0,0,0" VerticalAlignment="Top"
+                    Visibility="{Binding IsCameraOpen, Converter={StaticResource InverseBooleanToVisibility}}">
+            <TextBlock Text="{loc:Loc Dataset_Camera_Index}" TextWrapping="Wrap" Margin="0,0,0,4" />
+            <ui:TextBox x:Name="CameraIndexInput" MaxLength="1" Width="60" HorizontalAlignment="Left"
+                        Text="{Binding CameraIndex, UpdateSourceTrigger=PropertyChanged}" />
+        </StackPanel>
+    </Grid>
 </Page>

@@ -66,6 +66,16 @@ public interface IDialogService
     Task<bool> ConfirmAsync(string title, string message, string confirmText, string cancelText, CancellationToken cancellationToken = default);
 }
 
+/// <summary>The system dialogs for choosing what to import. UI thread only.</summary>
+public interface IFilePicker
+{
+    /// <summary>The image files the user chose; empty when the dialog was cancelled.</summary>
+    Task<IReadOnlyList<string>> PickImageFilesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>The folder the user chose; null when the dialog was cancelled.</summary>
+    Task<string?> PickFolderAsync(CancellationToken cancellationToken = default);
+}
+
 /// <summary>
 /// Lets a page ask for an immediate check of the session, after the server refused a call as
 /// not authorized. When the session has ended, the user is taken back to the login screen.

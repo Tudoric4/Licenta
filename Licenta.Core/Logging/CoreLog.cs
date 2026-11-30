@@ -169,4 +169,41 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 2002, Level = LogLevel.Error, Message = "Database schema version is {Found}; this build expects {Expected}.")]
     public static partial void SchemaMismatch(this ILogger logger, int? found, int expected);
+
+    // Projects and dataset. File names chosen by the user are never logged: only ids and counts.
+    [LoggerMessage(EventId = 5001, Level = LogLevel.Information, Message = "The data root was created.")]
+    public static partial void DataRootCreated(this ILogger logger);
+
+    [LoggerMessage(EventId = 5002, Level = LogLevel.Error, Message = "The data root cannot be used: {Reason}")]
+    public static partial void DataRootRefused(this ILogger logger, string reason);
+
+    [LoggerMessage(EventId = 5010, Level = LogLevel.Warning, Message = "Dataset operation {Operation} refused: the caller is not an administrator (user {ActorUserId}).")]
+    public static partial void DatasetNotAuthorized(this ILogger logger, string operation, int? actorUserId);
+
+    [LoggerMessage(EventId = 5011, Level = LogLevel.Information, Message = "Project {ProjectId} created by user {ActorUserId}.")]
+    public static partial void ProjectCreated(this ILogger logger, int projectId, int actorUserId);
+
+    [LoggerMessage(EventId = 5012, Level = LogLevel.Information, Message = "Project {ProjectId} changed ({Change}) by user {ActorUserId}.")]
+    public static partial void ProjectChanged(this ILogger logger, int projectId, string change, int actorUserId);
+
+    [LoggerMessage(EventId = 5013, Level = LogLevel.Information, Message = "Import into project {ProjectId} by user {ActorUserId}: {Imported} added ({Test} in the test part), {Duplicates} already present, {Rejected} rejected, cancelled: {Cancelled}.")]
+    public static partial void ImportFinished(this ILogger logger, int projectId, int actorUserId, int imported, int test, int duplicates, int rejected, bool cancelled);
+
+    [LoggerMessage(EventId = 5014, Level = LogLevel.Information, Message = "Image {ImageId} of project {ProjectId} changed ({Change}) by user {ActorUserId}.")]
+    public static partial void ImageChanged(this ILogger logger, long imageId, int projectId, string change, int actorUserId);
+
+    [LoggerMessage(EventId = 5015, Level = LogLevel.Error, Message = "Dataset operation {Operation} failed on a file below the data root.")]
+    public static partial void DatasetStorageFailed(this ILogger logger, string operation, Exception exception);
+
+    [LoggerMessage(EventId = 5016, Level = LogLevel.Warning, Message = "A file that is no longer referenced could not be deleted ({Operation}); it only takes up space.")]
+    public static partial void DatasetLeftoverFile(this ILogger logger, string operation, Exception exception);
+
+    [LoggerMessage(EventId = 5017, Level = LogLevel.Warning, Message = "The database refused input this client had validated ({Operation}, status {Status}).")]
+    public static partial void DatasetRejectedValidatedInput(this ILogger logger, string operation, string status);
+
+    [LoggerMessage(EventId = 5018, Level = LogLevel.Warning, Message = "The stored mask of image {ImageId} is missing or not a valid mask; the editor starts empty.")]
+    public static partial void DatasetMaskUnreadable(this ILogger logger, long imageId);
+
+    [LoggerMessage(EventId = 5020, Level = LogLevel.Warning, Message = "The camera could not be used ({Operation}).")]
+    public static partial void CameraFailed(this ILogger logger, string operation, Exception? exception);
 }

@@ -5,10 +5,181 @@
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
       Title="{loc:Loc Nav_Projects}">
-    <StackPanel Margin="32,16,32,24">
-        <TextBlock Text="{loc:Loc Nav_Projects}" Style="{StaticResource PageTitleStyle}" />
-        <TextBlock Text="{loc:Loc Projects_Description}" Style="{StaticResource PageDescriptionStyle}" />
-        <views:MessageBar Severity="Informational"
-                    Message="{loc:Loc Page_NotAvailableYet}" />
-    </StackPanel>
+    <Grid Margin="32,16,32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" MinHeight="140" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Row="0" Grid.ColumnSpan="2">
+            <TextBlock Text="{loc:Loc Nav_Projects}" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock Text="{loc:Loc Projects_Description}" Style="{StaticResource PageDescriptionStyle}" />
+        </StackPanel>
+
+        <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,12">
+            <ui:Button x:Name="NewProjectButton" Content="{loc:Loc Projects_New}" Appearance="Primary"
+                       Icon="{ui:SymbolIcon Add24}" Margin="0,0,8,4"
+                       Command="{Binding OpenCreateFormCommand}" />
+            <ui:Button x:Name="EditProjectButton" Content="{loc:Loc Projects_Edit}"
+                       Icon="{ui:SymbolIcon Edit24}" Margin="0,0,8,4"
+                       Command="{Binding OpenEditFormCommand}" />
+            <ui:Button x:Name="ArchiveProjectButton" Content="{Binding ArchiveText, Mode=OneWay}"
+                       Icon="{ui:SymbolIcon Archive24}" Margin="0,0,8,4"
+                       Command="{Binding ToggleArchivedCommand}" />
+            <ui:Button x:Name="RefreshProjectsButton" Content="{loc:Loc Common_Refresh}"
+                       Icon="{ui:SymbolIcon ArrowClockwise24}" Margin="0,0,16,4"
+                       Command="{Binding RefreshCommand}" />
+            <CheckBox x:Name="ShowArchivedCheck" Content="{loc:Loc Projects_ShowArchived}" Margin="0,0,8,4"
+                      IsChecked="{Binding ShowArchived, Mode=TwoWay}" />
+        </WrapPanel>
+
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+            <views:MessageBar x:Name="ErrorBar" Severity="Error" Margin="0,0,0,8"
+                        Message="{Binding ErrorMessage}" />
+            <views:MessageBar x:Name="InfoBar" Severity="Success" Margin="0,0,0,8"
+                        Message="{Binding InfoMessage}" />
+        </StackPanel>
+
+        <ProgressBar Grid.Row="3" Grid.ColumnSpan="2" IsIndeterminate="True" Margin="0,0,0,8"
+                     Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibility}}" />
+
+        <ui:DataGrid x:Name="ProjectsGrid" Grid.Row="4" Grid.Column="0"
+                     ItemsSource="{Binding Projects}" SelectedItem="{Binding SelectedProject, Mode=TwoWay}"
+                     AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow"
+                     CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                     CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="None">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{loc:Loc Projects_Column_Name}" Binding="{Binding Name, Mode=OneWay}" Width="2*" MinWidth="180" />
+                <DataGridTextColumn Header="{loc:Loc Projects_Column_Images}" Binding="{Binding ImagesText, Mode=OneWay}" Width="Auto" MinWidth="80" />
+                <DataGridTextColumn Header="{loc:Loc Projects_Column_Ok}" Binding="{Binding OkText, Mode=OneWay}" Width="Auto" MinWidth="70" />
+                <DataGridTextColumn Header="{loc:Loc Projects_Column_Defect}" Binding="{Binding DefectText, Mode=OneWay}" Width="Auto" MinWidth="80" />
+                <DataGridTextColumn Header="{loc:Loc Projects_Column_Test}" Binding="{Binding TestText, Mode=OneWay}" Width="Auto" MinWidth="70" />
+                <DataGridTextColumn Header="{loc:Loc Projects_Column_Status}" Binding="{Binding StatusText, Mode=OneWay}" Width="Auto" MinWidth="90" />
+                <DataGridTextColumn Header="{loc:Loc Projects_Column_Created}" Binding="{Binding CreatedText, Mode=OneWay}" Width="Auto" MinWidth="110" />
+            </DataGrid.Columns>
+        </ui:DataGrid>
+
+        <!-- Defect types of the selected project -->
+        <ui:Card x:Name="DefectTypesCard" Grid.Row="5" Grid.Column="0" Margin="0,16,0,0"
+                 Visibility="{Binding HasSelection, Converter={StaticResource BooleanToVisibility}}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="280" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="DefectTypesTitleText" Grid.Row="0" Grid.ColumnSpan="2"
+                           Text="{Binding DefectTypesTitle, Mode=OneWay}" Style="{StaticResource SectionTitleStyle}" />
+                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{loc:Loc DefectTypes_Explanation}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" />
+
+                <ui:DataGrid x:Name="DefectTypesGrid" Grid.Row="2" Grid.Column="0" Height="170"
+                             ItemsSource="{Binding DefectTypes}" SelectedItem="{Binding SelectedType, Mode=TwoWay}"
+                             AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow"
+                             CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
+                             CanUserResizeRows="False" HeadersVisibility="Column" GridLinesVisibility="None">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{loc:Loc DefectTypes_Column_Index}" Binding="{Binding ClassIndex, Mode=OneWay}" Width="Auto" MinWidth="50" />
+                        <DataGridTextColumn Header="{loc:Loc DefectTypes_Column_Name}" Binding="{Binding Name, Mode=OneWay}" Width="*" MinWidth="160" />
+                        <DataGridTextColumn Header="{loc:Loc DefectTypes_Column_Status}" Binding="{Binding StatusText, Mode=OneWay}" Width="Auto" MinWidth="90" />
+                    </DataGrid.Columns>
+                </ui:DataGrid>
+
+                <StackPanel Grid.Row="2" Grid.Column="1" Margin="16,0,0,0">
+                    <TextBlock Text="{loc:Loc DefectTypes_NewName}" Margin="0,0,0,4" />
+                    <ui:TextBox x:Name="NewTypeNameInput" MaxLength="60"
+                                Text="{Binding NewTypeName, UpdateSourceTrigger=PropertyChanged}" />
+                    <ui:Button x:Name="AddTypeButton" Content="{loc:Loc DefectTypes_Add}" Appearance="Primary"
+                               Margin="0,8,0,0" Command="{Binding AddTypeCommand}" />
+
+                    <TextBlock Text="{loc:Loc DefectTypes_SelectedName}" Style="{StaticResource FieldLabelStyle}" />
+                    <ui:TextBox x:Name="TypeNameInput" MaxLength="60"
+                                Text="{Binding TypeName, UpdateSourceTrigger=PropertyChanged}" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <ui:Button x:Name="RenameTypeButton" Content="{loc:Loc DefectTypes_Rename}" Margin="0,0,8,4"
+                                   Command="{Binding RenameTypeCommand}" />
+                        <ui:Button x:Name="ToggleTypeButton" Content="{Binding TypeActiveText, Mode=OneWay}" Margin="0,0,8,4"
+                                   Command="{Binding ToggleTypeActiveCommand}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Grid>
+        </ui:Card>
+
+        <!-- New project / project details -->
+        <ui:Card x:Name="ProjectForm" Grid.Row="4" Grid.RowSpan="2" Grid.Column="1" Width="340" Margin="16,0,0,0" VerticalAlignment="Top"
+                 Visibility="{Binding IsFormOpen, Converter={StaticResource BooleanToVisibility}}">
+            <StackPanel>
+                <TextBlock x:Name="ProjectFormTitle" Text="{Binding FormTitle, Mode=OneWay}" Style="{StaticResource SectionTitleStyle}" />
+
+                <TextBlock Text="{loc:Loc Projects_Field_Name}" Style="{StaticResource FieldLabelStyle}" />
+                <ui:TextBox x:Name="ProjectNameInput" MaxLength="100"
+                            Text="{Binding FormName, UpdateSourceTrigger=PropertyChanged}" />
+
+                <TextBlock Text="{loc:Loc Projects_Field_Description}" Style="{StaticResource FieldLabelStyle}" />
+                <ui:TextBox x:Name="ProjectDescriptionInput" MaxLength="500" TextWrapping="Wrap"
+                            Text="{Binding FormDescription, UpdateSourceTrigger=PropertyChanged}" />
+
+                <StackPanel Visibility="{Binding IsCreating, Converter={StaticResource BooleanToVisibility}}">
+                    <TextBlock Text="{loc:Loc Projects_Field_TestPercent}" Style="{StaticResource FieldLabelStyle}" />
+                    <ui:TextBox x:Name="ProjectTestPercentInput" MaxLength="2" Width="80" HorizontalAlignment="Left"
+                                Text="{Binding FormTestPercent, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Text="{loc:Loc Projects_TestPercent_Info}" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <StackPanel Visibility="{Binding IsEditing, Converter={StaticResource BooleanToVisibility}}">
+                    <TextBlock Text="{loc:Loc Projects_Roi_Title}" Style="{StaticResource FieldLabelStyle}" FontWeight="SemiBold" />
+                    <TextBlock Text="{loc:Loc Projects_Roi_Explanation}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="RoiLockedText" Text="{loc:Loc Projects_Roi_Locked}" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Visibility="{Binding CanEditRoi, Converter={StaticResource InverseBooleanToVisibility}}" />
+                    <StackPanel IsEnabled="{Binding CanEditRoi}">
+                        <CheckBox x:Name="UseRoiCheck" Content="{loc:Loc Projects_Roi_Use}" Margin="0,8,0,0"
+                                  IsChecked="{Binding UseRoi, Mode=TwoWay}" />
+                        <Grid IsEnabled="{Binding UseRoi}" Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc Projects_Roi_Left}" Margin="0,4,0,4" />
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="{loc:Loc Projects_Roi_Top}" Margin="0,4,0,4" />
+                            <ui:TextBox x:Name="RoiLeftInput" Grid.Row="1" Grid.Column="0" MaxLength="6" Text="{Binding RoiLeft, UpdateSourceTrigger=LostFocus}" />
+                            <ui:TextBox x:Name="RoiTopInput" Grid.Row="1" Grid.Column="2" MaxLength="6" Text="{Binding RoiTop, UpdateSourceTrigger=LostFocus}" />
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Loc Projects_Roi_Width}" Margin="0,8,0,4" />
+                            <TextBlock Grid.Row="2" Grid.Column="2" Text="{loc:Loc Projects_Roi_Height}" Margin="0,8,0,4" />
+                            <ui:TextBox x:Name="RoiWidthInput" Grid.Row="3" Grid.Column="0" MaxLength="6" Text="{Binding RoiWidth, UpdateSourceTrigger=LostFocus}" />
+                            <ui:TextBox x:Name="RoiHeightInput" Grid.Row="3" Grid.Column="2" MaxLength="6" Text="{Binding RoiHeight, UpdateSourceTrigger=LostFocus}" />
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                    <ui:Button x:Name="CancelProjectButton" Content="{loc:Loc Common_Cancel}" Margin="0,0,8,0"
+                               Command="{Binding CloseFormCommand}" />
+                    <ui:Button x:Name="SaveProjectButton" Content="{loc:Loc Projects_Form_Save}" Appearance="Primary"
+                               Command="{Binding SaveFormCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </ui:Card>
+    </Grid>
 </Page>
