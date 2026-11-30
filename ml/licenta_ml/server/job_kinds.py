@@ -1,4 +1,5 @@
-"""Job kinds available in production (docs/api.md, "Tipul environment_check")."""
+"""Job kinds available in production (docs/api.md, "Tipul environment_check",
+"Tipul dataset_evaluation")."""
 
 from __future__ import annotations
 
@@ -6,9 +7,12 @@ import importlib
 import logging
 import warnings
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
-from licenta_ml.server.jobs import JobContext, JobKind
+from licenta_ml.dataset_quality.params import DatasetEvaluationParams
+from licenta_ml.server.config import Settings
+from licenta_ml.server.jobs import JobContext, JobKind, RunFunction
 from licenta_ml.server.schemas import RequestModel
 
 _LOG = logging.getLogger(__name__)
@@ -85,5 +89,22 @@ def _gpu_test(torch: Any) -> bool:
             _LOG.warning("Could not release the CUDA cache", exc_info=True)
 
 
-def default_job_kinds() -> dict[str, JobKind]:
-    return {"environment_check": JobKind(EnvironmentCheckParams, run_environment_check)}
+def dataset_evaluation_runner(data_root: Path) -> RunFunction:
+    """The ``dataset_evaluation`` job, reading below ``data_root``."""
+
+    def run(params: DatasetEvaluationParams, context: JobContext) -> Mapping[str, Any]:
+        # Imported on the first job: NumPy and Pillow are not needed to start the server.
+        from licenta_ml.dataset_quality.evaluate import evaluate_dataset
+
+        return evaluate_dataset(data_root, params, context)
+
+    return run
+
+
+def default_job_kinds(settings: Settings) -> dict[str, JobKind]:
+    return {
+        "environment_check": JobKind(EnvironmentCheckParams, run_environment_check),
+        "dataset_evaluation": JobKind(
+            DatasetEvaluationParams, dataset_evaluation_runner(settings.data_root)
+        ),
+    }

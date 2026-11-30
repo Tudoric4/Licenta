@@ -96,8 +96,22 @@ Pragurile exacte (constante în `dataset_quality/quality.py`):
 - **Expunere:** luminozitatea medie `m` (0–255). Sub: `m < mediană − max(40, 3,5 × 1,4826 ×
   MAD)` sau `m < 12`. Peste: simetric, sau `m > 243`. Regula relativă cere cel puțin 8 poze.
 - **Aproape-duplicate:** amprentă dHash de 64 de biți a conținutului la distanță Hamming ≤ 5
-  **și** diferență medie absolută ≤ 2,0 niveluri între miniaturile gri de 32×32. Al doilea
-  criteriu deosebește „aceeași poză salvată altfel” de „două piese care arată la fel”.
+  **și** diferență pătratică medie (RMS) ≤ 2,5 niveluri între miniaturile gri de 32×32. Al
+  doilea criteriu deosebește „aceeași poză salvată altfel” de „două piese care arată la fel”.
+  Este o măsură pătratică pentru ca toate perechile să poată fi comparate printr-un produs de
+  matrice: cu o cameră fixă și piese identice aproape toate pozele au aceeași amprentă, iar
+  compararea pereche cu pereche ar dura de zeci de ori mai mult (măsurat: 5000 de poze cu
+  aceeași amprentă în 1,6 s; 20000 în 11,5 s). Decizia este exactă, pe numere întregi.
+- **Copie** înseamnă orice poză care are un aproape-duplicat cu id mai mic în aceeași parte:
+  într-un lanț A ~ B ~ C se listează B și C.
+- **Măști:** se numără doar pixelii din `content`. `tiny_mask` înseamnă între 1 și 15 pixeli
+  (o mască goală este doar `empty_mask`); `unknown_mask_class` acoperă și tipurile dezactivate.
+- `low_resolution` și `inconsistent_resolution` se calculează din parametri, deci acoperă și
+  pozele necitibile. La egalitate de frecvență, mărimea „obișnuită” este cea mai mică.
+- „Poze OK” la `too_few_ok_images` și în `summary` înseamnă toate intrările cu eticheta `ok`,
+  inclusiv cele necitibile (acelea dau oricum `unreadable_image`, deci verdict roșu).
+- `defect_type_imbalance` compară doar tipurile active care au cel puțin o poză și cere cel
+  puțin două astfel de tipuri.
 
 Limită cunoscută: regulile relative compară pozele între ele. Un proiect în care toate pozele
 sunt la fel de neclare sau la fel de întunecate nu este semnalat.
@@ -117,6 +131,21 @@ trăsături (media globală a ieșirii `layer3` din WideResNet50-2, normalizată
 Se rulează doar dacă sunt cel puțin 8 poze OK de antrenare (altfel grupa este `skipped`, motiv
 `not_enough_data`). Pragurile numerice sunt constante în `dataset_quality/diversity.py`.
 
+Precizări:
+
+- Vectorul unei poze se calculează din dreptunghiul `content` adus la 256×256 (fără marginile
+  negre), în aceeași trecere prin rețea ca trăsăturile estimării.
+- Pragul de redundanță este `0,0006`. Prinde doar copii aproape exacte (aceeași poză mutată
+  cu 1–2 pixeli sau salvată din nou la calitate mare). Media lui `layer3` pe toată poza se
+  schimbă foarte puțin când piesa se mișcă, deci copiile recomprimate sau ușor neclare nu pot
+  fi deosebite aici de poze cu adevărat diferite; pe acelea le prinde `near_duplicates`.
+- `unusual_images` privește pozele OK din ambele părți: distanța până la cea mai apropiată
+  altă poză OK peste `max(mediană + 6 × 1,4826 × MAD, 4 × mediană, 0,02)`.
+- `test_differs_from_train` cere cel puțin o poză OK de test.
+- **Toate aceste praguri sunt calibrate doar pe imagini sintetice** (scene generate, cu
+  backbone-ul real). Pe poze reale de producție trebuie reverificate; în special pragul de
+  redundanță depinde de zgomotul senzorului.
+
 ### Estimare (`estimate`)
 
 Are nevoie de PyTorch și de ponderi. Răspunde la întrebarea „ajung pozele OK?” cu modelul cel
@@ -133,6 +162,13 @@ aleator, scor = cea mai mare distanță a unui petic față de bancă).
 - Cel mult 600 de poze OK și 300 cu defect (alese determinist); totul are seed fix, deci două
   rulări pe aceleași date dau același rezultat.
 - Se rulează doar cu cel puțin 16 poze OK și 4 cu defect în antrenare.
+- Punctele curbei au pe axa orizontală numărul de poze din banca de memorie; ultimul punct
+  folosește circa trei sferturi din pozele OK de antrenare, pentru că un sfert este ținut
+  deoparte. `ok_train_needed` este exprimat ca „poze OK de antrenare, când toate construiesc
+  banca”, deci poate ieși mai mic decât `ok_train_have`: atunci pozele existente sunt, după
+  estimare, la limită suficiente, iar aplicația spune asta în loc să ceară un număr de poze.
+- `value` și `spread` sunt rotunjite la 4 zecimale; `current_permille` este partea întreagă
+  a lui `AUROC × 1000`.
 
 | Cod | Gravitate | Când | Valori |
 |---|---|---|---|
@@ -147,6 +183,8 @@ acuratețe: aceea se măsoară doar pe setul fix de test, la Pasul 6.
 
 O grupă care nu poate rula are `status: "skipped"` și un motiv: `torch_unavailable`,
 `backbone_unavailable` (fișierul de ponderi lipsește sau are alt SHA-256), `not_enough_data`.
+Motivul este al fiecărei grupe: una fără date destule spune `not_enough_data` chiar dacă
+lipsește și PyTorch. Dacă niciuna nu are date destule, PyTorch nu este încărcat deloc.
 Pentru primele două se adaugă constatarea `ml_environment_incomplete` (grupa `environment`,
 `warning`), ca verdictul să nu fie verde fără ca toate verificările să fi rulat.
 
@@ -154,8 +192,9 @@ Pentru primele două se adaugă constatarea `ml_environment_incomplete` (grupa `
 
 Fiecare grupă care a rulat are un scor 0–100:
 
-- **Cantitate:** media rapoartelor `min(1, have / need)` pentru: poze OK, fiecare tip de
-  defect activ, setul de test. Fără tipuri active, partea tipurilor este 0.
+- **Cantitate:** media simplă a rapoartelor `min(1, have / need)` pentru: poze OK, fiecare tip
+  de defect activ (câte un termen), setul de test. Fără tipuri active, în locul lor intră un
+  singur termen 0.
 - **Calitate:** `100 × (1 − p)`, unde `p` este ponderea pozelor cu cel puțin o problemă de
   calitate de gravitate `warning` sau `error`.
 - **Diversitate:** `100 × (1 − ponderea pozelor redundante)`, înjumătățit dacă
@@ -164,7 +203,9 @@ Fiecare grupă care a rulat are un scor 0–100:
 
 Scorul total este media ponderată a grupelor care au rulat (cantitate 40, calitate 25,
 diversitate 15, estimare 20; ponderile grupelor sărite se redistribuie), rotunjită, apoi
-limitată de verdict: cel mult 49 la roșu, cel mult 89 la galben.
+limitată de verdict: cel mult 49 la roșu, cel mult 89 la galben. Rotunjirea este „jumătatea
+în sus”. Calitatea unui proiect fără imagini este 100; scorul total fără nicio grupă rulată
+este 0.
 
 ## Baza de date (migrarea 004)
 
@@ -191,13 +232,14 @@ constrângerile din tabelul de mai sus.
 | `ErrorCount`, `WarningCount` | int ≥ 0 | Numărul constatărilor de fiecare gravitate |
 | `ImageCount`, `OkCount`, `DefectCount`, `TestCount` | int ≥ 0 | **Numărate de bază** la salvare, nu primite de la client |
 | `DurationMs` | int ≥ 0 | Cât a durat jobul |
-| `EngineVersion` | varchar(20) | Versiunea `licenta_ml` |
-| `Report` | nvarchar(max) | Raportul JSON; `ISJSON(Report) = 1`, cel mult 262144 de caractere |
+| `EngineVersion` | varchar(20) | Versiunea `licenta_ml`: 1–20 caractere dintre cifre, litere ASCII și `. + _ -` |
+| `Report` | nvarchar(max) | Raportul JSON; `ISJSON(Report) = 1`, cel mult 262144 de unități UTF-16 (`DATALENGTH ≤ 524288`, aceeași unitate ca `string.Length` din .NET) |
 | `CreatedByUserId` | int (FK `Users`) | |
 | `CreatedAt` | datetime2(3) | |
 
 Constrângeri: `Verdict = 'red'` exact când `ErrorCount > 0`; `Verdict = 'yellow'` exact când
-`ErrorCount = 0` și `WarningCount > 0`; `Score ≤ 49` la roșu și `≤ 89` la galben.
+`ErrorCount = 0` și `WarningCount > 0`; `Score ≤ 49` la roșu și `≤ 89` la galben;
+`OkCount + DefectCount = ImageCount` și `TestCount ≤ ImageCount`.
 
 Se păstrează cele mai noi 50 de evaluări ale fiecărui proiect; `usp_DatasetEvaluations_Save`
 le șterge pe cele mai vechi.
@@ -209,6 +251,15 @@ canonică a tot ce poate schimba rezultatul unei evaluări — cele trei praguri
 zona de interes, tipurile de defecte (`ClassIndex`, `IsActive`) și, pentru fiecare imagine în
 ordinea `ImageId`: `ImageId`, `Label`, `Split`, `MaskKey`. Numele nu intră în ștampilă.
 Pentru client ștampila este opacă: o primește și o trimite înapoi neschimbată.
+
+Textul canonic (ASCII; GUID-ul cu majuscule și cratime; fiecare listă este precedată de
+lungimea ei, deci două stări diferite nu pot da același text):
+
+```
+licenta-dataset-stamp-v1|P{ProjectId}|K{MinOk},{MinPerType},{Target}|S{TestPercent}|R{none | x,y,w,h}|T{n}:{ClassIndex:0/1,...}|I{n}:{ImageId,label,split,MASKKEY sau -;...}|end
+```
+
+`ProjectId` face parte din text, deci două proiecte nu au niciodată aceeași ștampilă.
 
 O evaluare este **actuală** cât timp ștampila ei este egală cu ștampila curentă a proiectului.
 Orice import, ștergere, schimbare de etichetă, mască salvată, tip de defect activat sau
@@ -236,6 +287,15 @@ Precizări:
   schimbare nu se poate strecura între comparație și scriere.
 - `usp_DatasetEvaluations_List` și `_Get` merg și pe un proiect arhivat.
 - Listarea calculează ștampila curentă o singură dată, nu pentru fiecare rând.
+- `_GetStamp`, `_List` și `_Get` iau și ele blocarea de actualizare a rândului din `Projects`
+  cât calculează ștampila, ca ea să descrie o singură stare scrisă complet. Prețul: așteaptă
+  puțin în spatele unei schimbări în curs a aceluiași proiect (de exemplu un import).
+- „Poze OK” în regula de la `_Save` înseamnă toate pozele OK ale proiectului, din antrenare și
+  din test.
+- `_Get` citește rândul o singură dată: dacă evaluarea tocmai a fost ștearsă de regula celor
+  50, răspunsul este 4, niciodată 0 urmat de un rând lipsă.
+- Clientul trimite un scor din afara intervalului 0–255 ca 255 și o țintă din afara lui
+  `smallint` ca valoare invalidă, ca ele să fie refuzate (2), nu aduse la o valoare validă.
 
 **Ce garantează baza și ce nu.** Garantează că doar un Admin poate înregistra o evaluare, că
 o evaluare este legată de o stare a datasetului care exista în momentul salvării, că verdictul

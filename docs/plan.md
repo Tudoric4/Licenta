@@ -416,6 +416,27 @@ măști goale, dezechilibru — fiecare trebuie prins și raportat cu recomandar
 
 **De verificat pe Windows.** Rularea pe un dataset real; timpul de rulare pe GPU.
 
+**Cum s-a făcut (abateri și precizări).** Contractul complet este `docs/evaluare-dataset.md`.
+
+- Backbone-ul este WideResNet50-2 cu ponderile publicate de `timm` (`wide_resnet50_2.tv_in1k`),
+  dar definiția rețelei este proprie, în `licenta_ml/models/backbone.py`, fără pachetele `timm`
+  și `torchvision`: sunt necesare doar straturile până la `layer3`, iar fără ele serverul are
+  cu două dependențe mari mai puțin. Fișierul de ponderi este descărcat de `ml/setup.ps1` și
+  verificat prin SHA-256; serverul nu accesează rețeaua.
+- Pragul „minim 300 în setul de test pentru 99%” nu este o valoare separată: proiectul are o
+  țintă de acuratețe (`TargetAccuracyPermille`), din care mărimea setului de test rezultă prin
+  regula celor trei.
+- Verificările întorc coduri și numere; textele recomandărilor se compun în aplicație, din
+  resurse, în limba aleasă.
+- Estimarea folosește un PatchCore redus (256×256, bancă de memorie aleasă aleator) și
+  raportează AUROC prin validare încrucișată pe partea de antrenare. Este afișată ca estimare
+  a separabilității, nu ca acuratețe.
+- „Roșu blochează antrenarea”: la acest pas starea este calculată și afișată în pagina Dataset
+  (`TrainingReadiness`). Blocarea efectivă se face la Pasul 6, în procedura care pornește o
+  antrenare, pe baza ștampilei datasetului și a verdictului păstrate în `DatasetEvaluations`.
+- O evaluare este legată de starea datasetului prin „ștampilă”; orice schimbare a datasetului
+  sau a pragurilor o face depășită.
+
 ---
 
 ## Pasul 6 — Antrenarea inițială

@@ -5,7 +5,13 @@ application starts it on demand as a child process and stops it after a period o
 The HTTP contract is `docs/api.md`; this folder implements it.
 
 - `licenta_ml/server/` - the server: settings, security gate (token, Host, body limit), `/health`,
-  `/gpu` (NVML only, no PyTorch), `/shutdown`, the job system and the `environment_check` job.
+  `/gpu` (NVML only, no PyTorch), `/shutdown`, the job system and the `environment_check` and
+  `dataset_evaluation` jobs.
+- `licenta_ml/dataset_quality/` - the `dataset_evaluation` job (`docs/evaluare-dataset.md`):
+  `params.py` validates the request, `scan.py` reads every working copy and mask once (one at a
+  time) into small statistics, `quantity.py` and `quality.py` are the pure checks, `scoring.py`
+  builds the score, verdict and report, `evaluate.py` runs the phases. The checks that need
+  PyTorch (diversity, estimate) are imported only when a job runs, never at server start-up.
 - `tests/` - pytest suite; runs on CPU, without PyTorch, on Windows and Linux.
 - `requirements-pip.lock` - pip itself, pinned with hashes; installed first.
 - `requirements.lock` - server and test dependencies, pinned with hashes.

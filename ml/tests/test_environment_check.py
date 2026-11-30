@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import ClientFactory, assert_error, wait_for
+from licenta_ml.server.config import Settings
 from licenta_ml.server.job_kinds import default_job_kinds
 
 
@@ -70,8 +71,8 @@ def make_fake_torch(
 
 
 @pytest.fixture
-def env_client(make_client: ClientFactory) -> TestClient:
-    return make_client(job_kinds=default_job_kinds())
+def env_client(make_client: ClientFactory, settings: Settings) -> TestClient:
+    return make_client(job_kinds=default_job_kinds(settings))
 
 
 def _run(client: TestClient) -> dict[str, Any]:

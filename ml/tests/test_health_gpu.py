@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from conftest import ClientFactory, FakeNvml, JobControls, assert_error, wait_for
+from licenta_ml import __version__
 
 GPU_FIELDS = {
     "available",
@@ -34,7 +35,7 @@ def test_health_content(client: TestClient) -> None:
     }
     assert body["status"] == "ok"
     assert body["api_version"] == 1
-    assert body["server_version"] == "0.3.0"
+    assert body["server_version"] == __version__
     assert isinstance(body["uptime_seconds"], float) and body["uptime_seconds"] >= 0
     assert isinstance(body["torch_loaded"], bool)
     assert body["active_job_id"] is None

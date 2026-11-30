@@ -65,7 +65,7 @@ def create_app(
 ) -> FastAPI:
     """Builds the app. ``job_kinds`` and ``nvml`` are replaced by tests."""
     started = time.monotonic()
-    jobs = JobManager(default_job_kinds() if job_kinds is None else job_kinds)
+    jobs = JobManager(default_job_kinds(settings) if job_kinds is None else job_kinds)
     lifecycle = Lifecycle(jobs)
     gpu = GpuReader(nvml)
 
