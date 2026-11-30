@@ -258,6 +258,50 @@ def test_closing_stdin_stops_the_server(tmp_path: Path) -> None:
         _stop(started)
 
 
+def test_a_job_can_load_native_libraries_while_stdin_is_watched(tmp_path: Path) -> None:
+    # Regression: with the watcher blocked in a read on the stdin pipe, loading NumPy in the
+    # job thread hung for ever on Windows (its OpenBLAS looks at the standard handles while it
+    # loads, and every operation on a pipe waits for a pending synchronous read).
+    token = secrets.token_hex(32)
+    started = _spawn(_environment(tmp_path, token, LICENTA_ML_PARENT_WATCH="stdin"), token)
+    try:
+        _wait_ready(started)
+        params = {
+            "thresholds": {
+                "min_ok_images": 100,
+                "min_images_per_defect_type": 30,
+                "min_test_images": 300,
+                "target_permille": 990,
+            },
+            "defect_types": [],
+            "images": [],
+        }
+        status, job = started.request(
+            "POST",
+            "/jobs",
+            body=json.dumps({"kind": "dataset_evaluation", "params": params}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        assert status == 202
+        deadline = time.monotonic() + 30
+        while job["state"] in ("queued", "running") and time.monotonic() < deadline:
+            time.sleep(0.1)
+            _, job = started.request("GET", f"/jobs/{job['id']}")
+        assert job["state"] == "succeeded"
+        assert job["result"]["verdict"] == "red"
+
+        # The watcher still does its job afterwards: bytes on stdin are ignored, closing it stops the server.
+        assert started.process.stdin is not None
+        started.process.stdin.write(b"ignored")
+        started.process.stdin.flush()
+        time.sleep(0.6)
+        assert started.process.poll() is None
+        started.process.stdin.close()
+        assert started.process.wait(timeout=EXIT_TIMEOUT) == 0
+    finally:
+        _stop(started)
+
+
 def test_shutdown_with_parent_watch_exits_with_code_0(tmp_path: Path) -> None:
     # Regression: finalising with the stdin reader thread alive crashed on Windows (0xC0000005).
     token = secrets.token_hex(32)

@@ -427,13 +427,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
             thresholds = ReadThresholdFields();
             if (thresholds is null)
             {
-                ErrorMessage = Localizer.Format(
-                    TextKeys.ProjectsErrorInvalidThresholds,
-                    DatasetRules.MinOkImagesLowest,
-                    DatasetRules.MinImagesPerDefectTypeLowest,
-                    DatasetRules.ThresholdImagesHighest,
-                    DatasetRules.MinTargetAccuracyPermille / 10d,
-                    DatasetRules.MaxTargetAccuracyPermille / 10d);
+                ErrorMessage = ThresholdsMessage();
                 return;
             }
         }
@@ -447,6 +441,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         {
             DatasetStatus status;
             int? selectId;
+            var thresholdsRefused = false;
             if (target is null)
             {
                 var created = await _projects.CreateAsync(name, description, testPercent, token);
@@ -472,6 +467,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
                 if (status == DatasetStatus.Done && thresholds is not null && thresholds != target.Project.Thresholds)
                 {
                     status = await _evaluation.SetThresholdsAsync(target.ProjectId, thresholds, token);
+                    thresholdsRefused = status == DatasetStatus.InvalidInput;
                 }
             }
 
@@ -486,6 +482,11 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
                     break;
                 case DatasetStatus.Duplicate:
                     ErrorMessage = Localizer[TextKeys.ProjectsErrorNameTaken];
+                    break;
+                case DatasetStatus.InvalidInput when thresholdsRefused:
+                    // The name and the region were stored; only the requirements were refused.
+                    await ReloadAsync(selectId, token);
+                    ErrorMessage = ThresholdsMessage();
                     break;
                 case DatasetStatus.InvalidInput:
                     ErrorMessage = Localizer[TextKeys.ProjectsErrorInvalidName];
@@ -627,6 +628,15 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         RoiWidth = ToPercent(region.Width);
         RoiHeight = ToPercent(region.Height);
     }
+
+    /// <summary>What the dataset requirements may be, for the message shown when they are refused.</summary>
+    private string ThresholdsMessage() => Localizer.Format(
+        TextKeys.ProjectsErrorInvalidThresholds,
+        DatasetRules.MinOkImagesLowest,
+        DatasetRules.MinImagesPerDefectTypeLowest,
+        DatasetRules.ThresholdImagesHighest,
+        DatasetRules.MinTargetAccuracyPermille / 10d,
+        DatasetRules.MaxTargetAccuracyPermille / 10d);
 
     private void ResetThresholdFields(QualityThresholds thresholds)
     {

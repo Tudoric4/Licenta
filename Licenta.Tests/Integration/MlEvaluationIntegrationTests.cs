@@ -143,7 +143,7 @@ public sealed class MlEvaluationIntegrationTests : IDisposable
         {
             // PyTorch and the weights are installed here: both deep groups ran on a real device.
             Assert.True(estimate.Ran);
-            Assert.Contains(report.Device, new[] { "cuda", "cpu" });
+            Assert.True(report.Device is "cuda" or "cpu");
             Assert.NotNull(report.Estimate);
             Assert.Equal(4, report.Estimate.Points.Count);
             Assert.Equal(report.Estimate.Points.Select(p => p.OkTrainImages).Order(), report.Estimate.Points.Select(p => p.OkTrainImages));
@@ -152,7 +152,7 @@ public sealed class MlEvaluationIntegrationTests : IDisposable
         else
         {
             // Without them the report must say so, and cannot be green.
-            Assert.Contains(diversity.SkipReason, new[] { GroupSkipReason.TorchUnavailable, GroupSkipReason.BackboneUnavailable });
+            Assert.True(diversity.SkipReason is GroupSkipReason.TorchUnavailable or GroupSkipReason.BackboneUnavailable);
             Assert.False(estimate.Ran);
             Assert.Null(report.Estimate);
             Assert.Contains(report.Findings, f => f.Code == "ml_environment_incomplete" && f.Severity == FindingSeverity.Warning);

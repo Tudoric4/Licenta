@@ -1331,7 +1331,7 @@ public sealed class ProjectsViewModelTests : IDisposable
         Assert.False(_vm.IsBusy);
     }
 
-    [Fact(Skip = "BUG: ProjectsViewModel.SaveFormAsync maps every InvalidInput to the invalid-name message, so a thresholds refusal from the database says the project name is invalid (ProjectsViewModel.cs, switch in SaveFormAsync).")]
+    [Fact]
     public async Task A_threshold_change_the_database_calls_invalid_does_not_blame_the_name()
     {
         await EditAsync(P(1));
@@ -1340,7 +1340,9 @@ public sealed class ProjectsViewModelTests : IDisposable
 
         await _vm.SaveFormAsync();
 
-        Assert.NotEqual(TextKeys.ProjectsErrorInvalidName, _vm.ErrorMessage);
+        Assert.NotNull(_vm.ErrorMessage);
+        Assert.StartsWith(TextKeys.ProjectsErrorInvalidThresholds, _vm.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(_vm.IsFormOpen, "The form stays open so the requirements can be corrected.");
     }
 
     [Fact]

@@ -135,11 +135,10 @@ public sealed class DatasetRegistrationTests : IDisposable
     [Fact]
     public async Task The_evaluation_service_resolves_with_core_ml_and_dataset_registered()
     {
-        // Core does not register IEvaluationRepository yet (its SQL implementation comes later): the fake stands in for it.
+        // Nothing is faked: the repository is the SQL one registered by AddLicentaCore (no connection is opened here).
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddLicentaCore(o => o.ConnectionString = "Server=localhost;Database=Licenta;User Id=sa;Password=Placeholder1!;Encrypt=True;TrustServerCertificate=True");
-        services.AddSingleton<IEvaluationRepository>(new FakeEvaluationRepository());
+        services.AddLicentaCore(o => o.ConnectionString = "Server=localhost;Database=Licenta;Integrated Security=True;Encrypt=True;TrustServerCertificate=True");
         services.AddLicentaMl();
         services.AddLicentaDataset();
         services.Configure<MlOptions>(o => o.ServerDirectory = Path.Combine(Path.GetTempPath(), "licenta-registration-test-ml"));

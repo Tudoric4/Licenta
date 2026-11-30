@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import BinaryIO
 
@@ -15,6 +16,11 @@ _LOG = logging.getLogger(__name__)
 
 # After the parent disappeared, the process is killed if it is still alive this long later.
 PARENT_EXIT_GRACE_SECONDS = 5.0
+
+# How often standard input is asked whether the parent still holds its end (Windows pipes).
+PARENT_POLL_SECONDS = 0.25
+
+_FILE_TYPE_PIPE = 3
 
 
 class Lifecycle:
@@ -67,8 +73,8 @@ def watch_parent_stdin(
 
     def watch() -> None:
         try:
-            while stream is not None and stream.read(4096):
-                pass
+            if stream is not None:
+                wait_for_end_of_input(stream)
         except (OSError, ValueError):
             pass
         if lifecycle.shutting_down:
@@ -84,6 +90,71 @@ def watch_parent_stdin(
     thread = threading.Thread(target=watch, name="parent-watch", daemon=True)
     thread.start()
     return thread
+
+
+def wait_for_end_of_input(stream: BinaryIO, poll_seconds: float = PARENT_POLL_SECONDS) -> None:
+    """Returns when the other end of ``stream`` has been closed. What arrives is discarded.
+
+    On Windows a pipe is polled instead of read. A thread blocked in a synchronous read holds
+    the pipe, and every other operation on the same handle then waits for that read: a native
+    library that looks at the standard handles while it loads (NumPy's OpenBLAS does) would
+    hang for as long as the parent lives, and the job that imported it with it.
+    """
+    if sys.platform == "win32":
+        handle = _windows_pipe_handle(stream)
+        if handle is not None:
+            _poll_windows_pipe(handle, poll_seconds)
+            return
+    while stream.read(4096):
+        pass
+
+
+def _windows_pipe_handle(stream: BinaryIO) -> int | None:
+    """The operating-system handle of ``stream`` when it is a pipe, otherwise None."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    try:
+        handle = msvcrt.get_osfhandle(stream.fileno())
+    except (OSError, ValueError):
+        return None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+    kernel32.GetFileType.restype = wintypes.DWORD
+    return handle if kernel32.GetFileType(handle) == _FILE_TYPE_PIPE else None
+
+
+def _poll_windows_pipe(handle: int, poll_seconds: float) -> None:
+    """Returns when the pipe is broken (the writer closed it) or can no longer be asked."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.PeekNamedPipe.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+        wintypes.LPDWORD, wintypes.LPDWORD, wintypes.LPDWORD,
+    ]
+    kernel32.PeekNamedPipe.restype = wintypes.BOOL
+    kernel32.ReadFile.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.LPDWORD, wintypes.LPVOID,
+    ]
+    kernel32.ReadFile.restype = wintypes.BOOL
+
+    available = wintypes.DWORD(0)
+    read = wintypes.DWORD(0)
+    buffer = ctypes.create_string_buffer(4096)
+    while True:
+        # Never blocks and leaves no read pending on the handle.
+        if not kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(available), None):
+            return
+        if available.value:
+            # The bytes are already there, so this returns at once.
+            size = min(available.value, len(buffer))
+            if not kernel32.ReadFile(handle, buffer, size, ctypes.byref(read), None):
+                return
+            continue
+        time.sleep(poll_seconds)
 
 
 def _force_exit(hard_exit: Callable[[int], None]) -> None:

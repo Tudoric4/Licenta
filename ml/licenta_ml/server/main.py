@@ -41,8 +41,9 @@ def main() -> int:
     finally:
         sock.close()
     if settings.parent_watch_stdin:
-        # The parent-watch thread is blocked in a read on stdin that cannot be interrupted;
-        # interpreter finalisation with that thread alive can crash on Windows (0xC0000005).
+        # The parent-watch thread is still watching stdin (polling a Windows pipe, or blocked
+        # in a read that cannot be interrupted elsewhere); interpreter finalisation with that
+        # thread alive can crash on Windows (0xC0000005).
         # Everything is already cleaned up, so the process ends here.
         logging.shutdown()
         sys.stderr.flush()

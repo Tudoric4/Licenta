@@ -10,8 +10,8 @@ internal static class TestReports
     public const string ApiExample = """
         {
           "engine_version": "0.5.0",
-          "score": 72,
-          "verdict": "yellow",
+          "score": 40,
+          "verdict": "red",
           "duration_seconds": 12.3,
           "device": "cuda",
           "summary": {

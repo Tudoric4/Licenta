@@ -273,14 +273,23 @@ public sealed partial class EvaluationTextsTests
     [InlineData(100L, null)]
     [InlineData(null, 140L)]
     [InlineData(null, null)]
-    [InlineData(100L, 100L)]
-    [InlineData(100L, 99L)]
-    [InlineData(100L, 0L)]
     public void An_improving_curve_without_a_usable_target_size_gives_the_general_advice(long? have, long? needed)
     {
         var (_, advice) = Describe(Estimate(1, have, needed));
 
         Assert.Equal("Eval_A_estimate_improving_unknown", advice);
+    }
+
+    [Theory]
+    [InlineData(100L, 100L)]
+    [InlineData(100L, 99L)]
+    [InlineData(100L, 1L)]
+    public void An_improving_curve_that_needs_no_more_than_the_project_has_says_it_is_close(long have, long needed)
+    {
+        // The curve is measured with three quarters of the images, so "needed" may be below "have".
+        var (_, advice) = Describe(Estimate(1, have, needed));
+
+        Assert.Equal("Eval_A_estimate_improving_close", advice);
     }
 
     // ----- types, unknown codes -----

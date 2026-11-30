@@ -75,19 +75,32 @@ public sealed class EvaluationReportJsonTests
 
     // ----- the example of docs/api.md -----
 
-    [Fact(Skip = "BUG: the result example of docs/api.md contradicts its own rules: its only finding is an error but its verdict is yellow, so TryParse refuses it (the verdict must be red, with a score of at most 49).")]
+    [Fact]
     public void The_example_of_the_api_document_is_accepted_as_it_is()
     {
         Assert.NotNull(EvaluationReportJson.TryParse(TestReports.ApiExample));
     }
 
     [Fact]
-    public void The_example_of_the_api_document_is_refused_only_because_its_verdict_disagrees_with_its_finding()
+    public void The_example_of_the_api_document_is_the_one_the_tests_use()
     {
-        Assert.Null(EvaluationReportJson.TryParse(TestReports.ApiExample));
+        // The copy in TestReports must not drift from the document.
+        var document = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "api.md")).ReplaceLineEndings("\n");
+        var example = string.Join("\n", TestReports.ApiExample.ReplaceLineEndings("\n").Split('\n').Select(line => line.Trim()));
+        var normalized = string.Join("\n", document.Split('\n').Select(line => line.Trim()));
 
-        // Its verdict and score made consistent, nothing else changed: accepted.
-        Assert.NotNull(EvaluationReportJson.TryParse(TestReports.ConsistentExample().ToJsonString()));
+        Assert.Contains(example.Trim(), normalized, StringComparison.Ordinal);
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Licenta.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("The repository root was not found.");
     }
 
     [Fact]
