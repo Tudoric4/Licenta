@@ -1,20 +1,21 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-30, după încercarea camerei reale (Pasul 4 era deja închis).
+Ultima actualizare: 2026-11-30, la închiderea Pasului 5.
 
 ## Unde suntem
 
-**Pașii 0, 1, 2, 3 și 4 sunt terminați.** Aplicația are acum proiecte (câte unul pentru
-fiecare produs sau linie), tipuri de defecte, import de imagini din fișiere, dintr-un folder
-sau din cameră, copia de lucru 512×512, setul fix de test și unealta Brush pentru marcarea
-defectelor. Paginile Training, Inspection și History sunt încă goale. Urmează Pasul 5, care
-pornește când utilizatorul spune „fă pasul 5” (protocolul este în skill-ul `pas`, specificația
-în `docs/plan.md`).
+**Pașii 0, 1, 2, 3, 4 și 5 sunt terminați.** Aplicația are acum și evaluarea datasetului:
+înainte de antrenare spune dacă pozele sunt destule și bine făcute, dă un scor și un verdict
+(roșu / galben / verde), recomandări concrete și lista pozelor cu probleme, și păstrează
+istoricul evaluărilor. Paginile Training, Inspection și History sunt încă goale. Urmează
+Pasul 6, care pornește când utilizatorul spune „fă pasul 6” (protocolul este în skill-ul
+`pas`, specificația în `docs/plan.md`).
 
-Baza reală `LicentaDb` este la schema 3: pe 2026-11-30, după închiderea pasului și la cererea
-utilizatorului, a fost rulat `.\db\setup.ps1` (doar migrarea 003, fără ștergere; „Schema
-version: 3”, „Users exist: yes”). Aplicația nu a fost pornită pe ea în sesiune.
+**Baza reală `LicentaDb` este încă la schema 3; aplicația cere acum schema 4.** Până când
+utilizatorul rulează `.\db\setup.ps1` (aplică doar migrarea 004, fără ștergere), aplicația
+pornită pe `LicentaDb` arată mesajul „baza de date trebuie actualizată” și se închide. Sesiunea
+nu a atins `LicentaDb`.
 
 | Pas | Conținut | Stare |
 |---|---|---|
@@ -23,11 +24,179 @@ version: 3”, „Users exist: yes”). Aplicația nu a fost pornită pe ea în 
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
 | 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows, inclusiv cu camera reală |
-| 5 | Modulul de evaluare a datasetului | în lucru (branch `pas-5-evaluare-dataset`; contractul este în `docs/evaluare-dataset.md` și `docs/api.md`) |
+| 5 | Modulul de evaluare a datasetului | gata; verificat pe Windows cu poze sintetice (pragurile rămân de verificat pe poze reale) |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ce s-a făcut la Pasul 5
+
+Branch `pas-5-evaluare-dataset`, adus în `master`. Lucrat într-o sesiune pornită direct pe
+calculatorul utilizatorului (Windows), în clona de pe Desktop, deci și verificat acolo.
+Contractul pasului este `docs/evaluare-dataset.md` (ce se verifică, coduri, praguri, scor,
+baza de date) și `docs/api.md`, „Tipul `dataset_evaluation`”; abaterile de la plan sunt
+trecute în `docs/plan.md`, la Pasul 5.
+
+- **Ce face** — Admin-ul apasă „Evaluate dataset” în fila nouă „Evaluation” a paginii Dataset.
+  Aplicația citește datasetul din bază, îl trimite serverului ML (doar chei, etichete și
+  numere), primește raportul, îl validează și îl salvează. Patru grupe de verificări:
+  - *cantitate:* poze OK, poze pe fiecare tip de defect (numărate din măști), mărimea setului
+    de test față de ținta proiectului (regula celor trei), dezechilibru, defecte nemarcate;
+  - *calitate:* fișiere necitibile, neclaritate, sub / supraexpunere, rezoluție, aproape-
+    duplicate, poze de antrenare aproape identice cu una de test, măști goale / minuscule /
+    prea mari / cu tip inactiv;
+  - *diversitate:* în spațiul de trăsături al backbone-ului (redundanță, poze neobișnuite,
+    test diferit de antrenare);
+  - *estimare:* curbă de învățare cu un PatchCore redus, prin validare încrucișată **doar pe
+    partea de antrenare**, extrapolată până la ținta proiectului.
+- **Verdictul** — o eroare → roșu (antrenarea blocată); doar avertismente → galben (permisă,
+  cu avertisment); altfel verde. Scor 0–100, limitat de verdict (49 la roșu, 89 la galben).
+- **Texte** — serverul întoarce coduri și numere; frazele („Poze cu defectul «Dent» de adăugat
+  și marcat: aproximativ 27”) se compun în aplicație, din resurse, în engleză și română.
+- **Pragurile proiectului** — trei valori noi, editabile în formularul de proiect: minimum de
+  poze OK (100), minimum de poze pe tip de defect (30), ținta de acuratețe (99%; din ea rezultă
+  300 de poze de test).
+- **Baza de date** — migrarea `004_dataset_evaluation.sql`: pragurile, tabelul
+  `DatasetEvaluations` (cele mai noi 50 pe proiect) și 5 proceduri. `SchemaInfo.ExpectedVersion`
+  este 4. O evaluare este legată de starea datasetului printr-o **ștampilă** (SHA-256 calculat
+  de bază peste praguri, tipuri de defecte și fiecare imagine cu eticheta, partea și masca ei):
+  baza refuză salvarea dacă datasetul s-a schimbat în timpul evaluării, iar orice schimbare
+  ulterioară face evaluarea „depășită”. Baza numără ea însăși pozele și refuză un verdict care
+  ar permite antrenarea cât timp vede prea puține poze OK.
+- **Poarta antrenării** — `TrainingReadiness` (neevaluat / depășit / blocat / permis cu
+  avertismente / gata), afișată în fila Evaluation. Blocarea efectivă se face la Pasul 6.
+- **Backbone** — WideResNet50-2 cu ponderile publicate de `timm`, cu definiția rețelei scrisă
+  în proiect (fără pachetele `timm` și `torchvision`). Fișierul (276 MB) este descărcat de
+  `ml\setup.ps1` de la o revizie fixată și verificat prin SHA-256; serverul nu accesează
+  rețeaua, iar fără fișier grupele de diversitate și estimare sunt sărite și raportul spune asta.
+- **Pachete Python noi** — `numpy` 2.4.6, `pillow` 13.0.0, `safetensors` 0.8.0, fixate cu
+  hash-uri în `requirements.lock`. Versiunea `licenta_ml` este 0.5.0.
+- **Teste** — C#: 3025 în total (1986 la sfârșitul Pasului 4), din care 24 de integrare noi pe
+  SQL Server real și 2 care rulează evaluarea pe serverul Python real. Python: 535 (217 la
+  sfârșitul Pasului 3). Fiecare verificare are un test care o declanșează și unul care nu.
+
+Cum s-a lucrat: contractul, tipurile comune și citirea sigură a fișierelor din Python,
+serviciul de evaluare, view-model-ul, interfața și textele au fost scrise de sesiunea
+principală; un subagent Opus a scris verificările de cantitate și calitate și jobul; altul
+backbone-ul, diversitatea și estimarea (cu calibrare pe placa video); altul migrarea 004,
+depozitul și testele de integrare (cu două verificări prin stricare intenționată); un subagent
+Sonnet testele unitare C# (30 de mutații ale codului, toate prinse de un test); la final, un
+review independent făcut de alt subagent Opus. Migrarea SQL și codul Python au fost citite în
+întregime de sesiunea principală; testele scrise de subagenți doar în parte. Pentru a verifica
+definiția rețelei, subagentul a clasificat cu ea imaginile de fundal livrate cu Windows
+(peisaje recunoscute corect); nu a citit alte fișiere ale utilizatorului.
+
+### Verificat la Pasul 5 (pe Windows, 2026-11-30)
+
+- Build al soluției: 0 erori, 0 avertismente. `dotnet list package --vulnerable` pe cele trei
+  proiecte: nimic. `pip-audit` pe `requirements.lock` și `requirements-pip.lock`: nimic
+  (`torch` cu sufixul `+cu132` nu există pe PyPI, deci nu poate fi verificat așa).
+- Teste C#: 3022 trec, 3 sărite (legături simbolice), cu `LICENTA_TEST_SQL` (LocalDB) și
+  `LICENTA_TEST_ML` setate, deci cu testele de integrare rulate efectiv. O singură dată, într-o
+  rulare a unui subagent făcută în paralel cu alte rulări pe aceeași instanță LocalDB, a picat
+  testul din Pasul 4 `Session_tokens_used_by_the_dataset_procedures_never_reach_query_store_or_cached_plans`;
+  mesajul nu a fost păstrat, iar în 6 rulări ulterioare nu s-a mai repetat. Dacă reapare,
+  mesajul spune dacă a fost o verificare a testului sau un token găsit cu adevărat.
+- Teste Python: 529 trec, 6 sărite (5 cer dreptul de a crea legături simbolice; una cere lipsa
+  PyTorch), cu ponderile reale și cu placa video.
+- Drumul real al migrării (o bază la schema 3, cu date, adusă la 4) a fost verificat pe LocalDB,
+  inclusiv cu `db\setup.ps1`. `db\setup.ps1` a creat și o bază nouă pe `localhost\SQLEXPRESS`
+  (`LicentaVerify5`), cu toate cele patru migrări; la fel pentru varianta finală a migrării 004.
+- Proba din aplicație a fost făcută înaintea ultimei schimbări a procedurii de salvare (regulile
+  în plus cerute de review); acea schimbare este verificată doar de testele de integrare.
+- Descărcarea reală a ponderilor prin modulul folosit de `setup.ps1`: 275 835 296 de octeți,
+  verificați, în 5 s. `ml\setup.ps1` întreg nu a fost rulat din nou.
+- Aplicația pornită pe o bază de probă (`LicentaVerify5`) și pe un folder de date de probă
+  (`data-verify5`), amândouă șterse la final, condusă prin UI Automation și cu mouse real, pe
+  172 de poze sintetice (o piesă rotundă pe o placă metalică; 136 OK, 36 cu defect, 6 „stricate”
+  intenționat):
+
+| Verificare | Rezultat |
+|---|---|
+| Cerințe pentru dataset (pagina Projects) | Valorile implicite 100 / 30 / 99 apar la editare; fiecare valoare invalidă este refuzată cu mesajul ei; 60 / 5 / 90 salvate |
+| Fila Evaluation, proiect neevaluat | „This project has not been evaluated yet.” și „Training is blocked: the dataset has not been evaluated.” |
+| Prima evaluare (172 de poze, server oprit) | 10,9 s în total, din care pornirea serverului 1,4 s și încărcarea modelului circa 4,7 s; etapele apar pe rând; interfața a răspuns în cel mult 134 ms |
+| Raportul | 49 / 100, roșu: prea puține poze cu „Scratch” (5 din 30) și „Dent” (3 din 30); avertismente: set de test 54 din 300 (cu acuratețea care se poate susține, 94,4%), 29 de defecte nemarcate, 4 poze neclare, 2 copii, una prea luminoasă, una prea întunecată, estimare 96,5% sub ținta de 99%; note: o poză de altă mărime, 2 poze neobișnuite |
+| Pozele „stricate” plantate | Toate cele 6 găsite: 2 neclare, una întunecată, una luminoasă, copia exactă și copia micșorată |
+| „Show pictures” | Lista arată exact pozele constatării (4 neclare; 2 copii; una luminoasă); filtrul devine „From the evaluation” |
+| Dataset schimbat după evaluare (o mască salvată) | „Training is blocked: the dataset changed after the last evaluation…” și „The dataset has changed since: evaluate again.” |
+| Oprire în timpul evaluării | După 125 ms: „The evaluation was stopped. Nothing was saved.”; evaluarea următoare pornește normal |
+| A doua evaluare, cu cerințele coborâte (server pornit) | 4,3 s; 89 / 100, galben; „Training is allowed, with warnings…” |
+| Istoric | Două intrări; alegerea celei vechi îi arată raportul, marcat ca depășit |
+| În bază | Două rânduri în `DatasetEvaluations`, cu numărul de imagini numărat de bază; doar al doilea are ștampila curentă |
+| După repornirea aplicației | Raportul este citit din bază și afișat la fel |
+| Română | Fila, etapele, verdictul, constatările, recomandările și istoricul sunt în română; numerele au virgulă zecimală |
+| Închiderea aplicației | Procesul iese în 1 s; nu rămâne niciun proces Python |
+| Logul | Nicio linie de avertizare sau de eroare de la evaluare |
+
+Măsurători pe placa video (RTX 4060 de laptop), pentru partea cu backbone: 300 de imagini în
+8,8 s, cu vârf de 341 MiB de VRAM alocat, revenit la valoarea dinainte după job; 60 de imagini
+forțat pe procesor în 12,8 s. Citirea și statisticile unei imagini: circa 13 ms. Căutarea de
+aproape-duplicate în cazul cel mai greu (toate pozele cu aceeași amprentă): 1,6 s la 5000 de
+poze, 11,5 s la 20000.
+
+### Bug-uri găsite la verificare și reparate
+
+- **Serverul ML rămânea blocat la orice job care încarcă NumPy** (deci și la vechiul „Verifică
+  mediul ML”, de când NumPy este instalat). Cauza: firul care urmărește intrarea standard stătea
+  într-o citire blocantă pe pipe, iar pe Windows orice altă operație pe același handle așteaptă
+  acea citire; biblioteca OpenBLAS din NumPy interoghează handle-urile standard când se
+  încarcă. Testele Python treceau (nu porneau un astfel de job pe procesul real); l-au prins
+  testele C# cu serverul real. Reparat în `lifecycle.py` (pipe-ul este interogat la 0,25 s cu
+  `PeekNamedPipe`), cu test pe procesul real care pică pe varianta veche.
+- Căutarea de aproape-duplicate era lentă exact în cazul tipic industrial (cameră fixă, piese
+  identice: 39 s la 5000 de poze). Rescrisă cu un produs de matrice pe bloc (de 24 de ori mai
+  rapidă), cu decizie exactă pe numere întregi; criteriul a devenit diferența pătratică medie.
+- Un refuz al cerințelor pentru dataset era afișat ca „nume invalid” (găsit de subagentul de
+  teste). Exemplul din `docs/api.md` contrazicea regula verdictului (la fel).
+- Textele de tipul „1 pictures” au fost rescrise („Pictures much brighter than the rest: 1.”).
+
+### Ce a găsit review-ul independent și ce s-a făcut
+
+Review-ul a rulat ambele suite, a atacat procedurile ca un cont cu doar rolul `licenta_app`, a
+verificat ordinea blocărilor pentru fiecare procedură din 003 care schimbă datasetul, a dat
+serverului fișiere ostile (joncțiuni, PNG pe 16 biți și cu paletă, APNG, „bombe” de 200–300 MB,
+tratate în 0 s cu cel mult 2 MB de memorie), a verificat direcția și egalitățile din AUROC, a
+încercat adrese păcălitoare pentru descărcarea ponderilor și a oprit forțat părintele unui
+server real (serverul a ieșit după 0,39 s). Nimic critic sau grav. Fiecare constatare a fost
+verificată în cod înainte de reparație.
+
+| Constatare | Rezolvare |
+|---|---|
+| **Medie.** În estimare, o poză ținută deoparte își putea găsi copia în banca de memorie (părțile validării încrucișate erau alese pe imagini, nu pe grupuri de aproape-duplicate), ceea ce umfla rezultatul: pe date în care clasele nu se deosebesc, 40 de poze în perechi de copii dădeau AUROC 0,86 în loc de circa 0,5 și făceau să dispară avertismentul „defectele abia se deosebesc” | Aplicația trimite numărul grupului fiecărei imagini (`images[].group`, din `GroupKey`), iar părțile sunt formate din grupuri întregi. Test nou cu exact acest caz. În plus, curba este socotită „în creștere” doar dacă câștigul depășește abaterea dintre părți |
+| **Mică spre medie.** O mască salvată la întrebarea „Save the mask?” (la părăsirea unei poze) nu marca evaluarea ca depășită; pagina arăta în continuare „gata” până la următoarea reîmprospătare | Marcată și pe acest drum; două teste noi |
+| **Mică.** O țintă scrisă cu virgulă („99,5”) era ignorată în tăcere și se salva valoarea veche; la fel orice text care nu este număr, și în câmpurile zonei de interes de la Pasul 4 | Câmpurile numerice ale formularului de proiect acceptă virgulă sau punct (`NumberText`), iar ce nu este număr dă mesajul de validare. Verificat în aplicație: „92,5” → 925 în bază |
+| **Mică.** Scorurile de diversitate și estimare se rotunjeau „la par”, restul „jumătatea în sus” | Aceeași rotunjire peste tot |
+| **Mică.** Baza verifica singură doar numărul de poze OK înainte să accepte un verdict galben sau verde | La salvare, baza refuză acum un verdict galben sau verde și când vede ea însăși: niciun tip de defect activ, mai puține poze marcate decât cere un singur tip, poze OK fără niciuna în test, poze cu defect fără niciuna în test. Câte un test pentru fiecare regulă, fiecare verificat prin scoaterea regulii din migrare |
+
+Bănuieli ale review-ului, fără reproducere, lăsate ca limite cunoscute (sunt și în
+`docs/evaluare-dataset.md`):
+
+- Banca de memorie a estimării are cel mult 20 000 de petice, cât dau circa 20 de poze; peste
+  acest număr curba poate ieși mai plată decât ar fi cu un PatchCore complet. De verificat pe
+  date reale înainte de a avea încredere în „mai multe poze nu ajută”.
+- Citirea datasetului între două ștampile nu vede o schimbare făcută și anulată de alt Admin
+  exact între cele două citiri.
+
+Review-ul nu a încercat: lipsa de memorie pe placa video în timpul unui job, înlocuirea
+fișierului de ponderi în timpul rulării, determinismul între două rulări pe GPU, durata
+anulării pe procesor. Corecțiile de după review nu au mai trecut printr-un al doilea review
+independent; sunt acoperite de testele noi, iar aplicația a fost pornită din nou după ele
+(virgula zecimală, o evaluare cu grupuri).
+
+Lăsate așa, cu motiv:
+
+- Pragurile de calitate și de diversitate sunt calibrate doar pe imagini sintetice.
+- Regulile relative (neclaritate, expunere) compară pozele între ele: un proiect în care toate
+  pozele sunt la fel de neclare nu este semnalat.
+- Baza nu poate verifica restul raportului (constatările vin de la serverul ML prin clientul
+  unui Admin); verifică doar ce poate număra ea.
+- Dacă placa video rămâne fără memorie în timpul evaluării, jobul eșuează („The evaluation
+  failed”) în loc să continue pe procesor.
+- Descărcarea ponderilor nu folosește un proxy de sistem.
+- Estimarea este un model simplificat; nu a fost validată pe MVTec AD (aceea este validarea
+  PatchCore-ului complet, la Pasul 6).
 
 ## Ce s-a făcut la Pasul 4
 
@@ -369,10 +538,12 @@ oprire după inactivitate, închidere).
 - Limitele scrise în `docs/api.md`, „Limite cunoscute”: disponibilitatea față de alt cont
   local; clientul nu verifică identitatea serverului dincolo de portul citit de la procesul
   copil.
-- Un worktree al unui subagent a rămas în `.claude/worktrees/agent-a273a184f57f657a8` (era
-  blocat de sesiune la curățenie), cu branch-ul local `worktree-agent-a273a184f57f657a8`.
-  Conținutul lui este deja în `master`; se poate șterge cu `git worktree remove -f -f` și
-  `git branch -D`. Folderul este ignorat de git.
+- Worktree-ul rămas de la acest pas (`agent-a273a184f57f657a8`) a fost șters la închiderea
+  Pasului 5; branch-ul local `worktree-agent-a273a184f57f657a8` există încă (conținutul lui
+  este în `master`; se poate șterge cu `git branch -D`). De la Pasul 5 a rămas un worktree
+  blocat de sesiune, `.claude/worktrees/agent-a6d9e6c6ea6b2f4ed`, cu branch-ul lui local, deja
+  adus în `master`; se șterge cu `git worktree remove -f -f` și `git branch -D`. Folderul este
+  ignorat de git.
 
 ## Ce s-a făcut la Pasul 2
 
@@ -679,6 +850,12 @@ Toate sunt închise, cu o precizare la a cincea:
 | Tipurile de defecte nu se șterg, doar se dezactivează | Numărul lor apare în măștile deja desenate |
 | La scrierea unui rând care are fișiere: fișierul întâi, apelul către bază nu se anulează, iar la eșec fișierele rămân | Un rând fără fișiere este o imagine stricată; un fișier fără rând doar ocupă loc |
 | Folderul de date este ținut deschis de aplicație cât rulează | Ce a fost verificat la pornire nu poate fi înlocuit după aceea |
+| Verificările datasetului întorc coduri și numere; textele se compun în aplicație | Două limbi, fără text venit de la server; un cod nou este adăugat într-un singur loc pe fiecare parte |
+| O evaluare este legată de starea datasetului printr-o ștampilă calculată de bază | Verdictul nu poate fi păstrat pentru alt dataset decât cel evaluat, indiferent de client |
+| Baza numără ea însăși imaginile unei evaluări și refuză un verdict care permite antrenarea când vede prea puține poze OK | Restul raportului nu poate fi verificat de bază; ce poate număra, numără |
+| Backbone WideResNet50-2 cu ponderile `timm`, definiția rețelei proprie, fără `timm` și `torchvision` (aprobat de utilizator pe 2026-11-30) | Sunt necesare doar straturile până la `layer3`; două dependențe mari mai puțin; ponderile sunt verificate prin SHA-256 și serverul nu accesează rețeaua |
+| Estimarea „ajung pozele?” folosește doar partea de antrenare și este afișată ca separabilitate (AUROC), nu ca acuratețe | Setul fix de test nu intră în nimic care seamănă cu antrenarea; acuratețea se măsoară doar pe el, la Pasul 6 |
+| Urmărirea intrării standard a serverului ML interoghează pipe-ul, nu îl citește blocant | Pe Windows o citire blocată pe pipe oprește încărcarea bibliotecilor native care se uită la handle-urile standard |
 | Testele de integrare pe Windows rulează pe LocalDB | SQL Server Express acceptă implicit doar autentificare Windows; LocalDB acceptă și conturi SQL și nu cere drepturi de administrator |
 
 ## Cerințe ale utilizatorului de ținut minte
@@ -755,6 +932,23 @@ Toate sunt închise, cu o precizare la a cincea:
   `db\setup.ps1 -Database LicentaVerify`. `x:Name` din XAML este `AutomationId`. Câmpurile de
   parolă acceptă `ValuePattern.SetValue`, butoanele `Invoke`; elementele meniului lateral cer
   un clic real. Capturile se fac cu `PrintWindow`, ca să conțină doar fereastra aplicației.
+- Proba de interfață din PowerShell: procesul trebuie făcut conștient de DPI (`SetProcessDPIAware`)
+  înainte de orice, altfel coordonatele ferestrei și ale mouse-ului nu se potrivesc; fereastra
+  se maximizează cu `ShowWindow(…, 3)`. Dialogul de alegere a folderului nu acceptă `ValuePattern`:
+  câmpul (id `1152`) se completează cu `WM_SETTEXT`, iar butonul (id `1`) se apasă cu `BM_CLICK`.
+  Filele paginii Dataset au id-urile `EditorTab` și `EvaluationTab`; butoanele filei noi:
+  `EvaluateButton`, `CancelEvaluationButton`; textele: `ReadinessText`, `ReportScoreText`,
+  `ReportVerdictText`, `ReportHeaderText`; listele: `FindingsList`, `GroupLinesList`,
+  `EstimateLinesList`, `EvaluationHistoryInput`.
+- În Windows PowerShell 5.1, `2>&1` pe `dotnet test` transformă o linie de pe ieșirea de eroare
+  într-o eroare și taie restul: ieșirea se trimite într-un fișier cu `>`.
+- Suita C# completă, cu integrarea SQL și ML, durează circa 3 minute. Un job blocat pe serverul
+  ML o face să dureze peste 10 (fiecare test își așteaptă limita de timp).
+- Fișierele de versiuni Python se regenerează cu `pip-tools` 7.7.0 într-un mediu separat
+  (comanda este în antetul fiecărui fișier); pentru `requirements.lock` nu se descarcă nimic mare.
+- Un subagent pornit în worktree are tot codul, dar nu și `ml\.venv` sau `ml\weights` (ignorate
+  de git): subagenții care rulează Python lucrează în clona principală, pe fișiere care nu se
+  suprapun, fără comenzi git.
 - Un subagent pornit în worktree poate porni de la `master`, nu de la branch-ul pasului: i se
   cere întâi `git merge --ff-only <branch>`.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
@@ -772,27 +966,44 @@ Toate sunt închise, cu o precizare la a cincea:
   în original poate dispărea. Soluțiile din plan: zona de interes (există acum) sau împărțirea
   imaginii în bucăți (nu există). De hotărât de utilizator, pe pozele lui reale, înainte de
   Pasul 6: sunt defectele vizibile în copia de lucru din editorul Brush?
+- **Pragurile verificărilor pe poze reale.** Neclaritatea, expunerea, duplicatele și mai ales
+  diversitatea sunt calibrate doar pe imagini sintetice. La prima evaluare a unui dataset real:
+  sunt semnalate poze care sunt de fapt în regulă, sau scapă poze evident proaste? Constantele
+  sunt în `ml/licenta_ml/dataset_quality/` (`quality.py`, `diversity.py`).
+- **Pragul de 30 de poze pe tip de defect și ținta de 99%** dau roșu, respectiv galben, pe
+  dataseturi mici. Sunt valorile din plan și se pot schimba pe fiecare proiect; rămân implicite?
 - **Trei observații mărunte de la proba cu camera reală** (ora UTC în numele pozei, „1 images”,
   editorul îngust cu panoul camerei deschis; vezi „Camera reală”, la Pasul 4): se repară?
 
-## Ce urmează: Pasul 5
+## Ce urmează: Pasul 6
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 5” (evaluarea datasetului). De
-ținut cont din Pasul 4:
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 6” (antrenarea inițială). De
+ținut cont din Pasul 5:
 
-- Serverul ML are nevoie de căile fișierelor: ele se construiesc în aplicație cu
-  `ProjectPaths` (din `StorageKey`, `FileKey`, `MaskKey`) și se trimit relative la rădăcina de
-  date; `paths.py` le validează pe server. `IDataRootGuard.EnsureReady()` dă rădăcina în forma
-  `\\?\C:\…`; înainte de a o da procesului Python trebuie verificat că acesta o acceptă.
-- Lista imaginilor unui proiect, cu etichetă, parte, hash și amprentă: `IDatasetService.ListImagesAsync`.
-- Pragurile de la Pasul 5 (minim 100 de poze OK, 30 pe tip de defect) au nevoie de numărul de
-  imagini pe tip de defect; baza nu îl ține (măștile sunt pe disc). Se calculează din măști,
-  pe server.
-- Procedurile datasetului cer Admin. La Pasul 7, pagina Inspection (și Operatorul) va avea
-  nevoie măcar de lista proiectelor: o migrare nouă.
-- `OriginalName` este doar pentru afișare; fișierele de pe disc au nume din GUID-uri.
-- Orice text nou intră în ambele fișiere de resurse; un text compus din bucăți se face cu o
-  cheie de format (`Common_Sentences`), nu prin alipire în cod.
+- **Poarta antrenării se impune în bază.** Procedura care pornește o antrenare (migrarea 005)
+  trebuie să verifice, sub blocarea rândului din `Projects`, că cea mai nouă evaluare a
+  proiectului are ștampila egală cu `internal.ufn_DatasetStamp` și verdictul diferit de `red`,
+  și să înregistreze avertismentul la galben (`docs/evaluare-dataset.md`, „Poarta antrenării”).
+  În aplicație regula este deja `TrainingGate`.
+- **Backbone-ul există**: `licenta_ml/models/backbone.py` (`load_backbone`, `Backbone.features`
+  întoarce `layer2` și `layer3`) și `dataset_quality/features.py` (peticele PatchCore reduse).
+  PatchCore-ul complet de la Pasul 6 se validează pe MVTec AD (AUROC ≥ 0,98); cel redus din
+  evaluare nu a fost validat așa și nu trebuie refolosit ca model.
+- `timm` și `torchvision` nu sunt instalate. SegFormer și U-Net++ (`segmentation_models_pytorch`)
+  le cer; adăugarea lor înseamnă regenerarea `requirements-torch.lock`, care descarcă toate
+  variantele pachetelor de pe indexul PyTorch (circa 21 GB în cache la Pasul 3).
+- NumPy este instalat acum, deci avertismentul ascuns în `environment_check` nu mai apare.
+- Serverul primește căile construite de aplicație din chei (`DatasetEvaluationService.BuildParameters`
+  este modelul); forma lor fixă este verificată în `dataset_quality/params.py`, iar fișierele
+  se citesc doar prin `dataset_quality/imaging.py`. Antrenarea trebuie să refolosească amândouă.
+- Etichetele și părțile vin din bază prin aplicație. Serverul trebuie să refuze un job de
+  antrenare în care o imagine marcată `test` ajunge la antrenare (`docs/api.md`).
+- O evaluare citește pozele o dată pentru statistici și încă o dată pentru trăsături. La
+  dataseturi foarte mari (peste câteva mii de poze) durata nu a fost măsurată pe date reale.
+- Procedurile datasetului și ale evaluării cer Admin. La Pasul 7, pagina Inspection (și
+  Operatorul) va avea nevoie măcar de lista proiectelor: o migrare nouă.
+- Orice text nou intră în ambele fișiere de resurse; un text cu un număr se scrie astfel încât
+  să fie corect și pentru 1 („Poze …: {0}.”).
 - O inspecție live care rulează mult timp fără tastatură și mouse ar bloca aplicația după
   `AutoLockMinutes`; la Pasul 7 trebuie decis dacă inspecția în curs contează ca activitate.
-  Camera din pagina Dataset se închide acum la blocare.
+  La fel o antrenare lungă la Pasul 6: blocarea ecranului nu trebuie să o oprească.

@@ -285,7 +285,7 @@ dezactivat ori prag schimbat o face **depășită**.
 |---|---|---|---|
 | `usp_Projects_SetThresholds` | `@ProjectId int, @MinOkImages int, @MinImagesPerDefectType int, @TargetAccuracyPermille smallint` | `Status` (aceleași valori → 0 fără scriere; 6 la proiect arhivat) | — |
 | `usp_DatasetEvaluations_GetStamp` | `@ProjectId int` | `Status, DatasetStamp` | — |
-| `usp_DatasetEvaluations_Save` | `@ProjectId int, @DatasetStamp binary(32), @Score tinyint, @Verdict varchar(7), @ErrorCount int, @WarningCount int, @DurationMs int, @EngineVersion varchar(21), @Report nvarchar(max)` | `Status, EvaluationId` | Ștampila primită diferă de cea curentă (datasetul s-a schimbat în timpul evaluării), **sau** verdictul nu este `red` deși baza vede ea însăși mai puține poze OK decât `MinOkImages` |
+| `usp_DatasetEvaluations_Save` | `@ProjectId int, @DatasetStamp binary(32), @Score tinyint, @Verdict varchar(7), @ErrorCount int, @WarningCount int, @DurationMs int, @EngineVersion varchar(21), @Report nvarchar(max)` | `Status, EvaluationId` | Ștampila primită diferă de cea curentă (datasetul s-a schimbat în timpul evaluării), **sau** verdictul nu este `red` deși baza vede ea însăși că datele nu ajung (lista de mai jos) |
 | `usp_DatasetEvaluations_List` | `@ProjectId int` | `Status`; apoi cel mult 50 de rânduri, cele mai noi întâi: `EvaluationId, CreatedAt, CreatedBy` (numele contului), `Score, Verdict, ErrorCount, WarningCount, ImageCount, OkCount, DefectCount, TestCount, DurationMs, IsCurrent bit` | — |
 | `usp_DatasetEvaluations_Get` | `@EvaluationId bigint` | `Status`; apoi un rând cu aceleași coloane plus `ProjectId, EngineVersion, Report` | — |
 
@@ -304,8 +304,14 @@ Precizări:
 - `_GetStamp`, `_List` și `_Get` iau și ele blocarea de actualizare a rândului din `Projects`
   cât calculează ștampila, ca ea să descrie o singură stare scrisă complet. Prețul: așteaptă
   puțin în spatele unei schimbări în curs a aceluiași proiect (de exemplu un import).
-- „Poze OK” în regula de la `_Save` înseamnă toate pozele OK ale proiectului, din antrenare și
-  din test.
+- `_Save` refuză (5) un verdict `yellow` sau `green` când baza vede ea însăși, sub blocarea
+  proiectului, oricare dintre: mai puține poze OK decât `MinOkImages` (toate pozele OK, din
+  antrenare și din test); niciun tip de defect activ; mai puține imagini cu mască decât
+  `MinImagesPerDefectType` (fiecare tip activ cere atâtea poze marcate, deci mai puține în
+  total nu pot ajunge niciodată); poze OK, dar niciuna în test; poze cu defect, dar niciuna
+  în test. Fiecare dintre ele este o eroare a contractului, deci singurul verdict consecvent
+  este roșu. Sunt condiții necesare, nu suficiente: de exemplu baza nu știe câte poze are
+  fiecare tip de defect, pentru că asta se vede doar în măști.
 - `_Get` citește rândul o singură dată: dacă evaluarea tocmai a fost ștearsă de regula celor
   50, răspunsul este 4, niciodată 0 urmat de un rând lipsă.
 - Clientul trimite un scor din afara intervalului 0–255 ca 255 și o țintă din afara lui
@@ -319,7 +325,7 @@ Cere doi administratori care lucrează pe același proiect în aceleași secunde
 **Ce garantează baza și ce nu.** Garantează că doar un Admin poate înregistra o evaluare, că
 o evaluare este legată de o stare a datasetului care exista în momentul salvării, că verdictul
 este consecvent cu numărul de constatări și că un verdict care permite antrenarea nu poate fi
-înregistrat cât timp lipsesc pozele OK pe care le poate număra ea. Nu poate verifica restul
+înregistrat cât timp lipsește ceva ce poate număra ea (lista de la `_Save`). Nu poate verifica restul
 raportului: acela vine de la serverul ML prin clientul unui Admin.
 
 ## Poarta antrenării
