@@ -1,7 +1,7 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-30, la închiderea Pasului 4.
+Ultima actualizare: 2026-11-30, după încercarea camerei reale (Pasul 4 era deja închis).
 
 ## Unde suntem
 
@@ -22,7 +22,7 @@ version: 3”, „Users exist: yes”). Aplicația nu a fost pornită pe ea în 
 | 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
 | 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
-| 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows (fără camera reală) |
+| 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows, inclusiv cu camera reală |
 | 5 | Modulul de evaluare a datasetului | neînceput |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
@@ -139,7 +139,7 @@ Fiecare constatare a fost verificată în cod înainte de reparație.
 | Un JPEG progresiv trunchiat era acceptat (decodorul raportează succes) | Un JPEG fără marcajul de sfârșit este respins; două teste |
 | Decodarea folosea de 2–3 ori memoria anunțată (până la 473 MB pentru un JPEG progresiv de 40 MP) | Pixelii nu mai sunt copiați înaintea micșorării; comentariul din `DatasetRules` spune acum ce se folosește de fapt. **Memoria nu a fost măsurată din nou după reparație** |
 | Alegerea altui proiect în timpul unei operații lăsa pagina goală până la Refresh | Lista de proiecte și bifa „arhivate” sunt dezactivate cât rulează ceva |
-| Camera: închiderea putea arunca o excepție (și opri aplicația) sau aștepta la nesfârșit; formate neobișnuite de cadru | Închiderea nu mai aruncă și are limită de 3 s; cadrele care nu sunt de 8 biți cu 1, 3 sau 4 canale sunt ignorate. Neverificat cu o cameră reală |
+| Camera: închiderea putea arunca o excepție (și opri aplicația) sau aștepta la nesfârșit; formate neobișnuite de cadru | Închiderea nu mai aruncă și are limită de 3 s; cadrele care nu sunt de 8 biți cu 1, 3 sau 4 canale sunt ignorate. Închiderea a fost verificată ulterior cu camera reală (vezi „Camera reală”, mai jos) |
 | Fișierul primea numele final înainte de a fi sigur pe disc | Se golește pe disc înaintea redenumirii |
 
 Găsite de subagentul de teste unitare și reparate: un segment de pensulă cu un capăt la
@@ -168,11 +168,47 @@ Lăsate așa, cu motiv (sunt și în `docs/dataset.md`):
 - Fișierele rămase fără rând (aplicația închisă între scrierea fișierului și a rândului, sau
   un apel eșuat) nu sunt curățate de nimic; ocupă doar loc.
 
+### Camera reală — verificată pe 2026-11-30, la cererea utilizatorului
+
+Făcută după închiderea pasului, în clona `C:\Users\Tudoric\Desktop\Licenta` (adusă întâi la zi
+cu `git pull`, la `9cd7144`), cu camera laptopului („USB2.0 HD UVC WebCam”, numărul 0, cadre
+de 640×480). Aplicația a rulat pe o bază de probă (`LicentaVerifyCam`) și pe un folder de date
+de probă (`data-verifycam`); amândouă, cu pozele făcute, au fost șterse la final. Nu s-a
+schimbat cod.
+
+| Verificare | Rezultat |
+|---|---|
+| Deschiderea camerei | Panoul apare după 1,4 s prima dată, apoi 0,1–0,9 s; câmpul „Camera no.” și butonul Camera devin inactive cât este deschisă |
+| Previzualizarea curge | 11 din 11 capturi ale ferestrei, luate la 170 ms una de alta, diferă de cea dinainte; imaginea nu este neagră, este în poziția corectă și are culori naturale (privită într-o captură a ferestrei) |
+| Interfața în timpul previzualizării | Apelurile de UI Automation răspund în cel mult 41 ms; procesul folosește circa 0,6% din procesor (20 de nuclee logice) |
+| „Take picture” | După 0,4 s: „Added: 1…”; poza apare în listă (`camera-<data>-<ora>.png`, „OK · Test”); pe disc apar originalul 640×480 și copia de lucru 512×512 (completată cu negru sus și jos: 75% din suprafață are conținut) |
+| Încă două poze | Adăugate; una recunoscută ca aproape-duplicat și ținută în aceeași parte; rezumatul arată 3 imagini, 1 în test; după repornirea aplicației lista este aceeași |
+| Editorul | Poza aleasă din listă apare în editor |
+| „Close camera” | Panoul dispare în 0,3 s; firele procesului scad de la 35 la circa 20 |
+| Schimbarea paginii cu camera deschisă | Firele scad la fel; la întoarcere panoul este închis și camera se poate deschide din nou |
+| Blocare cu camera deschisă | Camera se închide; după deblocare panoul este închis, fără mesaj de eroare |
+| Deschis / închis de 5 ori la rând | Fără eroare; închiderea durează 0,3 s de fiecare dată |
+| Număr de cameră greșit (3) | După 0,3 s: „The camera could not be opened…” |
+| Închiderea ferestrei cu camera pornită | Procesul iese în 0,2 s; nu rămâne niciun `Licenta.exe` |
+| Memorie, 50 s de previzualizare | Stabilă: 205–211 MB memorie de lucru, 223–228 MB privată, numărul de handle-uri nu crește |
+| Logul | Nicio linie de avertizare sau de eroare de la cameră |
+
+Neverificat: eliberarea dispozitivului a fost dedusă din dispariția firelor de citire și din
+redeschiderea reușită, nu prin deschiderea camerei din alt program; ledul camerei nu a putut
+fi privit din sesiune. Nu s-a încercat o a doua cameră, o cameră scoasă din USB în timpul
+previzualizării și nici o cameră cu altă rezoluție.
+
+Observații de la această probă, nereparate (de hotărât de utilizator):
+
+- Numele pozei făcute cu camera folosește ora UTC (`camera-20261130-114413.png` pentru o poză
+  făcută la 13:44, ora locală): `DatasetService.ImportFrameAsync`.
+- Rezumatul scrie „1 images” pentru o singură imagine (`Dataset_Summary`).
+- Cu panoul camerei deschis, pe o fereastră de circa 1240 de puncte lățime, coloana editorului
+  rămâne îngustă: butoanele Brush se așază unul sub altul, iar suprafața de desen se micșorează.
+  Totul rămâne folosibil.
+
 ### Rămas de verificat sau de știut
 
-- **Camera reală nu a fost pornită** (ar fi fotografiat ce are utilizatorul în față). De
-  verificat de utilizator: pagina Dataset, „Camera no.” 0, butonul Camera, apoi „Take
-  picture”; previzualizarea trebuie să curgă, iar poza să apară în listă.
 - **Aplicația nu a fost pornită pe `LicentaDb`** după migrarea 003 (vezi sus); interfața se
   conduce doar pe o bază de probă.
 - Rădăcina de date reală, `%LOCALAPPDATA%\Licenta\data`, va fi creată la prima pornire a
@@ -691,6 +727,16 @@ Toate sunt închise, cu o precizare la a cincea:
   repo de pe GitHub; cea în care nu s-a lucrat trebuie adusă la zi cu `git pull` înainte de a
   fi folosită. Clona din `source\repos` are mediul Python fără PyTorch
   (`ml\setup.ps1 -SkipTorch`); pentru antrenare se rulează acolo `.\ml\setup.ps1`.
+  Clona de pe Desktop a fost adusă la zi pe 2026-11-30 (fast-forward la `9cd7144`) și are
+  mediul Python complet, cu PyTorch, de la Pasul 3; după pull, build-ul are 0 erori și 0
+  avertismente, iar suita C# trece acolo cu `LICENTA_TEST_SQL` și `LICENTA_TEST_ML` setate
+  (1983 trec, 3 sărite).
+- Elementele meniului lateral au id-urile `NavDashboard`, `NavProjects`, `NavDataset`,
+  `NavTraining`, `NavInspection`, `NavHistory`, `NavUsers`, `NavSettings` (se caută direct în
+  fereastră; id-ul `Navigation` nu apare în arborele UI Automation). Barele de mesaje
+  (`ErrorBar`, `InfoBar`) sunt elemente de text al căror nume este mesajul. Previzualizarea
+  camerei are id-ul `CameraPreview`; dacă „curge” se vede comparând capturi succesive ale
+  ferestrei.
 - O sesiune locală poate primi refuz la: mutarea în alt folder de lucru și rularea
   `db\setup.ps1` pe `LicentaDb`. Crearea și ștergerea unei baze de probă cu alt nume au
   trecut.
@@ -726,7 +772,8 @@ Toate sunt închise, cu o precizare la a cincea:
   în original poate dispărea. Soluțiile din plan: zona de interes (există acum) sau împărțirea
   imaginii în bucăți (nu există). De hotărât de utilizator, pe pozele lui reale, înainte de
   Pasul 6: sunt defectele vizibile în copia de lucru din editorul Brush?
-- **Camera** nu a fost încercată cu un dispozitiv real (vezi „Rămas de verificat”).
+- **Trei observații mărunte de la proba cu camera reală** (ora UTC în numele pozei, „1 images”,
+  editorul îngust cu panoul camerei deschis; vezi „Camera reală”, la Pasul 4): se repară?
 
 ## Ce urmează: Pasul 5
 
