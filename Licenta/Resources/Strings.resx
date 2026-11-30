@@ -1188,4 +1188,7 @@
   <data name="Eval_A_ml_environment_incomplete" xml:space="preserve">
     <value>Run ml\setup.ps1, then evaluate again.</value>
   </data>
+  <data name="Eval_A_estimate_improving_close" xml:space="preserve">
+    <value>The estimate is close to the target: it is measured with three quarters of the OK pictures, and the ones the project has may be just enough when all are used. A few more OK pictures make it safer.</value>
+  </data>
 </root>

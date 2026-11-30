@@ -163,9 +163,16 @@ internal static class EvaluationTexts
             return localizer[TextKeys.EvalAdviceEstimateFlat];
         }
 
-        if (finding.Value("ok_train_needed") is not { } needed || finding.Value("ok_train_have") is not { } have || needed <= have)
+        if (finding.Value("ok_train_needed") is not { } needed || finding.Value("ok_train_have") is not { } have)
         {
             return localizer[TextKeys.EvalAdviceEstimateImprovingUnknown];
+        }
+
+        if (needed <= have)
+        {
+            // The curve is measured with three quarters of the images (the rest are held out);
+            // it says the images the project already has are about enough when all are used.
+            return localizer[TextKeys.EvalAdviceEstimateImprovingClose];
         }
 
         // The estimate counts training images; part of what is added goes to the test part.

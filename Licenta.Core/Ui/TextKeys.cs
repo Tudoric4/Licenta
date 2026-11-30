@@ -240,6 +240,7 @@ public static class TextKeys
     public const string EvalAdviceEstimateImprovingKnown = "Eval_A_estimate_improving_known";
     public const string EvalAdviceEstimateImprovingUnknown = "Eval_A_estimate_improving_unknown";
     public const string EvalAdviceEstimateFlat = "Eval_A_estimate_flat";
+    public const string EvalAdviceEstimateImprovingClose = "Eval_A_estimate_improving_close";
 
     public const string EvalFindingTooFewOkImages = "Eval_F_too_few_ok_images";
     public const string EvalFindingNoDefectTypes = "Eval_F_no_defect_types";

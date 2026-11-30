@@ -1188,4 +1188,7 @@
   <data name="Eval_A_ml_environment_incomplete" xml:space="preserve">
     <value>Rulează ml\setup.ps1, apoi evaluează din nou.</value>
   </data>
+  <data name="Eval_A_estimate_improving_close" xml:space="preserve">
+    <value>Estimarea este aproape de țintă: este măsurată cu trei sferturi din pozele OK, iar cele pe care le are proiectul ar putea fi la limită suficiente când sunt folosite toate. Câteva poze OK în plus dau siguranță.</value>
+  </data>
 </root>
