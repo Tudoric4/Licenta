@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -150,6 +151,9 @@ public sealed class MaskCanvas : FrameworkElement
         _pan = default;
         RenderAll();
     }
+
+    /// <summary>Makes the surface visible to assistive technology and to UI tests, as one image element.</summary>
+    protected override AutomationPeer OnCreateAutomationPeer() => new MaskCanvasAutomationPeer(this);
 
     protected override Visual GetVisualChild(int index) => index switch
     {
@@ -481,6 +485,17 @@ public sealed class MaskCanvas : FrameworkElement
         context.DrawEllipse(null, outer, pointer, radius, radius);
         context.DrawEllipse(null, inner, pointer, radius, radius);
     }
+}
+
+internal sealed class MaskCanvasAutomationPeer(MaskCanvas owner) : FrameworkElementAutomationPeer(owner)
+{
+    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Image;
+
+    protected override string GetClassNameCore() => nameof(MaskCanvas);
+
+    protected override bool IsControlElementCore() => true;
+
+    protected override bool IsContentElementCore() => true;
 }
 
 /// <summary>

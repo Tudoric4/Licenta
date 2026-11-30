@@ -4,9 +4,14 @@
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
-      Title="{loc:Loc Nav_Dataset}">
+      Title="{loc:Loc Nav_Dataset}"
+      ScrollViewer.CanContentScroll="False">
     <Page.Resources>
         <views:ClassIndexToBrushConverter x:Key="ClassIndexToBrush" />
+        <!-- The entries of these lists are data records; this gives each the name a screen reader should say. -->
+        <Style x:Key="NamedComboBoxItem" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name, Mode=OneWay}" />
+        </Style>
     </Page.Resources>
     <Page.InputBindings>
         <KeyBinding Modifiers="Ctrl" Key="Z" Command="{Binding UndoCommand}" />
@@ -36,6 +41,7 @@
             <StackPanel Margin="0,0,12,4">
                 <TextBlock Text="{loc:Loc Dataset_Project}" Margin="0,0,0,4" />
                 <ComboBox x:Name="ProjectInput" Width="240" ItemsSource="{Binding Projects}" DisplayMemberPath="Name"
+                          TextSearch.TextPath="Name" ItemContainerStyle="{StaticResource NamedComboBoxItem}"
                           SelectedItem="{Binding SelectedProject, Mode=TwoWay}" />
             </StackPanel>
             <StackPanel Margin="0,0,12,4">
@@ -49,6 +55,12 @@
             <ui:Button x:Name="ImportFolderButton" Content="{loc:Loc Dataset_ImportFolder}"
                        Icon="{ui:SymbolIcon FolderAdd24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
                        Command="{Binding ImportFolderCommand}" />
+            <StackPanel Margin="4,0,8,4">
+                <TextBlock Text="{loc:Loc Dataset_Camera_Index}" Margin="0,0,0,4" />
+                <ui:TextBox x:Name="CameraIndexInput" MaxLength="1" Width="64" HorizontalAlignment="Left"
+                            IsEnabled="{Binding IsCameraOpen, Converter={StaticResource InverseBoolean}}"
+                            Text="{Binding CameraIndex, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
             <ui:Button x:Name="OpenCameraButton" Content="{loc:Loc Dataset_Camera_Open}"
                        Icon="{ui:SymbolIcon Camera24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
                        Command="{Binding OpenCameraCommand}" />
@@ -111,7 +123,7 @@
                 <ComboBox x:Name="FilterInput" Width="190" ItemsSource="{Binding Filters}" DisplayMemberPath="Name"
                           SelectedValuePath="Value" SelectedValue="{Binding Filter, Mode=TwoWay}" />
             </StackPanel>
-            <ListBox x:Name="ImagesList" Grid.Row="2" ItemsSource="{Binding Images}"
+            <ListBox x:Name="ImagesList" Grid.Row="2" ItemsSource="{Binding Images}" AutomationProperties.Name="{loc:Loc Dataset_Images_Name}"
                      SelectedItem="{Binding SelectedImage, Mode=TwoWay}" SelectionMode="Single"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -149,6 +161,7 @@
                 <StackPanel Margin="0,0,12,4">
                     <TextBlock Text="{loc:Loc Dataset_Brush_Type}" Margin="0,0,0,4" />
                     <ComboBox x:Name="DefectTypeInput" Width="200" ItemsSource="{Binding DefectTypes}"
+                              TextSearch.TextPath="Name" ItemContainerStyle="{StaticResource NamedComboBoxItem}"
                               SelectedItem="{Binding ActiveType, Mode=TwoWay}">
                         <ComboBox.ItemTemplate>
                             <DataTemplate>
@@ -189,7 +202,7 @@
             </WrapPanel>
 
             <Border Grid.Row="2" Background="#FF1E1E1E" CornerRadius="6" ClipToBounds="True" MinHeight="200">
-                <views:MaskCanvas x:Name="Canvas"
+                <views:MaskCanvas x:Name="Canvas" AutomationProperties.Name="{loc:Loc Dataset_Editor_Name}"
                                   ImageBytes="{Binding EditorImage, Mode=OneWay}"
                                   Document="{Binding Mask, Mode=OneWay}"
                                   ActiveClass="{Binding ActiveClassIndex, Mode=OneWay}"
@@ -223,13 +236,5 @@
                 </StackPanel>
             </StackPanel>
         </ui:Card>
-
-        <!-- Which camera to open: shown only while none is open -->
-        <StackPanel Grid.Row="4" Grid.Column="2" Width="140" Margin="16,0,0,0" VerticalAlignment="Top"
-                    Visibility="{Binding IsCameraOpen, Converter={StaticResource InverseBooleanToVisibility}}">
-            <TextBlock Text="{loc:Loc Dataset_Camera_Index}" TextWrapping="Wrap" Margin="0,0,0,4" />
-            <ui:TextBox x:Name="CameraIndexInput" MaxLength="1" Width="60" HorizontalAlignment="Left"
-                        Text="{Binding CameraIndex, UpdateSourceTrigger=PropertyChanged}" />
-        </StackPanel>
     </Grid>
 </Page>

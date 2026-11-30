@@ -47,7 +47,15 @@ Abatere de la `docs/plan.md`, care cerea „cale relativă” în `Images`: înl
 | 5 | Conflict | Specific fiecărei proceduri, vezi tabelul ei |
 | 6 | Archived | Proiectul este arhivat; nimic din el nu se poate schimba |
 
-Ordinea verificărilor: 1, apoi 2, apoi 4, apoi 6, apoi 3 și 5.
+Ordinea verificărilor: 1, apoi 2, apoi 4, apoi 6, apoi 3 și 5 (3 înaintea lui 5).
+
+Fiecare parametru text este declarat cu un caracter mai lung decât coloana lui
+(`@Name nvarchar(101)`, `@Format varchar(5)` etc.), iar clientul îl trimite la fel. SQL Server
+taie fără eroare un parametru prea lung, deci altfel un nume de 101 caractere ar ajunge ca
+unul valid de 100; așa ajunge întreg și primește 2.
+
+Fiecare procedură care scrie verifică din nou, sub blocările ei, că apelantul mai este un Admin
+activ cu sesiune validă (ca `usp_Users_Create` din migrarea 002).
 
 Valori text, comparate exact (colaționare binară, fără spații la sfârșit):
 
@@ -62,14 +70,18 @@ Reguli de validare, aceleași în `DatasetRules` (C#) și în bază:
 
 - Nume de proiect: 1–100 caractere după tăierea spațiilor de la capete, fără caractere de
   control; unic, fără deosebire de majuscule.
-- Descriere: `NULL` sau 1–500 caractere, fără caractere de control.
+- Descriere: `NULL` sau 1–500 caractere, fără caractere de control și fără spații la capete.
 - `TestPercent`: 5–50 (implicit 20). Se alege la creare și nu se mai schimbă.
 - Zona de interes (ROI): patru numere în zecimi de miime din lățimea / înălțimea imaginii
   (0–10000): `X ≥ 0`, `Y ≥ 0`, `Width ≥ 500`, `Height ≥ 500`, `X + Width ≤ 10000`,
   `Y + Height ≤ 10000`. Toate patru `NULL` = fără ROI.
 - Nume de tip de defect: 1–60 caractere, aceleași reguli; unic în proiect. Cel mult 32 de
   tipuri pe proiect.
-- Numele original al fișierului (doar pentru afișare): 1–150 caractere, fără caractere de control.
+- Numele original al fișierului (doar pentru afișare): 1–150 caractere, fără caractere de
+  control. Poate începe cu un spațiu (un nume de fișier Windows poate).
+- „Fără spații la capete” și „caractere de control” înseamnă exact ce înseamnă în .NET
+  (`string.Trim`, `char.IsControl`); regula este scrisă o singură dată în bază, în
+  `internal.ufn_IsValidText`, folosită de constrângeri și de proceduri.
 - Dimensiunile originalului: 16–12000 pe fiecare latură, cel mult 40 de milioane de pixeli.
   Mărimea fișierului: 1 – 52 428 800 octeți.
 
@@ -88,7 +100,9 @@ Constrângeri care apără setul de test, indiferent de client:
 - `CHECK (Source <> 'feedback' OR Split = 'train')`: o imagine venită din feedback nu poate fi
   în test.
 - Toate imaginile cu același `GroupKey` (aproape-duplicate) au același `Split`: `usp_Images_Add`
-  refuză (5) o imagine al cărei `Split` diferă de al grupului ei.
+  refuză (5) o imagine al cărei `Split` diferă de al grupului ei. Regula este impusă și de
+  vederea indexată `dbo.ImageGroupSplits` (index unic pe proiect + grup), deci nu poate fi
+  încălcată nici de o scriere care ocolește procedurile.
 
 `ClassIndex` se atribuie o singură dată (cel mai mare din proiect + 1) și nu se refolosește;
 tipurile de defecte nu se șterg, doar se dezactivează, pentru că valoarea lor apare în măști.
@@ -116,9 +130,16 @@ tipurile de defecte nu se șterg, doar se dezactivează, pentru că valoarea lor
 
 Precizări:
 
-- `usp_Images_Add` acceptă doar `@Source` `file` sau `camera`; `feedback` va avea procedura lui
-  la Pasul 8. `@FileKey` și `@GroupKey` nu pot fi GUID-ul zero. O cheie `@FileKey` deja
+- `usp_Images_Add` acceptă doar `@Source` `file` sau `camera`; `feedback` (2) va avea procedura
+  lui la Pasul 8. `@FileKey` și `@GroupKey` nu pot fi GUID-ul zero. O cheie `@FileKey` deja
   folosită este 2 (clientul generează chei aleatoare; o coliziune nu este un caz normal).
+- `usp_Annotations_Save` refuză (2) o cheie `@MaskKey` deja folosită de orice adnotare, inclusiv
+  de masca actuală a aceleiași imagini: altfel cheia „veche” întoarsă ar face clientul să
+  șteargă fișierul măștii în uz.
+- Orice parametru `NULL` (în afara celor patru de la ROI și a descrierii) este 2;
+  `@AfterImageId` negativ este 2.
+- `usp_Projects_SetRoi` cu zona pe care proiectul o are deja întoarce 0 fără să scrie, chiar
+  dacă proiectul are imagini.
 - Un proiect arhivat poate fi listat și dezarhivat; orice altă modificare întoarce 6.
 - `usp_Projects_Update` și `usp_DefectTypes_Update` cu aceleași valori întorc 0 fără să scrie.
 - Ordinea blocărilor: rândul din `dbo.Projects` (blocare de actualizare) înaintea oricărui
@@ -153,8 +174,12 @@ La adăugarea unei imagini aplicația decide o singură dată partea ei (`SplitP
 
 1. Se calculează o amprentă perceptuală de 64 de biți a copiei de lucru (dHash). Dacă există
    în proiect o imagine la distanță Hamming de cel mult 5 biți, noua imagine intră în grupul
-   ei (`GroupKey`) și primește aceeași parte. Aproape-duplicatele nu ajung niciodată și în
-   antrenare, și în test.
+   ei (`GroupKey`) și primește aceeași parte. Aceeași poză salvată din nou în alt format, la
+   altă calitate sau la altă mărime nu ajunge astfel și în antrenare, și în test.
+   Un grup primește cel mult 8 imagini; a noua imagine asemănătoare începe un grup nou.
+   Motivul: poze cu piese identice, în aceeași poziție, pot arăta toate la fel pentru
+   amprentă, iar fără limită ar urma toate prima imagine în aceeași parte și cealaltă parte
+   ar rămâne goală.
 2. Altfel imaginea începe un grup nou. Pentru eticheta ei (`ok` / `defect`) se calculează
    deficitul `d = p × (total + 1) − test`, unde `p` este `TestPercent / 100`. `d ≥ 1` → test;
    `d ≤ 0` → antrenare; altfel test dacă `u < d`, unde `u ∈ [0, 1)` vine din primii 8 octeți
@@ -162,7 +187,10 @@ La adăugarea unei imagini aplicația decide o singură dată partea ei (`SplitP
    este reproductibilă, iar numărul de imagini de test rămâne la cel mult o imagine distanță
    de `p × total`, pe fiecare etichetă.
 
-Limită cunoscută: partea se decide în aplicație, pe baza listei citite la începutul
+Limite cunoscute. Amprenta nu poate deosebi două cadre luate una după alta ale aceleiași piese
+de două piese care arată identic; de aceea „aproape-duplicat” înseamnă aici „aceeași poză
+salvată altfel”, iar mai mult de 8 astfel de copii se pot împărți între părți. Evaluarea
+datasetului (Pasul 5) caută duplicatele separat. Partea se decide în aplicație, pe baza listei citite la începutul
 importului. Doi administratori care importă în același proiect în același moment pot abate
 proporția cu câteva imagini; regulile din bază (grup, feedback, `Split` nemodificabil) rămân
 respectate.

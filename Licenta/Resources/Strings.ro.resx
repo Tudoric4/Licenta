@@ -730,7 +730,7 @@
     <value>Adăugate: {0} ({1} în setul de test). Deja în proiect: {2}. Respinse: {3}.</value>
   </data>
   <data name="Dataset_Import_NearDuplicates" xml:space="preserve">
-    <value>{0} dintre ele seamănă cu o imagine deja existentă în proiect și au mers în aceeași parte cu ea.</value>
+    <value>Aproape-duplicate ale unor imagini deja existente, puse în aceeași parte cu ele: {0}.</value>
   </data>
   <data name="Dataset_Import_Cancelled" xml:space="preserve">
     <value>Importul a fost oprit înainte de final.</value>
@@ -772,7 +772,7 @@
     <value>Cameră</value>
   </data>
   <data name="Dataset_Camera_Index" xml:space="preserve">
-    <value>Numărul camerei (0 este prima)</value>
+    <value>Nr. camerei</value>
   </data>
   <data name="Dataset_Camera_Title" xml:space="preserve">
     <value>Cameră</value>
@@ -785,5 +785,11 @@
   </data>
   <data name="Dataset_Camera_Close" xml:space="preserve">
     <value>Închide camera</value>
+  </data>
+  <data name="Dataset_Editor_Name" xml:space="preserve">
+    <value>Imaginea cu masca de defecte</value>
+  </data>
+  <data name="Dataset_Images_Name" xml:space="preserve">
+    <value>Imaginile proiectului</value>
   </data>
 </root>

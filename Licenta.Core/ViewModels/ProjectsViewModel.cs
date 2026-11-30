@@ -439,8 +439,8 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
                 case DatasetStatus.Done:
                     IsFormOpen = false;
                     EditTarget = null;
-                    _selection.ProjectId = selectId;
-                    await ReloadAsync(token);
+                    // A project that was just created becomes the selected one.
+                    await ReloadAsync(selectId, token);
                     InfoMessage = Localizer.Format(target is null ? TextKeys.ProjectsMessageCreated : TextKeys.ProjectsMessageSaved, name);
                     break;
                 case DatasetStatus.Duplicate:
@@ -670,14 +670,26 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
         ErrorMessage = Localizer[TextKeys.ErrorGeneric];
     }
 
-    private async Task ReloadAsync(CancellationToken token)
+    private Task ReloadAsync(CancellationToken token) => ReloadAsync(null, token);
+
+    /// <summary>Reads the list again; selects <paramref name="selectId"/> when given, otherwise keeps the selection.</summary>
+    private async Task ReloadAsync(int? selectId, CancellationToken token)
     {
         var result = await _projects.ListAsync(ShowArchived, token);
         if (result.Status != DatasetStatus.Done)
         {
-            Projects.Clear();
+            _loadingSelection = true;
+            try
+            {
+                Projects.Clear();
+                SelectedProject = null;
+            }
+            finally
+            {
+                _loadingSelection = false;
+            }
+
             DefectTypes.Clear();
-            SelectedProject = null;
             if (!await ShowCommonFailureAsync(result.Status, token))
             {
                 Logger.UiUnexpectedStatus(nameof(ReloadAsync), result.Status.ToString());
@@ -687,22 +699,25 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
             return;
         }
 
-        var wantedId = SelectedProject?.ProjectId ?? _selection.ProjectId;
-        Projects.Clear();
+        var wantedId = selectId ?? SelectedProject?.ProjectId ?? _selection.ProjectId;
         ProjectItemViewModel? selected = null;
-        foreach (var project in result.Projects)
-        {
-            var item = new ProjectItemViewModel(project, Localizer);
-            Projects.Add(item);
-            if (project.ProjectId == wantedId)
-            {
-                selected = item;
-            }
-        }
 
+        // A list control bound to the collection clears its selection when the collection is
+        // emptied, and writes that back here. That is not the user choosing "nothing".
         _loadingSelection = true;
         try
         {
+            Projects.Clear();
+            foreach (var project in result.Projects)
+            {
+                var item = new ProjectItemViewModel(project, Localizer);
+                Projects.Add(item);
+                if (project.ProjectId == wantedId)
+                {
+                    selected = item;
+                }
+            }
+
             SelectedProject = selected;
         }
         finally
@@ -710,6 +725,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
             _loadingSelection = false;
         }
 
+        _selection.ProjectId = selected?.ProjectId ?? _selection.ProjectId;
         if (selected is null)
         {
             DefectTypes.Clear();
@@ -732,6 +748,7 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
             return;
         }
 
+        // Read before the list is emptied: the bound control clears its selection at that moment.
         var selectedId = SelectedType?.Type.DefectTypeId;
         DefectTypes.Clear();
         DefectTypeItemViewModel? selected = null;

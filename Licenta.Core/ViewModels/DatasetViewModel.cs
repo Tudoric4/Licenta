@@ -660,18 +660,17 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         var result = await _projects.ListAsync(includeArchived: true, token);
         if (result.Status != DatasetStatus.Done)
         {
-            Projects.Clear();
+            ReplaceProjects([]);
             SetProject(null);
             await ShowFailureAsync(result.Status, nameof(ReloadProjectsAsync), token);
             return;
         }
 
         var wantedId = _selection.ProjectId ?? SelectedProject?.ProjectId;
-        Projects.Clear();
+        ReplaceProjects(result.Projects);
         ProjectInfo? selected = null;
         foreach (var project in result.Projects)
         {
-            Projects.Add(project);
             if (project.ProjectId == wantedId)
             {
                 selected = project;
@@ -679,10 +678,33 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         }
 
         selected ??= result.Projects.Count == 1 ? result.Projects[0] : null;
+        _selection.ProjectId = selected?.ProjectId ?? _selection.ProjectId;
         SetProject(selected);
         if (selected is not null)
         {
             await LoadProjectAsync(selected, token);
+        }
+    }
+
+    /// <summary>
+    /// Replaces the list of projects. A list control bound to the collection clears its selection
+    /// when the collection is emptied and writes that back here; that is not the user choosing
+    /// "no project", so it is ignored. The caller sets the selection afterwards.
+    /// </summary>
+    private void ReplaceProjects(IReadOnlyList<ProjectInfo> projects)
+    {
+        _settingSelection = true;
+        try
+        {
+            Projects.Clear();
+            foreach (var project in projects)
+            {
+                Projects.Add(project);
+            }
+        }
+        finally
+        {
+            _settingSelection = false;
         }
     }
 
@@ -720,6 +742,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             return;
         }
 
+        // Read before the list is emptied: the bound control clears its selection at that moment.
         var activeId = ActiveType?.DefectTypeId;
         DefectTypes.Clear();
         if (types.Status == DatasetStatus.Done)
@@ -770,36 +793,42 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     private void ApplyFilter(long? keepSelectedId)
     {
         var current = SelectedImage;
-        Images.Clear();
         ImageItemViewModel? selected = null;
-        foreach (var item in _allImages)
+
+        // The bound list clears its selection when the collection is emptied and writes that
+        // back here. It must not close the editor: the selection is decided below.
+        _settingSelection = true;
+        try
         {
-            if (Matches(item, Filter))
+            Images.Clear();
+            foreach (var item in _allImages)
             {
-                Images.Add(item);
-                if (item.ImageId == keepSelectedId)
+                if (Matches(item, Filter))
                 {
-                    selected = item;
+                    Images.Add(item);
+                    if (item.ImageId == keepSelectedId)
+                    {
+                        selected = item;
+                    }
                 }
             }
+
+            SelectedImage = selected;
+        }
+        finally
+        {
+            _settingSelection = false;
         }
 
         // The same image stays in the editor untouched, even when the list was rebuilt around it.
         if (selected is not null && current is not null && selected.ImageId == current.ImageId && Mask is not null)
         {
-            _settingSelection = true;
-            try
-            {
-                SelectedImage = selected;
-            }
-            finally
-            {
-                _settingSelection = false;
-            }
+            return;
         }
-        else
+
+        if (current is not null || selected is not null)
         {
-            SelectedImage = selected;
+            HandleSelectedImageChanged(current, selected);
         }
     }
 
@@ -1006,11 +1035,15 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
 
     partial void OnSelectedImageChanged(ImageItemViewModel? oldValue, ImageItemViewModel? newValue)
     {
-        if (_settingSelection)
+        if (!_settingSelection)
         {
-            return;
+            HandleSelectedImageChanged(oldValue, newValue);
         }
+    }
 
+    /// <summary>Closes the editor for the image that was selected and opens it for the new one.</summary>
+    private void HandleSelectedImageChanged(ImageItemViewModel? oldValue, ImageItemViewModel? newValue)
+    {
         var previousMask = Mask;
         if (previousMask is not null)
         {
