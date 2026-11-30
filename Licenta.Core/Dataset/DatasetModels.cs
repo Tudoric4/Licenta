@@ -50,6 +50,31 @@ public readonly record struct RegionOfInterest(int X, int Y, int Width, int Heig
 /// <summary>How many images a project has, by kind.</summary>
 public sealed record ProjectCounts(int Images, int Ok, int Defect, int Test, int Annotated);
 
+/// <summary>
+/// What a project asks of its dataset before training (docs/evaluare-dataset.md). Rules:
+/// <see cref="DatasetRules.IsValid(QualityThresholds)"/>.
+/// </summary>
+/// <param name="MinOkImages">How many OK pictures the project needs.</param>
+/// <param name="MinImagesPerDefectType">How many pictures must show each active defect type.</param>
+/// <param name="TargetAccuracyPermille">The accuracy the project aims for, in thousandths (990 is 99.0%).</param>
+public sealed record QualityThresholds(int MinOkImages, int MinImagesPerDefectType, int TargetAccuracyPermille)
+{
+    public static QualityThresholds Default { get; } = new(100, 30, 990);
+
+    /// <summary>
+    /// Size of the test part the target needs, by the rule of three: with n pictures and no
+    /// mistake, an error rate of at most 3/n can be claimed. 300 for 99%.
+    /// </summary>
+    public int MinTestImages
+    {
+        get
+        {
+            var allowedErrors = Math.Max(1, 1000 - TargetAccuracyPermille);
+            return (3000 + allowedErrors - 1) / allowedErrors;
+        }
+    }
+}
+
 /// <summary>One project: a product, line or station with its own dataset and models.</summary>
 public sealed record ProjectInfo(
     int ProjectId,
@@ -60,7 +85,10 @@ public sealed record ProjectInfo(
     int TestPercent,
     RegionOfInterest? Roi,
     DateTime CreatedAtUtc,
-    ProjectCounts Counts);
+    ProjectCounts Counts)
+{
+    public QualityThresholds Thresholds { get; init; } = QualityThresholds.Default;
+}
 
 /// <summary>
 /// A kind of defect defined by the user. <see cref="ClassIndex"/> is the value its pixels have
@@ -123,6 +151,15 @@ public static class DatasetRules
 
     public const int ImagePageSize = 500;
 
+    public const int MinOkImagesLowest = 10;
+    public const int MinImagesPerDefectTypeLowest = 5;
+
+    /// <summary>Upper bound of both image-count thresholds.</summary>
+    public const int ThresholdImagesHighest = 100_000;
+
+    public const int MinTargetAccuracyPermille = 900;
+    public const int MaxTargetAccuracyPermille = 999;
+
     /// <summary>The trimmed name when it is acceptable, otherwise null.</summary>
     public static string? NormalizeName(string? value, int maxLength)
     {
@@ -161,6 +198,12 @@ public static class DatasetRules
         && roi.Height >= MinRoiSide
         && roi.X <= RegionOfInterest.Full - roi.Width
         && roi.Y <= RegionOfInterest.Full - roi.Height;
+
+    public static bool IsValid(QualityThresholds thresholds) =>
+        thresholds is not null
+        && thresholds.MinOkImages is >= MinOkImagesLowest and <= ThresholdImagesHighest
+        && thresholds.MinImagesPerDefectType is >= MinImagesPerDefectTypeLowest and <= ThresholdImagesHighest
+        && thresholds.TargetAccuracyPermille is >= MinTargetAccuracyPermille and <= MaxTargetAccuracyPermille;
 
     public static bool IsValidImageSize(int width, int height) =>
         width is >= MinImageSide and <= MaxImageSide
