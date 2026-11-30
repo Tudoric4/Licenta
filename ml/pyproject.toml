@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "licenta-ml"
-version = "0.3.0"
+version = "0.5.0"
 description = "Local ML server of the Licenta visual inspection application."
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -12,6 +12,9 @@ dependencies = [
     "uvicorn==0.55.0",
     "pydantic==2.14.4",
     "nvidia-ml-py==13.615.71",
+    "numpy==2.4.6",
+    "pillow==13.0.0",
+    "safetensors==0.8.0",
 ]
 
 [project.optional-dependencies]

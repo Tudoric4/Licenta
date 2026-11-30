@@ -129,7 +129,7 @@ Răspuns rapid, fără GPU și fără PyTorch.
 {
   "status": "ok",
   "api_version": 1,
-  "server_version": "0.3.0",
+  "server_version": "0.5.0",
   "uptime_seconds": 12.4,
   "torch_loaded": false,
   "active_job_id": null
@@ -253,7 +253,133 @@ Precizări despre joburi, valabile pentru orice tip:
 - Clientul C# anulează jobul și atunci când nu îl mai poate urmări (o interogare a expirat
   sau a fost refuzată), ca jobul să nu rămână activ fără ca cineva să îl aștepte.
 
-## Endpoint-uri planificate pentru pașii 5–8
+#### Tipul `dataset_evaluation` (Pasul 5)
+
+Evaluează datasetul unui proiect. Ce verifică și cum se calculează scorul este în
+`docs/evaluare-dataset.md`; aici este doar forma cererii și a răspunsului.
+
+Parametri:
+
+```json
+{
+  "thresholds": { "min_ok_images": 100, "min_images_per_defect_type": 30, "min_test_images": 300, "target_permille": 990 },
+  "defect_types": [ { "class_index": 1, "active": true } ],
+  "images": [
+    {
+      "id": 1024,
+      "path": "projects/0f8fad5bd9cb469fa16570867728950e/work/7c9e6679742540de944be07fc1f90ae7.png",
+      "label": "defect",
+      "split": "train",
+      "mask_path": "projects/0f8fad5bd9cb469fa16570867728950e/masks/3f2504e04f8911d39a0c0305e82c3301.png",
+      "source_width": 1600,
+      "source_height": 1200,
+      "content": [0, 64, 512, 384]
+    }
+  ]
+}
+```
+
+| Câmp | Reguli |
+|---|---|
+| `thresholds.min_ok_images`, `.min_images_per_defect_type` | 1–100000 |
+| `thresholds.min_test_images` | 1–100000 |
+| `thresholds.target_permille` | 900–999 |
+| `defect_types` | 0–32 intrări; `class_index` 1–255, fără repetări |
+| `images` | 0–20000 intrări; `id` întreg 1–2^63−1, fără repetări |
+| `images[].path` | Exact forma `projects/<32 hex>/work/<32 hex>.png`, cu litere mici; aceeași cheie de proiect la toate imaginile și măștile |
+| `images[].label` | `ok` sau `defect` |
+| `images[].split` | `train` sau `test` |
+| `images[].mask_path` | `null` sau exact forma `projects/<32 hex>/masks/<32 hex>.png`; permis doar la `defect` |
+| `images[].source_width`, `.source_height` | 1–12000: mărimea, în pixeli ai originalului, a zonei din care s-a făcut copia de lucru (toată poza sau zona de interes) |
+| `images[].content` | `[x, y, lățime, înălțime]`: dreptunghiul din copia de lucru de 512×512 care conține poza (restul este completare cu negru); `x, y ≥ 0`, `lățime, înălțime ≥ 1`, `x + lățime ≤ 512`, `y + înălțime ≤ 512` |
+
+Orice abatere este `422 invalid_request` la `POST /jobs`, înainte ca jobul să existe. Căile
+trec în plus prin regulile comune (`invalid_path` nu apare aici: forma fixă le exclude deja pe
+toate cele respinse de acele reguli; verificarea „rămâne în rădăcină după rezolvarea
+legăturilor” se face la deschiderea fiecărui fișier, iar un fișier care nu o trece este
+raportat ca imagine sau mască necitibilă).
+
+Un fișier se deschide doar dacă are cel mult 8 MiB și este decodat doar ca PNG; trebuie să
+aibă exact 512×512 (masca: un canal de 8 biți). Un fișier care lipsește sau nu respectă asta
+nu oprește jobul: devine constatarea `unreadable_image` / `unreadable_mask`.
+
+Etape (`stage`): `reading_images`, `checking`, `loading_model`, `extracting_features`,
+`checking_diversity`, `estimating`. Anularea este verificată la fiecare imagine citită și la
+fiecare lot de trăsături.
+
+Rezultat:
+
+```json
+{
+  "engine_version": "0.5.0",
+  "score": 72,
+  "verdict": "yellow",
+  "duration_seconds": 12.3,
+  "device": "cuda",
+  "summary": {
+    "images": 380, "ok": 300, "defect": 80, "train": 304, "test": 76, "annotated": 78,
+    "defect_types": [ { "class_index": 1, "images": 50, "train": 40, "test": 10 } ]
+  },
+  "groups": [
+    { "name": "quantity", "status": "done", "reason": null, "score": 80 },
+    { "name": "quality", "status": "done", "reason": null, "score": 90 },
+    { "name": "diversity", "status": "skipped", "reason": "backbone_unavailable", "score": null },
+    { "name": "estimate", "status": "done", "reason": null, "score": 60 }
+  ],
+  "findings": [
+    {
+      "code": "too_few_defect_images",
+      "group": "quantity",
+      "severity": "error",
+      "class_index": 1,
+      "values": { "have": 15, "need": 30, "missing": 15 },
+      "image_ids": [],
+      "image_count": 0
+    }
+  ],
+  "estimate": {
+    "metric": "auroc",
+    "target": 0.99,
+    "points": [ { "ok_train_images": 20, "value": 0.91, "spread": 0.02 } ],
+    "trend": "improving",
+    "ok_train_needed": 140
+  }
+}
+```
+
+| Câmp | Conținut |
+|---|---|
+| `score` | Întreg 0–100 |
+| `verdict` | `red`, `yellow`, `green` |
+| `device` | `cuda`, `cpu` sau `null` (nicio grupă nu a avut nevoie de PyTorch) |
+| `summary.defect_types` | Câte o intrare pentru fiecare tip primit, în ordinea `class_index`; numără pozele a căror mască îl conține |
+| `groups` | Exact cele patru grupe, în această ordine. `status`: `done` sau `skipped`; `reason`: `null` la `done`, altfel `torch_unavailable`, `backbone_unavailable`, `not_enough_data`; `score`: 0–100 la `done`, `null` la `skipped` |
+| `findings[].group` | `quantity`, `quality`, `diversity`, `estimate`, `environment` |
+| `findings[].severity` | `error`, `warning`, `info` |
+| `findings[].class_index` | Tipul de defect la care se referă constatarea sau `null` |
+| `findings[].values` | Nume → număr întreg (fără text, fără valori cu virgulă) |
+| `findings[].image_ids` | Cel mult 200 de id-uri, în ordine crescătoare; `image_count` este numărul total |
+| `estimate` | `null` dacă grupa nu a rulat. `points`: 4 puncte, în ordinea crescătoare a numărului de poze; `value` și `spread` (abaterea standard între părțile validării) între 0 și 1; `trend`: `reached`, `improving`, `flat`; `ok_train_needed`: întreg sau `null` |
+
+Constatările sunt ordonate: `error`, apoi `warning`, apoi `info`; în cadrul aceleiași
+gravități, în ordinea grupelor de mai sus, apoi după cod și `class_index`. Același dataset dă
+același raport (în afară de `duration_seconds`).
+
+Jobul ajunge `failed` doar la o eroare neașteptată. Lipsa PyTorch sau a ponderilor, fișiere
+lipsă ori stricate și datele insuficiente sunt rezultate, nu erori.
+
+#### Ponderile backbone-ului
+
+Verificările de diversitate și estimarea folosesc WideResNet50-2 cu ponderile publicate de
+`timm` (`wide_resnet50_2.tv_in1k`, licență BSD-3-Clause). Fișierul
+`ml/weights/wide_resnet50_2.tv_in1k.safetensors` (275 835 296 octeți) este descărcat de
+`ml/setup.ps1` de la o revizie fixată și verificat prin SHA-256; numele, adresa, mărimea și
+hash-ul sunt constante în `licenta_ml/models/backbone.py`. Serverul nu accesează niciodată
+rețeaua: dacă fișierul lipsește sau are alt hash, grupele care au nevoie de el sunt sărite
+(`backbone_unavailable`). Hash-ul este verificat din nou la fiecare încărcare, iar fișierul se
+citește doar ca `safetensors`.
+
+## Endpoint-uri planificate pentru pașii 6–8
 
 Fixate aici ca formă, pentru ca sistemul de joburi și clientul să nu trebuiască refăcute.
 Câmpurile exacte ale parametrilor și rezultatelor se completează la pasul respectiv, în acest
@@ -262,7 +388,6 @@ sunt prelucrate de aplicație.
 
 | Pas | Cerere | Rol |
 |---|---|---|
-| 5 | `POST /jobs`, `kind: "dataset_evaluation"` | Evaluarea datasetului unui proiect. Parametri: lista imaginilor (cale relativă, etichetă, parte antrenare / test, cale mască) și pragurile proiectului. Rezultat: scor 0–100, verdict, recomandări, imagini problematice |
 | 6 | `POST /jobs`, `kind: "training"` | Antrenarea inițială. Parametri: imaginile, tipurile de defecte, folderul de ieșire (relativ), seed, ținta de defecte ratate. Rezultat: metricile pe setul fix de test, căile și SHA-256 ale ponderilor |
 | 7 | `POST /inference/sessions` | Încarcă modelul Champion al unui proiect în VRAM și îl încălzește. `409 gpu_busy` dacă rulează un job. Răspuns: `session_id` |
 | 7 | `POST /inference/sessions/{id}/predict` | O imagine: fie `{ "path": "..." }`, fie corp `image/png` / `image/jpeg` (cameră). Răspuns: verdict, tipul defectului, scoruri, masca (PNG, base64), timpul de calcul |

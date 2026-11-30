@@ -1,0 +1,270 @@
+# Evaluarea datasetului — proiectare și contract
+
+Document de referință pentru Pasul 5. Partea Python (`ml/licenta_ml/dataset_quality`,
+`ml/licenta_ml/models`), partea SQL (`db/migrations/004_dataset_evaluation.sql`) și partea C#
+(`Licenta.Core/Evaluation`, `Licenta.Core/Data`) se scriu după acest contract. Dacă una dintre
+ele trebuie să devieze, se corectează întâi documentul. Forma exactă a cererii și a răspunsului
+jobului este în `docs/api.md`, „Tipul `dataset_evaluation`”.
+
+## Ce face și cine face ce
+
+Înainte de antrenare, aplicația spune dacă pozele sunt destule și bine făcute și ce lipsește.
+
+1. Aplicația (un Admin) cere bazei **ștampila** datasetului, citește tipurile de defecte și
+   lista imaginilor, apoi cere din nou ștampila. Dacă cele două diferă, datasetul s-a schimbat
+   în timpul citirii și citirea se repetă (cel mult de 3 ori).
+2. Aplicația pornește pe serverul ML jobul `dataset_evaluation`, cu lista imaginilor (căi
+   relative la rădăcina de date, construite din chei) și pragurile proiectului.
+3. Serverul citește copiile de lucru și măștile, face verificările și întoarce **raportul**:
+   scor, verdict, constatări (coduri și numere, niciodată text), imaginile cu probleme.
+4. Aplicația validează raportul și îl salvează în bază împreună cu ștampila de la pasul 1.
+   Baza îl refuză dacă datasetul s-a schimbat între timp.
+5. Textele constatărilor și recomandările se compun în aplicație, din resurse (engleză /
+   română), pe baza codurilor și a numerelor.
+
+Serverul ML nu se conectează la baza de date și nu primește nume de fișiere sau de proiecte:
+doar chei, etichete și numere.
+
+## Praguri per proiect
+
+Trei valori noi în `dbo.Projects`, cu valorile implicite din plan, modificabile din pagina
+Projects (și după ce proiectul are imagini):
+
+| Coloană | Implicit | Permis | Înțeles |
+|---|---|---|---|
+| `MinOkImages` | 100 | 10–100000 | Câte poze OK trebuie să aibă proiectul |
+| `MinImagesPerDefectType` | 30 | 5–100000 | Câte poze trebuie să conțină fiecare tip de defect activ |
+| `TargetAccuracyPermille` | 990 | 900–999 | Ținta de acuratețe a proiectului, în miimi (990 = 99,0%) |
+
+Din țintă rezultă mărimea necesară a setului de test, prin regula celor trei (cu `n` poze și
+zero greșeli se poate susține o rată de eroare de cel mult `3/n`):
+`min_test_images = ceil(3000 / (1000 − TargetAccuracyPermille))` — 300 pentru 99%, 3000 pentru
+99,9%, 30 pentru 90%. Calculul se face în aplicație (`QualityThresholds.MinTestImages`).
+
+## Verificările
+
+Fiecare constatare are un **cod** stabil, o **grupă**, o **gravitate** (`error`, `warning`,
+`info`), un dicționar de **valori** numerice, eventual un `class_index` (tipul de defect) și
+lista imaginilor la care se referă (cel mult 200 de id-uri, plus numărul total).
+
+Gravitatea decide verdictul: cel puțin un `error` → **roșu** (antrenarea este blocată); fără
+`error`, dar cu cel puțin un `warning` → **galben** (antrenarea este permisă, cu avertisment);
+altfel **verde**. `info` nu schimbă verdictul.
+
+Toate măsurătorile pe pixeli se fac pe **copia de lucru** (512×512, ce văd modelele), doar în
+dreptunghiul cu conținut (`content`), fără marginile completate cu negru.
+
+### Cantitate (`quantity`)
+
+| Cod | Gravitate | Când | Valori |
+|---|---|---|---|
+| `too_few_ok_images` | error | Poze OK < `min_ok_images` | `have`, `need`, `missing` |
+| `no_defect_types` | error | Niciun tip de defect activ | — |
+| `too_few_defect_images` | error | Pentru un tip activ: poze a căror mască îl conține < `min_images_per_defect_type` | `have`, `need`, `missing`; `class_index` |
+| `no_ok_in_test` | error | Există poze OK, dar niciuna în test | — |
+| `no_defect_in_test` | error | Există poze cu defect, dar niciuna în test | — |
+| `defect_type_not_in_test` | warning | Un tip activ are poze, dar niciuna în test | `class_index` |
+| `test_set_too_small` | warning | Poze în test < `min_test_images` | `have`, `need`, `missing`, `supported_permille` (acuratețea care se poate susține cu setul actual: `1000 − ceil(3000 / have)`, minimum 0) |
+| `unannotated_defect_images` | warning | Poze cu eticheta „defect” fără mască | `count`; imagini |
+| `defect_type_imbalance` | warning | Cel mai mare număr de poze pe un tip activ > 5 × cel mai mic (ambele > 0) | `largest`, `smallest`, `largest_class_index`, `smallest_class_index` |
+
+„Poze care conțin tipul k” se numără din fișierele măștilor (cel puțin un pixel cu valoarea
+k în `content`), nu din bază.
+
+### Calitate (`quality`)
+
+| Cod | Gravitate | Când | Valori |
+|---|---|---|---|
+| `unreadable_image` | error | Copia de lucru lipsește, nu este PNG valid sau nu are 512×512 | `count`; imagini |
+| `unreadable_mask` | error | Masca lipsește, nu este PNG valid cu un canal de 8 biți sau nu are 512×512 | `count`; imagini |
+| `blurry_images` | warning | Varianța Laplacianului mult sub cea obișnuită în proiect (sau aproape zero) | `count`; imagini |
+| `underexposed_images` | warning | Luminozitate medie mult sub cea obișnuită în proiect (sau aproape negru) | `count`; imagini |
+| `overexposed_images` | warning | Luminozitate medie mult peste cea obișnuită (sau aproape alb) | `count`; imagini |
+| `low_resolution` | warning | Zona din original din care s-a făcut copia are latura mare sub 256 px | `count`; imagini |
+| `inconsistent_resolution` | info | Poze cu altă mărime a zonei sursă decât cea mai frecventă | `count`, `distinct_sizes`; imagini |
+| `near_duplicates` | warning | Poze aproape identice cu o alta din aceeași parte (antrenare / test); se listează copiile, nu prima | `count`; imagini |
+| `train_test_leak` | warning | Poze din antrenare aproape identice cu una din test | `count`; imaginile din antrenare |
+| `empty_mask` | warning | Mască fără niciun pixel marcat în `content` | `count`; imagini |
+| `tiny_mask` | warning | Mască cu mai puțin de 16 pixeli marcați | `count`; imagini |
+| `large_mask` | warning | Mască ce acoperă peste 60% din `content` | `count`; imagini |
+| `unknown_mask_class` | warning | Mască ce conține o valoare care nu este un tip de defect activ | `count`; imagini |
+
+Pragurile exacte (constante în `dataset_quality/quality.py`):
+
+- **Neclaritate:** Laplacian cu 4 vecini pe imaginea gri; se semnalează o poză cu varianța sub
+  `0,3 ×` mediana proiectului (dacă sunt cel puțin 8 poze citite) sau sub `1,0`.
+- **Expunere:** luminozitatea medie `m` (0–255). Sub: `m < mediană − max(40, 3,5 × 1,4826 ×
+  MAD)` sau `m < 12`. Peste: simetric, sau `m > 243`. Regula relativă cere cel puțin 8 poze.
+- **Aproape-duplicate:** amprentă dHash de 64 de biți a conținutului la distanță Hamming ≤ 5
+  **și** diferență medie absolută ≤ 2,0 niveluri între miniaturile gri de 32×32. Al doilea
+  criteriu deosebește „aceeași poză salvată altfel” de „două piese care arată la fel”.
+
+Limită cunoscută: regulile relative compară pozele între ele. Un proiect în care toate pozele
+sunt la fel de neclare sau la fel de întunecate nu este semnalat.
+
+### Diversitate (`diversity`)
+
+Are nevoie de PyTorch și de ponderile backbone-ului. Fiecare poză primește un vector de
+trăsături (media globală a ieșirii `layer3` din WideResNet50-2, normalizată); distanța este
+`1 − cosinus`.
+
+| Cod | Gravitate | Când | Valori |
+|---|---|---|---|
+| `low_diversity` | warning | Cel puțin 30% din pozele OK de antrenare au o altă poză OK de antrenare la distanță sub pragul de redundanță | `count`, `share_permille`; imagini |
+| `unusual_images` | info | Poze OK foarte departe de toate celelalte poze OK (posibil alt produs sau etichetă greșită) | `count`; imagini |
+| `test_differs_from_train` | warning | Pozele OK de test sunt, în mediană, de peste 2 ori mai departe de antrenare decât sunt pozele de antrenare între ele | `ratio_permille` |
+
+Se rulează doar dacă sunt cel puțin 8 poze OK de antrenare (altfel grupa este `skipped`, motiv
+`not_enough_data`). Pragurile numerice sunt constante în `dataset_quality/diversity.py`.
+
+### Estimare (`estimate`)
+
+Are nevoie de PyTorch și de ponderi. Răspunde la întrebarea „ajung pozele OK?” cu modelul cel
+mai ieftin: un PatchCore redus (intrare 256×256, trăsături din `layer2` + `layer3`, proiecție
+aleatoare fixă la 128 de dimensiuni, bancă de memorie din cel mult 20 000 de petice alese
+aleator, scor = cea mai mare distanță a unui petic față de bancă).
+
+- Datele: **doar partea de antrenare**. Setul fix de test nu este citit de această grupă.
+- Validare încrucișată în 4 părți pe pozele OK de antrenare. Pentru fiecare parte și fiecare
+  fracție (25, 50, 75, 100%) din restul pozelor OK se construiește banca și se calculează AUROC
+  între pozele OK ținute deoparte și pozele cu defect din antrenare.
+- Curba (număr de poze OK → AUROC mediu) se extrapolează cu o lege de putere,
+  `1 − AUROC = a × n^(−b)`, până la ținta proiectului (`TargetAccuracyPermille / 1000`).
+- Cel mult 600 de poze OK și 300 cu defect (alese determinist); totul are seed fix, deci două
+  rulări pe aceleași date dau același rezultat.
+- Se rulează doar cu cel puțin 16 poze OK și 4 cu defect în antrenare.
+
+| Cod | Gravitate | Când | Valori |
+|---|---|---|---|
+| `estimate_below_target` | warning | AUROC la 100% din date < țintă | `current_permille`, `target_permille`, `trend` (0 = plat, 1 = crește), `ok_train_needed` (lipsește dacă nu se poate estima sau depășește de 20 de ori numărul actual) |
+| `weak_separation` | warning | AUROC la 100% < 0,70: defectele abia se deosebesc de pozele OK | `current_permille` |
+
+**Ce este și ce nu este acest număr.** Este o estimare a separabilității, făcută cu un model
+simplificat, pe pozele de antrenare. Nu este acuratețea modelului final și nu se afișează ca
+acuratețe: aceea se măsoară doar pe setul fix de test, la Pasul 6.
+
+### Grupe sărite
+
+O grupă care nu poate rula are `status: "skipped"` și un motiv: `torch_unavailable`,
+`backbone_unavailable` (fișierul de ponderi lipsește sau are alt SHA-256), `not_enough_data`.
+Pentru primele două se adaugă constatarea `ml_environment_incomplete` (grupa `environment`,
+`warning`), ca verdictul să nu fie verde fără ca toate verificările să fi rulat.
+
+## Scorul
+
+Fiecare grupă care a rulat are un scor 0–100:
+
+- **Cantitate:** media rapoartelor `min(1, have / need)` pentru: poze OK, fiecare tip de
+  defect activ, setul de test. Fără tipuri active, partea tipurilor este 0.
+- **Calitate:** `100 × (1 − p)`, unde `p` este ponderea pozelor cu cel puțin o problemă de
+  calitate de gravitate `warning` sau `error`.
+- **Diversitate:** `100 × (1 − ponderea pozelor redundante)`, înjumătățit dacă
+  `test_differs_from_train`.
+- **Estimare:** AUROC la 100% din date, dus liniar din `[0,5; țintă]` în `[0; 100]`.
+
+Scorul total este media ponderată a grupelor care au rulat (cantitate 40, calitate 25,
+diversitate 15, estimare 20; ponderile grupelor sărite se redistribuie), rotunjită, apoi
+limitată de verdict: cel mult 49 la roșu, cel mult 89 la galben.
+
+## Baza de date (migrarea 004)
+
+Regulile comune din `docs/dataset.md` rămân valabile: schema `app`, `@SessionToken
+binary(32)` ca prim parametru, sesiune de **Admin** verificată în bază, primul set de
+rezultate cu `Status tinyint` (aceleași valori 0–6), fără SQL dinamic, parametrii copiați în
+variabile locale în primele instrucțiuni, nicio procedură într-o tranzacție a apelantului.
+
+### Tabele
+
+`dbo.Projects` primește `MinOkImages int NOT NULL` (implicit 100), `MinImagesPerDefectType int
+NOT NULL` (implicit 30), `TargetAccuracyPermille smallint NOT NULL` (implicit 990), cu
+constrângerile din tabelul de mai sus.
+
+`dbo.DatasetEvaluations`:
+
+| Coloană | Tip | Conținut |
+|---|---|---|
+| `EvaluationId` | bigint IDENTITY (PK) | |
+| `ProjectId` | int (FK `Projects`) | index pe (`ProjectId`, `EvaluationId` DESC) |
+| `DatasetStamp` | binary(32) | Starea datasetului pe care o descrie evaluarea |
+| `Score` | tinyint 0–100 | |
+| `Verdict` | varchar(6) | `red`, `yellow`, `green` (colaționare binară) |
+| `ErrorCount`, `WarningCount` | int ≥ 0 | Numărul constatărilor de fiecare gravitate |
+| `ImageCount`, `OkCount`, `DefectCount`, `TestCount` | int ≥ 0 | **Numărate de bază** la salvare, nu primite de la client |
+| `DurationMs` | int ≥ 0 | Cât a durat jobul |
+| `EngineVersion` | varchar(20) | Versiunea `licenta_ml` |
+| `Report` | nvarchar(max) | Raportul JSON; `ISJSON(Report) = 1`, cel mult 262144 de caractere |
+| `CreatedByUserId` | int (FK `Users`) | |
+| `CreatedAt` | datetime2(3) | |
+
+Constrângeri: `Verdict = 'red'` exact când `ErrorCount > 0`; `Verdict = 'yellow'` exact când
+`ErrorCount = 0` și `WarningCount > 0`; `Score ≤ 49` la roșu și `≤ 89` la galben.
+
+Se păstrează cele mai noi 50 de evaluări ale fiecărui proiect; `usp_DatasetEvaluations_Save`
+le șterge pe cele mai vechi.
+
+### Ștampila datasetului
+
+`internal.ufn_DatasetStamp(@ProjectId)` întoarce `binary(32)`: SHA-256 peste o descriere
+canonică a tot ce poate schimba rezultatul unei evaluări — cele trei praguri, `TestPercent`,
+zona de interes, tipurile de defecte (`ClassIndex`, `IsActive`) și, pentru fiecare imagine în
+ordinea `ImageId`: `ImageId`, `Label`, `Split`, `MaskKey`. Numele nu intră în ștampilă.
+Pentru client ștampila este opacă: o primește și o trimite înapoi neschimbată.
+
+O evaluare este **actuală** cât timp ștampila ei este egală cu ștampila curentă a proiectului.
+Orice import, ștergere, schimbare de etichetă, mască salvată, tip de defect activat sau
+dezactivat ori prag schimbat o face **depășită**.
+
+### Proceduri
+
+| Procedură | Parametri | Rezultat | 5 = Conflict înseamnă |
+|---|---|---|---|
+| `usp_Projects_SetThresholds` | `@ProjectId int, @MinOkImages int, @MinImagesPerDefectType int, @TargetAccuracyPermille smallint` | `Status` (aceleași valori → 0 fără scriere; 6 la proiect arhivat) | — |
+| `usp_DatasetEvaluations_GetStamp` | `@ProjectId int` | `Status, DatasetStamp` | — |
+| `usp_DatasetEvaluations_Save` | `@ProjectId int, @DatasetStamp binary(32), @Score tinyint, @Verdict varchar(7), @ErrorCount int, @WarningCount int, @DurationMs int, @EngineVersion varchar(21), @Report nvarchar(max)` | `Status, EvaluationId` | Ștampila primită diferă de cea curentă (datasetul s-a schimbat în timpul evaluării), **sau** verdictul nu este `red` deși baza vede ea însăși mai puține poze OK decât `MinOkImages` |
+| `usp_DatasetEvaluations_List` | `@ProjectId int` | `Status`; apoi cel mult 50 de rânduri, cele mai noi întâi: `EvaluationId, CreatedAt, CreatedBy` (numele contului), `Score, Verdict, ErrorCount, WarningCount, ImageCount, OkCount, DefectCount, TestCount, DurationMs, IsCurrent bit` | — |
+| `usp_DatasetEvaluations_Get` | `@EvaluationId bigint` | `Status`; apoi un rând cu aceleași coloane plus `ProjectId, EngineVersion, Report` | — |
+
+Precizări:
+
+- `usp_Projects_List` (din 003) este recreată în 004 și întoarce, după coloanele existente,
+  `MinOkImages, MinImagesPerDefectType, TargetAccuracyPermille`.
+- `usp_DatasetEvaluations_Save`: parametru `NULL`, verdict necunoscut, numere negative, scor
+  peste limita verdictului, verdict nepotrivit cu numărul de erori / avertismente, raport care
+  nu este JSON sau depășește limita → 2. Proiect arhivat → 6. Ordinea: 1, 2, 4, 6, 5.
+  Ștampila curentă se calculează și se compară sub blocarea de actualizare a rândului din
+  `Projects`, aceeași blocare pe care o iau procedurile care schimbă datasetul; astfel nicio
+  schimbare nu se poate strecura între comparație și scriere.
+- `usp_DatasetEvaluations_List` și `_Get` merg și pe un proiect arhivat.
+- Listarea calculează ștampila curentă o singură dată, nu pentru fiecare rând.
+
+**Ce garantează baza și ce nu.** Garantează că doar un Admin poate înregistra o evaluare, că
+o evaluare este legată de o stare a datasetului care exista în momentul salvării, că verdictul
+este consecvent cu numărul de constatări și că un verdict care permite antrenarea nu poate fi
+înregistrat cât timp lipsesc pozele OK pe care le poate număra ea. Nu poate verifica restul
+raportului: acela vine de la serverul ML prin clientul unui Admin.
+
+## Poarta antrenării
+
+Starea se deduce din cea mai nouă evaluare a proiectului (`TrainingReadiness`, în C#):
+
+| Stare | Când | Efect |
+|---|---|---|
+| `NotEvaluated` | Nicio evaluare | Antrenarea blocată |
+| `Outdated` | Cea mai nouă evaluare nu mai este actuală | Blocată, până la o evaluare nouă |
+| `Blocked` | Actuală, verdict roșu | Blocată |
+| `AllowedWithWarnings` | Actuală, galben | Permisă; avertismentul se înregistrează la pornirea antrenării |
+| `Ready` | Actuală, verde | Permisă |
+
+La Pasul 5 starea este afișată în pagina Dataset. Pagina Training și procedura care pornește
+o antrenare apar la Pasul 6; aceea va verifica poarta **în bază** (ștampilă + verdict), nu doar
+în aplicație.
+
+## Partea C#
+
+| Tip | Rol |
+|---|---|
+| `QualityThresholds` | Cele trei praguri și `MinTestImages`; regulile de validare în `DatasetRules` |
+| `IDatasetEvaluationService` / `DatasetEvaluationService` | Rulează o evaluare cap-coadă (ștampilă, citire, job, validare, salvare), listează istoricul, citește un raport, schimbă pragurile |
+| `EvaluationReport`, `EvaluationFinding`, … | Raportul, validat la primire: coduri necunoscute sunt păstrate și afișate generic; numere în afara limitelor resping raportul |
+| `IEvaluationRepository` | Câte o metodă pentru fiecare procedură de mai sus |
+| `EvaluationViewModel` | Fila „Evaluation” din pagina Dataset: pornire, progres, anulare, raport, istoric, filtrarea listei după imaginile unei constatări |

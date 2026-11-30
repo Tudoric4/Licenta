@@ -23,7 +23,7 @@ version: 3”, „Users exist: yes”). Aplicația nu a fost pornită pe ea în 
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
 | 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows, inclusiv cu camera reală |
-| 5 | Modulul de evaluare a datasetului | neînceput |
+| 5 | Modulul de evaluare a datasetului | în lucru (branch `pas-5-evaluare-dataset`; contractul este în `docs/evaluare-dataset.md` și `docs/api.md`) |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
