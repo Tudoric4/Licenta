@@ -18,7 +18,7 @@ pornește când utilizatorul spune „fă pasul 4” (protocolul este în skill-
 | 1 | Bază de date nouă, autentificare, sesiuni, roluri Admin/Operator | gata; verificat pe Windows |
 | 2 | Scheletul interfeței: WPF-UI, MVVM, navigare pe roluri, limbă en/ro, pagina Users | gata; verificat pe Windows |
 | 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
-| 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | neînceput |
+| 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | în lucru (branch `pas-4-proiecte-dataset`; contractul este în `docs/dataset.md`) |
 | 5 | Modulul de evaluare a datasetului | neînceput |
 | 6 | Antrenarea inițială, model Champion v1 | neînceput |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
