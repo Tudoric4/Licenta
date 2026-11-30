@@ -26,6 +26,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `docs/plan.md` | Specificația fiecărui pas și deciziile de arhitectură |
 | `docs/auth.md` | Proiectarea autentificării și contractul SQL ↔ C# |
 | `docs/api.md` | Contractul dintre aplicație și serverul ML: pornirea procesului, token, endpoint-uri, erori, joburi |
+| `docs/dataset.md` | Proiecte și dataset: tabele, proceduri, coduri de stare, unde stau fișierele pe disc, copia de lucru, setul fix de test |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
 | `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
 | `tools/test-sql.ps1` | Pregătește o instanță LocalDB pentru testele de integrare pe Windows |
@@ -40,6 +41,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 |---|---|
 | `migrations/001_auth.sql` | Autentificare: tabele, proceduri, permisiuni |
 | `migrations/002_users_admin.sql` | Administrarea utilizatorilor (listă, activare, resetare parolă, deblocare) și preferințele per utilizator |
+| `migrations/003_projects_dataset.sql` | Proiecte, tipuri de defecte, imagini, adnotări (contract: `docs/dataset.md`) |
 | `setup.ps1` | Creează baza, aplică migrările lipsă; `-Reset` o șterge întâi |
 | `tools/unlock-user.sql` | Scoate un nume din pauză; rulat manual de administratorul bazei |
 | `README.md` | Cum se folosesc scripturile |
@@ -61,8 +63,15 @@ EXECUTE pe schema `app`.
 toate procedurile din 001** (protecția împotriva apelului într-o tranzacție), deci textul
 curent al oricărei proceduri din `app` se citește din 002, nu din 001.
 
+În `003_projects_dataset.sql`: funcția `internal.ufn_IsValidText` (regula de text folosită de
+constrângeri și de proceduri), tabelele `Projects`, `DefectTypes`, `Images`, `Annotations`,
+vederea indexată `ImageGroupSplits` (un grup de aproape-duplicate are o singură parte), apoi
+procedurile din `app`: `usp_Projects_List / _Create / _Update / _SetArchived / _SetRoi`,
+`usp_DefectTypes_List / _Add / _Update`, `usp_Images_List / _Add / _SetLabel / _Delete`,
+`usp_Annotations_Save / _Delete`. Toate cer o sesiune de Admin.
+
 O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
-nou, `003_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
+nou, `004_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
 
 ## Serverul ML (`ml/`)
 
@@ -114,10 +123,13 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `ViewModels/UsersViewModel.cs` | Pagina Users |
 | `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii |
 | `ViewModels/DashboardViewModel.cs` | Pagina Dashboard: starea serverului ML și verificarea mediului ML (placa grafică prin NVML, PyTorch prin jobul `environment_check`) |
-| `ViewModels/PlaceholderPages.cs` | View-model-urile paginilor încă goale: Projects, Dataset, Training, Inspection, History. Training și Inspection pornesc serverul ML din timp (`Prestart`) |
+| `ViewModels/ProjectsViewModel.cs` | Pagina Projects (proiecte, ROI, tipuri de defecte); `DatasetPageViewModel` (baza comună cu pagina Dataset) și `ProjectSelection` (proiectul curent, comun celor două pagini) |
+| `ViewModels/DatasetViewModel.cs` | Pagina Dataset: alegerea proiectului, import, filtrul listei, editorul Brush (masca, tipul de defect, salvare), eticheta, ștergerea, camera |
+| `ViewModels/PlaceholderPages.cs` | View-model-urile paginilor încă goale: Training, Inspection, History. Training și Inspection pornesc serverul ML din timp (`Prestart`) |
 | `ViewModels/Common.cs` | `PageViewModel` (baza paginilor), `Choice<T>`, mesajul comun de „prea multe încercări” |
 | `Data/IAuthRepository.cs`, `Data/SqlAuthRepository.cs` | Apelurile către procedurile din migrarea 001; singurul loc cu `SqlClient` |
 | `Data/IUserAdminRepository.cs`, `Data/SqlAuthRepository.Admin.cs` | Apelurile către procedurile din migrarea 002 |
+| `Data/IDatasetRepository.cs`, `Data/SqlAuthRepository.Dataset.cs` | Apelurile către procedurile din migrarea 003; `DatasetDbStatus` |
 | `Data/SqlConnectionFactory.cs` | Creează conexiunile |
 | `Data/DatabaseOptions.cs`, `Data/DatabaseOptionsValidator.cs` | Connection string-ul și regulile lui (criptare, certificat) |
 | `Data/DataAccessException.cs` | Eroarea de acces la date care ajunge la interfață |
@@ -133,9 +145,19 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Ml/MlContracts.cs` | Tipurile din `docs/api.md` (`MlHealth`, `MlGpuInfo`, `MlJob`, `MlEnvironmentReport`) și serializarea lor JSON |
 | `Ml/MlServerException.cs` | `MlErrorKind` și excepția care ajunge la view-model-uri |
 | `Ml/MlOptions.cs` | Secțiunea `Ml` din configurare (minute până la oprire, folderul serverului, timp maxim de pornire) și validarea ei |
-| `Storage/StorageOptions.cs` | Secțiunea `Storage` din configurare: rădăcina de date și validarea ei |
+| `Storage/StorageOptions.cs` | Secțiunea `Storage` din configurare: rădăcina de date (implicit `%LOCALAPPDATA%\Licenta\data`) și validarea ei |
+| `Storage/DataRootGuard.cs` | Creează rădăcina de date cu drepturi explicite și refuză una pe care alt cont Windows o deține sau o poate modifica; rulat la pornire |
+| `Storage/SafeFile.cs` | Acces la fișiere sub rădăcina de date fără a urma legături: forma căii relative, verificarea fiecărui folder, verificarea căii reale a fișierului deschis |
+| `Storage/ProjectStore.cs` | `ProjectPaths` (unde stau originalul, copia de lucru și masca) și `IProjectStore` (citire, scriere atomică, ștergere) |
+| `Dataset/DatasetModels.cs` | Tipurile datasetului (`ProjectInfo`, `DefectType`, `DatasetImage`, `RegionOfInterest`, enum-urile) și `DatasetRules`: toate limitele și regulile de validare, aceleași ca în bază |
+| `Dataset/IDatasetServices.cs` | `IProjectService`, `IDatasetService`, `ICameraService` / `ICameraSession`, `DatasetStatus` și tipurile de rezultat |
+| `Dataset/ProjectService.cs` | Proiecte și tipuri de defecte: validare locală, apelul către bază, maparea stărilor |
+| `Dataset/DatasetService.cs` | **Importul** (fișiere, folder, cadru de cameră), eticheta, ștergerea, citirea copiei de lucru, încărcarea și salvarea măștii; ordinea „fișier înaintea rândului, rând înaintea ștergerii” |
+| `Dataset/ImageProcessor.cs` | Decodarea unui fișier importat (format din conținut, limite verificate din antet), copia de lucru 512×512 (orientare EXIF, ROI, completare cu negru), `PerceptualHash` (dHash), `CameraFrame` |
+| `Dataset/SplitPlanner.cs` | **Setul fix de test**: decide o singură dată partea unei imagini noi (grupuri de aproape-duplicate, proporție pe etichetă) |
+| `Dataset/MaskDocument.cs` | Masca din editorul Brush (desen, radieră, anulare / refacere, „modificat față de ce e salvat”), `MaskCodec` (PNG cu un canal), `OriginalNames` (curățarea numelui de fișier) |
 | `Logging/CoreLog.cs` | Toate mesajele de log din Core |
-| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii), `AddLicentaMl` (serverul ML, singleton) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
+| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii), `AddLicentaMl` (serverul ML, singleton), `AddLicentaDataset` (proiecte, dataset, fișiere) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
 
 ## Aplicația WPF (`Licenta/`)
 
@@ -150,11 +172,16 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Services/Localizer.cs` | Textele pentru view-model-uri (`ILocalizer`) |
 | `Services/DialogService.cs` | Dialogurile de confirmare din fereastra principală |
 | `Services/MlServerShutdown.cs` | Oprește serverul ML când se oprește hostul aplicației |
+| `Services/FilePicker.cs` | Dialogurile Windows pentru alegerea fișierelor și a folderului de importat |
+| `Services/OpenCvCameraService.cs` | Camera (OpenCvSharp4, DirectShow): citire pe fir de fundal, doar ultimul cadru |
 | `Views/LoginWindow.xaml` | Login |
 | `Views/FirstAdminWindow.xaml` | Crearea primului administrator |
 | `Views/ShellWindow.xaml`, `.xaml.cs` | Fereastra principală: bara de titlu cu utilizatorul, meniul lateral, ecranul de blocare; legătura dintre pagini și `AppPage` (`PageMap`) |
 | `Views/DashboardPage.xaml` | Pagina Dashboard: cardul „Mediul ML” |
-| `Views/ProjectsPage.xaml` … `Views/HistoryPage.xaml` | Paginile încă goale |
+| `Views/ProjectsPage.xaml` | Pagina Projects: lista, formularul de proiect (cu ROI), tipurile de defecte |
+| `Views/DatasetPage.xaml`, `.xaml.cs` | Pagina Dataset: bara de import, lista de imagini, editorul, panoul camerei; codul arată doar previzualizarea camerei |
+| `Views/MaskCanvas.cs` | Suprafața de desen a uneltei Brush (zoom, mutare, pensulă), `DefectPalette` (culorile tipurilor de defecte), `ThumbnailImage` (miniaturile din listă) |
+| `Views/TrainingPage.xaml` … `Views/HistoryPage.xaml` | Paginile încă goale |
 | `Views/UsersPage.xaml`, `Views/SettingsPage.xaml` | Paginile Users și Settings |
 | `Views/MessageWindow.xaml` | Mesajele de la pornire și de eroare neașteptată (primește doar chei de resurse) |
 | `Views/MessageBar.cs` | Bara de mesaj din pagini, vizibilă și pentru cititoarele de ecran |
@@ -187,7 +214,10 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Integration/MlServerIntegrationTests.cs` | Partea C# cu serverul Python real (pornire la cerere, token, job, oprire la inactivitate); rulează doar cu `LICENTA_TEST_ML` setat; atributul `MlFact` |
 | `Ml/MlServerHostTests.cs` | Ciclul de viață al serverului ML, cu lansator și ceas false |
 | `Ml/` (restul) | Clientul și canalul HTTP pe un server fals, contractele JSON, opțiunile, lansatorul (fără proces), înregistrarea serviciilor |
-| `Storage/StorageOptionsTests.cs` | Validarea rădăcinii de date |
+| `Storage/` | Validarea rădăcinii de date, `DataRootGuard`, `SafeFile` și `ProjectStore` pe foldere reale (inclusiv joncțiuni) |
+| `Dataset/` | Regulile, prelucrarea imaginilor, amprenta, `SplitPlanner`, `MaskDocument`, `MaskCodec`, serviciile de proiecte și dataset cu depozit și stocare false |
+| `Integration/DatasetIntegrationTests.cs` | Procedurile din migrarea 003 pe SQL Server real: fiecare stare din contract |
+| `Integration/DatasetHardeningIntegrationTests.cs` | Atacuri și invariante: acces direct la tabele, `Split` nemodificabil, grupuri, curse între apeluri simultane |
 | `Integration/CapturingAuthRepository.cs` | Reține ce trimite clientul, pentru testul cu planurile |
 | `Fakes/` | Servicii, depozite, localizator, navigator și ceas false; pentru ML: `FakeMlServerHost`, `FakeMlClient`, `FakeMlServerLauncher` (cu `FakeMlServerProcess`) |
 
@@ -208,7 +238,17 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | După câte minute fără activitate se oprește serverul ML | `Ml:IdleShutdownMinutes` în `appsettings.json` (1–120) |
 | Unde este căutat serverul ML (folderul cu `.venv`) | `Ml:ServerDirectory` în `appsettings.json`; relativ la executabil |
 | Cât poate dura pornirea serverului ML | `Ml:StartupTimeoutSeconds` (5–300) |
-| Unde stau imaginile și modelele pe disc | `Storage:DataRoot` în `appsettings.json` |
+| Unde stau imaginile și modelele pe disc | `Storage:DataRoot` în `appsettings.json`; așezarea fișierelor unui proiect: `ProjectPaths` din `Licenta.Core/Storage/ProjectStore.cs` |
+| Ce rădăcină de date este acceptată la pornire | `Licenta.Core/Storage/DataRootGuard.cs` |
+| O limită a importului (mărimea fișierului, pixeli, lungimi de nume, procentul de test, numărul de tipuri de defecte) | `DatasetRules` din `Licenta.Core/Dataset/DatasetModels.cs` **și** constrângerile / verificările din `db/migrations/` (migrare nouă); trebuie să rămână identice; întâi `docs/dataset.md` |
+| Ce formate de imagine sunt acceptate | `ImageFormat` și `ImageProcessor.ToFormat`, `ProjectPaths.Extension`, constrângerea `CK_Images_Format` (migrare nouă), lista din `Services/FilePicker.cs` și din `DatasetService.ImageExtensions` |
+| Cum se face copia de lucru 512×512 (ROI, orientare, completare) | `Licenta.Core/Dataset/ImageProcessor.cs` |
+| Cum se împart imaginile între antrenare și test, ce înseamnă „aproape-duplicat” | `Licenta.Core/Dataset/SplitPlanner.cs` (`NearDuplicateBits`, `MaxGroupSize`) și `PerceptualHash`; întâi `docs/dataset.md` |
+| Ce face importul pas cu pas, ce se întâmplă la o eroare | `DatasetService.ImportAsync` și `ImportOneAsync` |
+| Unealta Brush: cum se desenează, anulare / refacere | Logica: `Licenta.Core/Dataset/MaskDocument.cs`. Mouse, zoom, culori: `Licenta/Views/MaskCanvas.cs` |
+| Ce face pagina Projects / Dataset | `Licenta.Core/ViewModels/ProjectsViewModel.cs` / `DatasetViewModel.cs`; aspectul în `Licenta/Views/ProjectsPage.xaml` / `DatasetPage.xaml` |
+| O procedură a proiectelor sau a datasetului | `docs/dataset.md`, apoi o migrare nouă în `db/migrations/`, `Data/IDatasetRepository.cs` și `Data/SqlAuthRepository.Dataset.cs`, lista `AllProcedures` din `Integration/UserAdminHardeningIntegrationTests.cs` |
+| Camera (ce dispozitiv, cum se citește) | `Licenta/Services/OpenCvCameraService.cs`; ce face aplicația cu un cadru: `DatasetService.ImportFrameAsync` |
 | Când pornește, când se oprește și când este repornit serverul ML | `Licenta.Core/Ml/MlServerHost.cs`; limita de căderi: `MaxFailuresInWindow`, `FailureWindow` |
 | Cum este pornit procesul Python (argumente, variabile de mediu, token) | `Licenta.Core/Ml/ProcessMlServerLauncher.cs` și `ml/licenta_ml/server/config.py`; întâi `docs/api.md` |
 | Un endpoint nou al serverului ML | `docs/api.md`, apoi `ml/licenta_ml/server/app.py` și `schemas.py`, apoi `Ml/MlContracts.cs` (tipul și `MlJsonContext`) și `Ml/MlClient.cs` |
@@ -243,7 +283,7 @@ Orientativ, ca fișierele noi să ajungă de la început la locul lor; detaliile
 
 | Zonă | Loc planificat | Pas |
 |---|---|---|
-| Evaluarea datasetului | `ml/licenta_ml/dataset_quality/` | 5 |
+| Evaluarea datasetului | `ml/licenta_ml/dataset_quality/`; pagina Dataset primește raportul | 5 |
 | Modele și antrenare | `ml/licenta_ml/models/`, `ml/licenta_ml/training/` | 6 |
 | Inferență | `ml/licenta_ml/inference/` | 7 |
 | Re-antrenare, Champion / Challenger | `ml/licenta_ml/retraining/` | 8 |

@@ -36,8 +36,9 @@ Decizii care se aplică la toți pașii:
   evidența; aplicația refuză să pornească dacă versiunea bazei de date nu se potrivește.
 - **Imaginile și modelele stau pe disc, metadatele în SQL.** Rădăcina datelor este
   configurabilă, cu un folder per proiect. Datele sunt ale unui singur cont Windows, deci
-  valoarea implicită este `%LOCALAPPDATA%\Licenta\data` (decis pe 2026-11-30; până la Pasul 4
-  codul are încă `%ProgramData%\Licenta\data`, în care nu se scrie nimic).
+  valoarea implicită este `%LOCALAPPDATA%\Licenta\data` (decis pe 2026-11-30, aplicat la
+  Pasul 4). Baza de date păstrează chei, nu căi; calea se construiește în aplicație
+  (`docs/dataset.md`).
 - **Aplicația vorbește cu serverul Python prin HTTP pe `127.0.0.1`**, pe un port ales de
   server la fiecare pornire, cu token trimis procesului prin variabilă de mediu, nu prin linia
   de comandă.
@@ -347,6 +348,32 @@ Se măsoară și se notează în `memory.md`: RAM și VRAM în fiecare stare (do
 
 Risc cunoscut, de discutat cu utilizatorul la acest pas: un defect foarte mic pe o poză mare
 poate dispărea la 512×512. Soluții posibile: ROI sau împărțirea imaginii în bucăți.
+
+**Cum s-a făcut** (precizări și abateri față de lista de mai sus, stabilite la execuție;
+contractul complet este în `docs/dataset.md`):
+
+- `Images` nu ține o cale relativă, ci `FileKey` (GUID) și `Format`; calea se construiește în
+  aplicație din chei. O cale păstrată în bază ar putea fi scrisă de alt client și urmată apoi
+  pe alt calculator.
+- Prelucrarea imaginilor (decodare, copia 512×512, măști PNG) se face cu **SkiaSharp**, în
+  `Licenta.Core`, ca să poată fi testată și pe Linux. ImageSharp, prima alegere, cere de la
+  versiunea 3.2 o cheie de licență la build-ul de release. OpenCvSharp4 este folosit doar
+  pentru cameră, în proiectul WPF.
+- Masca se desenează și se păstrează la 512×512, peste copia de lucru (aceeași geometrie pe
+  care o văd modelele).
+- ROI-ul se dă în procente din imagine, din formularul proiectului, și poate fi schimbat doar
+  cât timp proiectul nu are imagini: copiile de lucru și măștile existente ar deveni altfel
+  nepotrivite.
+- Procentul de test se alege la crearea proiectului (5–50, implicit 20) și nu se mai schimbă.
+- Partea (antrenare / test) o decide aplicația la import, pe etichetă, din hash-ul fișierului;
+  baza de date impune ce nu are voie să se întâmple: `Split` nu se modifică niciodată, un
+  grup de aproape-duplicate are o singură parte, o imagine din feedback nu poate fi în test.
+- „Aproape identice” înseamnă amprente (dHash, 64 de biți) la cel mult 5 biți distanță; un
+  grup are cel mult 8 imagini (motivul este în `docs/dataset.md`).
+- Tipurile de defecte nu se șterg, doar se dezactivează (valoarea lor apare în măști); cel
+  mult 32 pe proiect. Un proiect arhivat nu mai poate fi modificat până la restaurare.
+- Rădăcina de date: pe lângă proprietar, se verifică și că nicio regulă de acces nu dă altui
+  cont dreptul de a o modifica.
 
 **Teste.** Împărțirea antrenare / test este deterministă și stratificată; aproape-duplicatele
 rămân împreună; salvarea și reîncărcarea unei măști dă aceeași mască; fișiere invalide sunt

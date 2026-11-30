@@ -1,7 +1,8 @@
 # db
 
 SQL Server scripts for Licenta: schema, stored procedures and permissions. The design and the
-exact contract (tables, procedures, result columns, status codes) are in `docs/auth.md`.
+exact contract (tables, procedures, result columns, status codes) are in `docs/auth.md`
+(accounts and sessions) and `docs/dataset.md` (projects and dataset).
 
 | Path | Purpose |
 |---|---|
