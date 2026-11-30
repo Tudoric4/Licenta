@@ -44,7 +44,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAuthRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IUserAdminRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IPreferencesRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
-        services.TryAddSingleton<IDatasetRepository>(static sp => (IDatasetRepository)(object)sp.GetRequiredService<SqlAuthRepository>()); // TEMP-MERGE
+        services.TryAddSingleton<IDatasetRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IPasswordHasher, BCryptPasswordHasher>();
 
         services.TryAddSingleton<SessionContext>();
