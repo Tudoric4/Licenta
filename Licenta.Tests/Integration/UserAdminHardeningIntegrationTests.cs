@@ -55,6 +55,11 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         "app.usp_Images_Delete",
         "app.usp_Annotations_Save",
         "app.usp_Annotations_Delete",
+        "app.usp_Projects_SetThresholds",
+        "app.usp_DatasetEvaluations_GetStamp",
+        "app.usp_DatasetEvaluations_Save",
+        "app.usp_DatasetEvaluations_List",
+        "app.usp_DatasetEvaluations_Get",
     };
 
     // ----- Lock order -----
@@ -302,6 +307,9 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
 
             // Migration 003: the Admin's token, ids that do not exist (a create gets a unique name).
             _ when DatasetTestKit.Procedures.Contains(procedure) => DatasetTestKit.WellFormedParameters(procedure, token),
+
+            // Migration 004, likewise.
+            _ when EvaluationTestKit.Procedures.Contains(procedure) => EvaluationTestKit.WellFormedParameters(procedure, token),
             _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
         };
     }

@@ -61,7 +61,8 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
     /// <summary>Low-privilege connection string (member of licenta_app only).</summary>
     public string AppConnectionString { get; }
 
-    public static async Task<SqlTestDatabase> CreateAsync(int? workFactor = null)
+    /// <param name="upToMigration">Applies only the migrations up to this number (an older schema, to test an upgrade).</param>
+    public static async Task<SqlTestDatabase> CreateAsync(int? workFactor = null, int? upToMigration = null)
     {
         var serverConnectionString = Environment.GetEnvironmentVariable(SqlFactAttribute.EnvironmentVariable)
             ?? throw new InvalidOperationException($"{SqlFactAttribute.EnvironmentVariable} is not set.");
@@ -91,7 +92,7 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
 
         try
         {
-            await database.ApplyMigrationsAsync();
+            await database.ApplyMigrationsAsync(upToMigration ?? int.MaxValue);
             await ExecuteAsync(serverConnectionString, $"CREATE LOGIN [{loginName}] WITH PASSWORD = N'{password}', CHECK_POLICY = ON, DEFAULT_DATABASE = [{databaseName}];");
             await database.ExecuteAsAdminAsync(
                 $"CREATE USER [{loginName}] FOR LOGIN [{loginName}]; ALTER ROLE licenta_app ADD MEMBER [{loginName}];");
@@ -396,10 +397,37 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
 
     private static SqlParameter UserIdParameter(int userId) => new("@UserId", System.Data.SqlDbType.Int) { Value = userId };
 
-    private async Task ApplyMigrationsAsync()
+    /// <summary>
+    /// Applies one migration on its own, in its own transaction, as db/setup.ps1 does for a
+    /// database that is one version behind.
+    /// </summary>
+    public async Task ApplyMigrationAsync(int number)
+    {
+        var path = Directory.GetFiles(MigrationsDirectory, "*.sql").Single(p => MigrationNumber(Path.GetFileName(p)) == number);
+        var connection = new SqlConnection(AdminDatabaseConnectionString);
+        await using (connection.ConfigureAwait(false))
+        {
+            await connection.OpenAsync();
+            var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await using (transaction.ConfigureAwait(false))
+            {
+                var script = await File.ReadAllTextAsync(path);
+                foreach (var batch in GoSeparator().Split(script).Where(b => !string.IsNullOrWhiteSpace(b)))
+                {
+                    using var command = new SqlCommand(batch, connection, transaction) { CommandTimeout = 120 };
+                    await command.ExecuteNonQueryAsync();
+                }
+
+                await transaction.CommitAsync();
+            }
+        }
+    }
+
+    private async Task ApplyMigrationsAsync(int upToMigration)
     {
         var migrations = Directory.GetFiles(MigrationsDirectory, "*.sql")
             .Select(path => (Path: path, Number: MigrationNumber(Path.GetFileName(path))))
+            .Where(m => m.Number <= upToMigration)
             .OrderBy(m => m.Number)
             .ToList();
         Assert.NotEmpty(migrations);

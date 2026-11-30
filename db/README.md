@@ -2,11 +2,12 @@
 
 SQL Server scripts for Licenta: schema, stored procedures and permissions. The design and the
 exact contract (tables, procedures, result columns, status codes) are in `docs/auth.md`
-(accounts and sessions) and `docs/dataset.md` (projects and dataset).
+(accounts and sessions), `docs/dataset.md` (projects and dataset) and `docs/evaluare-dataset.md`
+(dataset evaluation).
 
 | Path | Purpose |
 |---|---|
-| `migrations/NNN_name.sql` | Schema migrations, applied in order. `001_auth.sql`: users, sessions, login throttling, audit. `002_users_admin.sql`: user administration (list, enable/disable, password reset, unlock) and per-user preferences. `003_projects_dataset.sql`: projects, defect types, images and annotations (contract in `docs/dataset.md`). |
+| `migrations/NNN_name.sql` | Schema migrations, applied in order. `001_auth.sql`: users, sessions, login throttling, audit. `002_users_admin.sql`: user administration (list, enable/disable, password reset, unlock) and per-user preferences. `003_projects_dataset.sql`: projects, defect types, images and annotations (contract in `docs/dataset.md`). `004_dataset_evaluation.sql`: per-project quality thresholds, the dataset stamp and the stored dataset evaluations (contract in `docs/evaluare-dataset.md`). |
 | `setup.ps1` | Creates the database and applies pending migrations. |
 | `tools/unlock-user.sql` | Manual script for a DBA: clears the login pause of one username. |
 

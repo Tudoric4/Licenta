@@ -72,6 +72,9 @@ internal sealed partial class SqlAuthRepository : IDatasetRepository
                 var defectCount = reader.GetOrdinal("DefectCount");
                 var testCount = reader.GetOrdinal("TestCount");
                 var annotatedCount = reader.GetOrdinal("AnnotatedCount");
+                var minOkImages = reader.GetOrdinal("MinOkImages");
+                var minImagesPerDefectType = reader.GetOrdinal("MinImagesPerDefectType");
+                var targetAccuracyPermille = reader.GetOrdinal("TargetAccuracyPermille");
 
                 var projects = new List<ProjectInfo>();
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -93,7 +96,13 @@ internal sealed partial class SqlAuthRepository : IDatasetRepository
                         ValidTestPercent(reader.GetByte(testPercent)),
                         ReadRoi(reader, roiX, roiY, roiWidth, roiHeight),
                         Utc(reader.GetDateTime(createdAt)),
-                        counts));
+                        counts)
+                    {
+                        Thresholds = ValidThresholds(new QualityThresholds(
+                            reader.GetInt32(minOkImages),
+                            reader.GetInt32(minImagesPerDefectType),
+                            reader.GetInt16(targetAccuracyPermille))),
+                    });
                 }
 
                 return new ProjectListRecord(status, projects);
@@ -558,6 +567,9 @@ internal sealed partial class SqlAuthRepository : IDatasetRepository
 
     private static int ValidTestPercent(byte value) =>
         DatasetRules.IsValidTestPercent(value) ? value : throw new InvalidDataException("TestPercent is out of range.");
+
+    private static QualityThresholds ValidThresholds(QualityThresholds value) =>
+        DatasetRules.IsValid(value) ? value : throw new InvalidDataException("The quality thresholds are out of range.");
 
     private static byte ValidClassIndex(byte value) =>
         value >= 1 ? value : throw new InvalidDataException("ClassIndex is out of range.");
