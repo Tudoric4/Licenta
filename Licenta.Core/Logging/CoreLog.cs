@@ -224,4 +224,41 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 5035, Level = LogLevel.Warning, Message = "The dataset evaluation failed ({Kind}).")]
     public static partial void EvaluationFailed(this ILogger logger, MlErrorKind kind, Exception exception);
+
+    // Training (docs/antrenare.md). Ids, counts, codes and the hashes of model files only.
+    [LoggerMessage(EventId = 5040, Level = LogLevel.Information, Message = "Training run {TrainingRunId} of project {ProjectId} started by user {ActorUserId} (seed {Seed}, miss rate {MissRatePermille} per mille, {Images} images).")]
+    public static partial void TrainingStarted(this ILogger logger, long trainingRunId, int projectId, int actorUserId, int seed, int missRatePermille, int images);
+
+    [LoggerMessage(EventId = 5041, Level = LogLevel.Information, Message = "Training run {TrainingRunId} of project {ProjectId} produced model {ModelId} version {Version} ({State}): {TruePositives} TP, {FalseNegatives} FN, {FalsePositives} FP, {TrueNegatives} TN.")]
+    public static partial void TrainingCompleted(this ILogger logger, long trainingRunId, int projectId, long modelId, int version, Licenta.Core.Training.ModelState state, int truePositives, int falseNegatives, int falsePositives, int trueNegatives);
+
+    [LoggerMessage(EventId = 5042, Level = LogLevel.Warning, Message = "Training run {TrainingRunId} of project {ProjectId} ended as {State} (code {ErrorCode}).")]
+    public static partial void TrainingEnded(this ILogger logger, long trainingRunId, int projectId, string state, string? errorCode);
+
+    [LoggerMessage(EventId = 5043, Level = LogLevel.Warning, Message = "Training of project {ProjectId} did not start: {Reason}.")]
+    public static partial void TrainingNotStarted(this ILogger logger, int projectId, string reason);
+
+    [LoggerMessage(EventId = 5044, Level = LogLevel.Warning, Message = "The result of training run {TrainingRunId} was rejected: {Reason}.")]
+    public static partial void TrainingResultRejected(this ILogger logger, long trainingRunId, string reason);
+
+    [LoggerMessage(EventId = 5045, Level = LogLevel.Warning, Message = "Model file {FileName} of training run {TrainingRunId} differs from the report (report {ReportSha256}, {ReportSize} bytes; disk {DiskSha256}, {DiskSize} bytes).")]
+    public static partial void TrainingFileMismatch(this ILogger logger, long trainingRunId, string fileName, string reportSha256, long reportSize, string diskSha256, long diskSize);
+
+    [LoggerMessage(EventId = 5046, Level = LogLevel.Warning, Message = "Training run {TrainingRunId} could not be closed in the database ({Reason}); it is shown as interrupted until the next start.")]
+    public static partial void TrainingRunNotClosed(this ILogger logger, long trainingRunId, string reason, Exception? exception);
+
+    [LoggerMessage(EventId = 5047, Level = LogLevel.Warning, Message = "The folder of model {ModelKey} could not be deleted; it only takes up space.")]
+    public static partial void ModelFolderNotDeleted(this ILogger logger, Guid modelKey, Exception exception);
+
+    [LoggerMessage(EventId = 5048, Level = LogLevel.Error, Message = "Recording training run {TrainingRunId} failed with an unknown outcome; its files are kept.")]
+    public static partial void TrainingCompleteUnknown(this ILogger logger, long trainingRunId, Exception exception);
+
+    [LoggerMessage(EventId = 5049, Level = LogLevel.Warning, Message = "The stored report of model {ModelId} is not a valid report.")]
+    public static partial void TrainingStoredReportInvalid(this ILogger logger, long modelId);
+
+    [LoggerMessage(EventId = 5050, Level = LogLevel.Information, Message = "Model {ModelId} of project {ProjectId} made champion by user {ActorUserId}.")]
+    public static partial void ModelMadeChampion(this ILogger logger, long modelId, int projectId, int actorUserId);
+
+    [LoggerMessage(EventId = 5051, Level = LogLevel.Warning, Message = "The training failed ({Kind}).")]
+    public static partial void TrainingFailed(this ILogger logger, MlErrorKind kind, Exception exception);
 }

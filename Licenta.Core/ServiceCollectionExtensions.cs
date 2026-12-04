@@ -6,6 +6,7 @@ using Licenta.Core.Evaluation;
 using Licenta.Core.Ml;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
+using Licenta.Core.Training;
 using Licenta.Core.Ui;
 using Licenta.Core.Users;
 using Licenta.Core.ViewModels;
@@ -61,12 +62,12 @@ public static class ServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers projects, dataset and the files below the data root, as singletons. Nothing is
+    /// Registers projects, dataset, the files below the data root and training, as singletons. Nothing is
     /// touched on disk here: the data root is created and checked when
     /// <see cref="IDataRootGuard.EnsureReady"/> is first called, which the application does at
     /// start-up. The caller must configure <see cref="StorageOptions"/>, register logging and call
-    /// <see cref="AddLicentaCore"/> and <see cref="AddLicentaMl"/> (the dataset evaluation runs on
-    /// the ML server).
+    /// <see cref="AddLicentaCore"/> and <see cref="AddLicentaMl"/> (the dataset evaluation and the
+    /// training run on the ML server).
     /// </summary>
     public static IServiceCollection AddLicentaDataset(this IServiceCollection services)
     {
@@ -81,6 +82,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IProjectService, ProjectService>();
         services.TryAddSingleton<IDatasetService, DatasetService>();
         services.TryAddSingleton<IDatasetEvaluationService, DatasetEvaluationService>();
+        services.TryAddSingleton<ITrainingService, TrainingService>();
 
         return services;
     }

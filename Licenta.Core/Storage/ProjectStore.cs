@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Security.Cryptography;
 using Licenta.Core.Dataset;
 
 namespace Licenta.Core.Storage;
@@ -34,6 +36,53 @@ internal static class ProjectPaths
 
     public static string Mask(Guid storageKey, Guid maskKey) => $"projects/{storageKey:N}/masks/{maskKey:N}.png";
 
+    /// <summary>The four files of a trained model, with fixed names (docs/antrenare.md, "Fișierele unui model").</summary>
+    public const string PatchcoreFile = "patchcore.safetensors";
+    public const string SegformerFile = "segformer.safetensors";
+    public const string UnetppFile = "unetpp.safetensors";
+    public const string MetaFile = "meta.json";
+
+    /// <summary>Largest size of one model file: 2 GiB (the same limit as the job and the database).</summary>
+    public const long MaxModelFileBytes = 2L * 1024 * 1024 * 1024;
+
+    public static IReadOnlyList<string> ModelFiles { get; } = [PatchcoreFile, SegformerFile, UnetppFile, MetaFile];
+
+    /// <summary>The output folder of a training run, and the folder of the model it produces.</summary>
+    public static string ModelFolder(Guid storageKey, Guid modelKey) => $"projects/{storageKey:N}/models/{modelKey:N}";
+
+    public static string ModelFile(Guid storageKey, Guid modelKey, string fileName) =>
+        ModelFiles.Contains(fileName, StringComparer.Ordinal)
+            ? ModelFolder(storageKey, modelKey) + "/" + fileName
+            : throw new ArgumentOutOfRangeException(nameof(fileName), fileName, "Not a model file.");
+
+    /// <summary>
+    /// True for what may be found in a model folder and deleted with it: the four model files and
+    /// the temporary files the ML server writes before renaming them (names ending in ".tmp").
+    /// </summary>
+    public static bool IsModelFolderEntry(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (ModelFiles.Contains(name, StringComparer.Ordinal))
+        {
+            return true;
+        }
+
+        if (name.Length is <= 4 or > 200 || !name.EndsWith(".tmp", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (var c in name)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public static string Extension(ImageFormat format) => format switch
     {
         ImageFormat.Jpeg => "jpg",
@@ -43,6 +92,9 @@ internal static class ProjectPaths
         _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unknown image format."),
     };
 }
+
+/// <summary>SHA-256 (32 bytes) and size in bytes of a stored file.</summary>
+internal sealed record FileDigest(byte[] Sha256, long Size);
 
 /// <summary>
 /// Reads and writes whole files below the data root. Every failure is a
@@ -61,6 +113,20 @@ internal interface IProjectStore
 
     /// <summary>Deletes the file if it exists.</summary>
     void Delete(string relativePath);
+
+    /// <summary>
+    /// SHA-256 and size of a file, read in pieces (never whole in memory); refused when it is
+    /// larger than <paramref name="maxBytes"/>. Long for large files: call it off the UI thread.
+    /// </summary>
+    Task<FileDigest> HashAsync(string relativePath, long maxBytes, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes the folder of a model (or of a training run that produced none): the four model
+    /// files and leftover temporary files, then the folder. Nothing else is touched: a folder that
+    /// is a link is refused, and anything unexpected inside keeps the folder in place (a
+    /// <see cref="StorageException"/> says so). Nothing to do when the folder does not exist.
+    /// </summary>
+    void DeleteModelFolder(Guid storageKey, Guid modelKey);
 }
 
 internal sealed class ProjectStore : IProjectStore
@@ -145,6 +211,94 @@ internal sealed class ProjectStore : IProjectStore
         catch (Exception ex) when (IsFileFailure(ex))
         {
             throw new StorageException("A stored file could not be deleted.", ex);
+        }
+    }
+
+    public async Task<FileDigest> HashAsync(string relativePath, long maxBytes, CancellationToken cancellationToken)
+    {
+        const int ChunkSize = 1 << 20;
+        try
+        {
+            var stream = SafeFile.OpenRead(Root(), relativePath);
+            await using (stream.ConfigureAwait(false))
+            {
+                if (stream.Length > maxBytes)
+                {
+                    throw new StorageException("A stored file is larger than expected.");
+                }
+
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
+                try
+                {
+                    long total = 0;
+                    int read;
+                    while ((read = await stream.ReadAsync(buffer.AsMemory(0, ChunkSize), cancellationToken).ConfigureAwait(false)) > 0)
+                    {
+                        // The file may grow while it is read: the limit holds for what was really read.
+                        total += read;
+                        if (total > maxBytes)
+                        {
+                            throw new StorageException("A stored file is larger than expected.");
+                        }
+
+                        hash.AppendData(buffer, 0, read);
+                    }
+
+                    return new FileDigest(hash.GetHashAndReset(), total);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+            }
+        }
+        catch (Exception ex) when (IsFileFailure(ex))
+        {
+            throw new StorageException("A stored file could not be read.", ex);
+        }
+    }
+
+    public void DeleteModelFolder(Guid storageKey, Guid modelKey)
+    {
+        try
+        {
+            // Every folder above it is checked for being a real folder; the folder itself just below.
+            var full = SafeFile.Resolve(Root(), ProjectPaths.ModelFolder(storageKey, modelKey));
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(full);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return;
+            }
+
+            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
+            {
+                throw new UnsafePathException("A model folder is a link or not a folder.");
+            }
+
+            foreach (var entry in Directory.EnumerateFileSystemEntries(full))
+            {
+                var name = Path.GetFileName(entry);
+                if (!ProjectPaths.IsModelFolderEntry(name) || (File.GetAttributes(entry) & FileAttributes.Directory) != 0)
+                {
+                    // Not something the training writes: left alone, and so is the folder.
+                    continue;
+                }
+
+                // A file link is deleted as a link, never what it points to.
+                File.Delete(entry);
+            }
+
+            // Not recursive: fails while anything unexpected is left inside.
+            Directory.Delete(full, recursive: false);
+        }
+        catch (Exception ex) when (IsFileFailure(ex))
+        {
+            throw new StorageException("A model folder could not be deleted.", ex);
         }
     }
 

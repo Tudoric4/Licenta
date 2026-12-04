@@ -4,11 +4,257 @@
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
-      Title="{loc:Loc Nav_Training}">
-    <StackPanel Margin="32,16,32,24">
-        <TextBlock Text="{loc:Loc Nav_Training}" Style="{StaticResource PageTitleStyle}" />
-        <TextBlock Text="{loc:Loc Training_Description}" Style="{StaticResource PageDescriptionStyle}" />
-        <views:MessageBar Severity="Informational"
-                    Message="{loc:Loc Page_NotAvailableYet}" />
-    </StackPanel>
+      Title="{loc:Loc Nav_Training}"
+      ScrollViewer.CanContentScroll="False">
+    <Page.Resources>
+        <!-- The entries of these lists are data records; this gives each the name a screen reader should say. -->
+        <Style x:Key="NamedComboBoxItem" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name, Mode=OneWay}" />
+        </Style>
+        <Style x:Key="NamedModelItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title, Mode=OneWay}" />
+        </Style>
+        <Style x:Key="NamedRunItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding StateText, Mode=OneWay}" />
+        </Style>
+        <Style x:Key="SecondaryText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Style.Triggers>
+                <!-- A line that does not apply to the entry takes no room. -->
+                <Trigger Property="Text" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Page.Resources>
+    <Grid Margin="32,16,32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="320" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Row="0" Grid.ColumnSpan="3">
+            <TextBlock Text="{loc:Loc Nav_Training}" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock Text="{loc:Loc Training_Description}" Style="{StaticResource PageDescriptionStyle}" />
+            <TextBlock Text="{loc:Loc Training_Explanation}" TextWrapping="Wrap" Margin="0,0,0,8"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- Project, settings and the run itself -->
+        <WrapPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,0,0,8">
+            <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{loc:Loc Training_Project}" Margin="0,0,0,4" />
+                <ComboBox x:Name="ProjectInput" Width="240" ItemsSource="{Binding Projects}" DisplayMemberPath="Name"
+                          TextSearch.TextPath="Name" ItemContainerStyle="{StaticResource NamedComboBoxItem}"
+                          IsEnabled="{Binding CanSelectProject, Mode=OneWay}"
+                          SelectedItem="{Binding SelectedProject, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{loc:Loc Training_Seed}" Margin="0,0,0,4" />
+                <ui:TextBox x:Name="SeedInput" Width="130" MaxLength="10" HorizontalAlignment="Left"
+                            ToolTip="{loc:Loc Training_Seed_Help}"
+                            IsEnabled="{Binding IsTraining, Converter={StaticResource InverseBoolean}}"
+                            Text="{Binding Seed, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
+            </StackPanel>
+            <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{loc:Loc Training_MissRate}" Margin="0,0,0,4" />
+                <ui:TextBox x:Name="MissRateInput" Width="100" MaxLength="5" HorizontalAlignment="Left"
+                            ToolTip="{loc:Loc Training_MissRate_Help}"
+                            IsEnabled="{Binding IsTraining, Converter={StaticResource InverseBoolean}}"
+                            Text="{Binding MaxMissRatePercent, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
+            </StackPanel>
+            <ui:Button x:Name="StartTrainingButton" Content="{loc:Loc Training_Start}" Appearance="Primary"
+                       Icon="{ui:SymbolIcon BrainCircuit24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding StartTrainingCommand}" />
+            <ui:Button x:Name="CancelTrainingButton" Content="{loc:Loc Training_Cancel}"
+                       Icon="{ui:SymbolIcon Stop24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding CancelTrainingCommand}"
+                       Visibility="{Binding IsTraining, Converter={StaticResource BooleanToVisibility}}" />
+            <ui:Button x:Name="RefreshTrainingButton" Content="{loc:Loc Common_Refresh}"
+                       Icon="{ui:SymbolIcon ArrowClockwise24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding RefreshCommand}" />
+        </WrapPanel>
+
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="3">
+            <TextBlock x:Name="TrainingReadinessText" Text="{Binding ReadinessText, Mode=OneWay}" TextWrapping="Wrap"
+                       FontWeight="SemiBold" Margin="0,0,0,8" />
+            <views:MessageBar x:Name="TrainingMessageBar" Severity="Error" Margin="0,0,0,8"
+                        Message="{Binding ErrorMessage}" />
+            <views:MessageBar x:Name="TrainingInfoBar" Severity="Success" Margin="0,0,0,8"
+                        Message="{Binding InfoMessage}" />
+        </StackPanel>
+
+        <!-- Progress: the training has its own bar; everything else shows the indeterminate one -->
+        <StackPanel Grid.Row="3" Grid.ColumnSpan="3">
+            <StackPanel Margin="0,0,0,8" Visibility="{Binding IsTraining, Converter={StaticResource BooleanToVisibility}}">
+                <ProgressBar x:Name="TrainingProgressBar" Minimum="0" Maximum="1"
+                             AutomationProperties.Name="{loc:Loc Training_Progress_Name}"
+                             Value="{Binding TrainingProgressValue, Mode=OneWay}"
+                             IsIndeterminate="{Binding IsTrainingIndeterminate, Mode=OneWay}" />
+                <WrapPanel Margin="0,4,0,0">
+                    <TextBlock x:Name="TrainingStageText" Text="{Binding TrainingStageText, Mode=OneWay}" Margin="0,0,16,0" />
+                    <TextBlock x:Name="TrainingElapsedText" Text="{Binding ElapsedText, Mode=OneWay}"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </WrapPanel>
+            </StackPanel>
+            <ProgressBar IsIndeterminate="True" Margin="0,0,0,8">
+                <ProgressBar.Style>
+                    <Style TargetType="ProgressBar" BasedOn="{StaticResource {x:Type ProgressBar}}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsBusy}" Value="True" />
+                                    <Condition Binding="{Binding IsTraining}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ProgressBar.Style>
+            </ProgressBar>
+        </StackPanel>
+
+        <!-- Models of the project -->
+        <Grid Grid.Row="4" Grid.Column="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Text="{loc:Loc Training_Models_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+            <TextBlock x:Name="NoModelsText" Grid.Row="1" Text="{loc:Loc Training_Models_None}" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Visibility="{Binding HasModels, Converter={StaticResource InverseBooleanToVisibility}}" />
+            <ListBox x:Name="ModelsList" Grid.Row="2" ItemsSource="{Binding Models}" AutomationProperties.Name="{loc:Loc Training_Models_Name}"
+                     SelectedItem="{Binding SelectedModel, Mode=TwoWay}" SelectionMode="Single"
+                     ItemContainerStyle="{StaticResource NamedModelItem}"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,4">
+                            <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding CreatedText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="{Binding AccuracyText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="{Binding DatasetChangedText, Mode=OneWay}" Style="{StaticResource SecondaryText}"
+                                       Visibility="{Binding IsDatasetChanged, Converter={StaticResource BooleanToVisibility}}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+
+        <!-- The selected model: numbers on the fixed test set, per defect type, and from validation -->
+        <ScrollViewer x:Name="ModelDetailScroll" Grid.Row="4" Grid.Column="1" Margin="16,0,0,0" Padding="0,0,12,0"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <TextBlock Text="{loc:Loc Training_Detail_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+                <TextBlock x:Name="NoModelDetailText" Text="{loc:Loc Training_Detail_None}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Visibility="{Binding HasModelDetail, Converter={StaticResource InverseBooleanToVisibility}}" />
+                <StackPanel Visibility="{Binding HasModelDetail, Converter={StaticResource BooleanToVisibility}}">
+                    <TextBlock x:Name="ModelTitleText" Text="{Binding ModelTitleText, Mode=OneWay}" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock x:Name="ModelCreatedText" Text="{Binding ModelCreatedText, Mode=OneWay}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="ModelDatasetChangedText" Text="{Binding ModelDatasetChangedText, Mode=OneWay}" Style="{StaticResource SecondaryText}"
+                               FontSize="14" TextWrapping="Wrap" TextTrimming="None" Margin="0,4,0,0" Foreground="#FFC98A00" />
+                    <ui:Button x:Name="MakeChampionButton" Content="{loc:Loc Training_MakeChampion}" Appearance="Primary"
+                               Icon="{ui:SymbolIcon Trophy24}" Margin="0,8,0,0" Command="{Binding MakeChampionCommand}" />
+
+                    <TextBlock Text="{loc:Loc Training_Test_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,4" />
+                    <TextBlock x:Name="ModelTestImagesText" Text="{Binding ModelTestImagesText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                    <TextBlock x:Name="ModelAccuracyText" Text="{Binding ModelAccuracyText, Mode=OneWay}" TextWrapping="Wrap"
+                               FontWeight="SemiBold" Margin="0,2" />
+                    <TextBlock x:Name="ModelMissedText" Text="{Binding ModelMissedText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                    <TextBlock x:Name="ModelFalseRejectsText" Text="{Binding ModelFalseRejectsText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                    <TextBlock x:Name="ModelAurocText" Text="{Binding ModelAurocText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                    <Border x:Name="ModelTargetBanner" BorderThickness="4,0,0,0" Padding="10,6" Margin="0,8,0,0" CornerRadius="2"
+                            Background="{DynamicResource ControlFillColorDefaultBrush}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="#FFC98A00" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsTargetMet}" Value="True">
+                                        <Setter Property="BorderBrush" Value="#FF0F7B0F" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock x:Name="ModelTargetText" Text="{Binding ModelTargetText, Mode=OneWay}" TextWrapping="Wrap" />
+                    </Border>
+
+                    <StackPanel Visibility="{Binding HasReport, Converter={StaticResource BooleanToVisibility}}">
+                        <TextBlock Text="{loc:Loc Training_DefectTypes_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,4" />
+                        <ItemsControl x:Name="DefectTypeLinesList" ItemsSource="{Binding DefectTypeLines}" IsTabStop="False"
+                                      AutomationProperties.Name="{loc:Loc Training_DefectTypes_Name}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="{loc:Loc Training_Validation_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,16,0,4" />
+                        <ItemsControl x:Name="ValidationLinesList" ItemsSource="{Binding ValidationLines}" IsTabStop="False"
+                                      AutomationProperties.Name="{loc:Loc Training_Validation_Name}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="ModelThresholdText" Text="{Binding ModelThresholdText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                        <TextBlock Text="{loc:Loc Training_Validation_Note}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- History of the training runs -->
+        <Grid Grid.Row="4" Grid.Column="2" Margin="16,0,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Text="{loc:Loc Training_Runs_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+            <TextBlock x:Name="NoRunsText" Grid.Row="1" Text="{loc:Loc Training_Runs_None}" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Visibility="{Binding HasRuns, Converter={StaticResource InverseBooleanToVisibility}}" />
+            <ListBox x:Name="RunsList" Grid.Row="2" ItemsSource="{Binding Runs}" AutomationProperties.Name="{loc:Loc Training_Runs_Name}"
+                     SelectionMode="Single" ItemContainerStyle="{StaticResource NamedRunItem}"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,4">
+                            <TextBlock Text="{Binding StateText, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding StartedText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="{Binding SettingsText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="{Binding DurationText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="{Binding ModelText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="{Binding WarningsText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="{Binding ErrorText, Mode=OneWay}" Style="{StaticResource SecondaryText}"
+                                       TextWrapping="Wrap" TextTrimming="None" Foreground="#FFC42B1C" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+    </Grid>
 </Page>

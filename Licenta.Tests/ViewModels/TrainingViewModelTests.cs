@@ -1,0 +1,717 @@
+using Licenta.Core.Data;
+using Licenta.Core.Dataset;
+using Licenta.Core.Evaluation;
+using Licenta.Core.Ml;
+using Licenta.Core.Training;
+using Licenta.Core.Ui;
+using Licenta.Core.ViewModels;
+using Licenta.Tests.Dataset;
+using Licenta.Tests.Evaluation;
+using Licenta.Tests.Fakes;
+using Licenta.Tests.Training;
+
+namespace Licenta.Tests.ViewModels;
+
+public sealed class TrainingViewModelTests : IDisposable
+{
+    private readonly FakeProjectService _projects = new();
+    private readonly FakeDatasetEvaluationService _evaluation = new();
+    private readonly FakeTrainingService _training = new();
+    private readonly FakeDialogService _dialogs = new();
+    private readonly FakeMlServerHost _server = new();
+    private readonly FakeSessionGuard _guard = new();
+    private readonly FakeLocalizer _localizer = new();
+    private readonly ProjectSelection _selection = new();
+    private readonly ManualTimeProvider _time = new();
+    private readonly ViewScope _scope = new();
+    private readonly ListLoggerProvider _logs = new();
+    private readonly TrainingViewModel _vm;
+
+    public TrainingViewModelTests()
+    {
+        _vm = new TrainingViewModel(_projects, _evaluation, _training, _dialogs, _server, _guard, _selection, _time, _localizer, _scope, _logs.CreateLogger<TrainingViewModel>());
+    }
+
+    public void Dispose()
+    {
+        _vm.Dispose();
+        _scope.Dispose();
+        _logs.Dispose();
+    }
+
+    // ----- helpers -----
+
+    private void Gate(EvaluationVerdict? verdict, bool current = true) =>
+        _evaluation.ListResult = new EvaluationHistoryResult(DatasetStatus.Done, verdict is { } v ? [TrainingGateTests.Item(1, v, current)] : []);
+
+    private async Task OpenAsync(ProjectInfo? project = null, EvaluationVerdict? verdict = EvaluationVerdict.Green)
+    {
+        project ??= TestData.Project(1);
+        _projects.ListResult = new ProjectListResult(DatasetStatus.Done, [project]);
+        _projects.TypesResult = new DefectTypeListResult(DatasetStatus.Done, [TestData.Type(1, 1, "Scratch")]);
+        Gate(verdict);
+        await _vm.OnNavigatedToAsync();
+    }
+
+    private static TrainingModelSummary Model(long id, int version, ModelState state, int tp = 16, int fn = 0, int fp = 1, int tn = 59, bool current = true) =>
+        new(id, version, state, 100 + id, new DateTime(2026, 5, 1, 10, 0, 0, DateTimeKind.Utc), "Admin.User", TrainingMetrics.FromConfusion(tp, fn, fp, tn), 9990, "0.6.0", current);
+
+    private static TrainingRunSummary Run(long id, TrainingRunState state, string? error = null, int? version = null, EvaluationVerdict verdict = EvaluationVerdict.Green) =>
+        new(id, state, new DateTime(2026, 5, 1, 9, 0, 0, DateTimeKind.Utc), state == TrainingRunState.Running ? null : new DateTime(2026, 5, 1, 9, 30, 0, DateTimeKind.Utc), "Admin.User", verdict, verdict == EvaluationVerdict.Yellow ? 2 : 0, 1, 10, 240, 64, 60, 16, state == TrainingRunState.Running ? null : 1_834_200, error, version is null ? null : 500 + id, version);
+
+    private void Models(params TrainingModelSummary[] models)
+    {
+        _training.ModelsResult = new TrainingModelListResult(DatasetStatus.Done, models);
+        foreach (var model in models)
+        {
+            _training.Details[model.ModelId] = new TrainingModelDetailResult(DatasetStatus.Done, model, TrainingReportJson.TryParse(TrainingTestReports.ExampleJson));
+        }
+    }
+
+    private void Runs(params TrainingRunSummary[] runs) => _training.RunsResult = new TrainingRunListResult(DatasetStatus.Done, runs);
+
+    private static async Task Within(Task task) => await task.WaitAsync(TimeSpan.FromSeconds(30));
+
+    private async Task SettledAsync()
+    {
+        for (var i = 0; i < 10_000 && _vm.IsBusy; i++)
+        {
+            await Task.Yield();
+        }
+
+        Assert.False(_vm.IsBusy);
+    }
+
+    private static List<string?> Changes(System.ComponentModel.INotifyPropertyChanged source)
+    {
+        var names = new List<string?>();
+        source.PropertyChanged += (_, e) => names.Add(e.PropertyName);
+        return names;
+    }
+
+    /// <summary>Starts a training that waits at the gate of the fake until the test lets it finish.</summary>
+    private async Task<Task> StartHeldAsync()
+    {
+        _training.TrainGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = _vm.StartTrainingCommand.ExecuteAsync(null);
+        await Within(_training.TrainStarted.Task);
+        return running;
+    }
+
+    // ===== opening the page =====
+
+    [Fact]
+    public async Task Opening_the_page_pre_starts_the_server_every_time_and_never_acquires_it()
+    {
+        await OpenAsync();
+        await _vm.OnNavigatedToAsync();
+
+        Assert.Equal(2, _server.PrestartCalls);
+        Assert.Equal(0, _server.AcquireCalls);
+        Assert.Equal(AppPage.Training, _vm.Page);
+    }
+
+    [Fact]
+    public void Constructing_the_page_does_nothing_to_the_server()
+    {
+        Assert.Equal(0, _server.PrestartCalls);
+        Assert.Equal(0, _server.AcquireCalls);
+    }
+
+    [Fact]
+    public async Task Opening_the_page_loads_the_gate_the_models_and_the_runs_of_the_remembered_project()
+    {
+        var first = TestData.Project(1);
+        var second = TestData.Project(2);
+        _selection.ProjectId = 2;
+        _projects.ListResult = new ProjectListResult(DatasetStatus.Done, [first, second]);
+        Gate(EvaluationVerdict.Green);
+        Models(Model(9, 2, ModelState.Challenger), Model(8, 1, ModelState.Champion));
+        Runs(Run(3, TrainingRunState.Succeeded, version: 2));
+
+        await _vm.OnNavigatedToAsync();
+
+        Assert.Same(second, _vm.SelectedProject);
+        Assert.True(_projects.LastIncludeArchived);
+        Assert.Equal([2], _evaluation.ListedProjects);
+        Assert.Equal(TrainingReadiness.Ready, _vm.Readiness);
+        Assert.Equal(EvaluationTexts.Readiness(TrainingReadiness.Ready), _vm.ReadinessText);
+        Assert.Equal([9L, 8L], _vm.Models.Select(m => m.ModelId));
+        Assert.Single(_vm.Runs);
+
+        // The champion is shown first when nothing was chosen.
+        Assert.Equal(8, _vm.SelectedModel?.ModelId);
+        Assert.Equal([8L], _training.RequestedModels);
+        Assert.True(_vm.HasModelDetail);
+    }
+
+    [Fact]
+    public async Task The_settings_start_from_the_defaults_of_the_project()
+    {
+        await OpenAsync(TestData.Project(1) with { Thresholds = new QualityThresholds(100, 30, 995) });
+
+        Assert.Equal(TrainingRules.DefaultSeed, _vm.Seed);
+        Assert.Equal(0.5, _vm.MaxMissRatePercent);
+    }
+
+    // ===== enablement =====
+
+    [Theory]
+    [InlineData(EvaluationVerdict.Green, true, true)]
+    [InlineData(EvaluationVerdict.Yellow, true, true)]
+    [InlineData(EvaluationVerdict.Red, true, false)]
+    [InlineData(EvaluationVerdict.Green, false, false)]
+    public async Task Start_is_enabled_only_when_the_gate_allows_training(EvaluationVerdict verdict, bool current, bool expected)
+    {
+        _projects.ListResult = new ProjectListResult(DatasetStatus.Done, [TestData.Project(1)]);
+        Gate(verdict, current);
+
+        await _vm.OnNavigatedToAsync();
+
+        Assert.Equal(expected, _vm.StartTrainingCommand.CanExecute(null));
+        Assert.False(_vm.CancelTrainingCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Start_is_disabled_without_any_evaluation()
+    {
+        await OpenAsync(verdict: null);
+
+        Assert.Equal(TrainingReadiness.NotEvaluated, _vm.Readiness);
+        Assert.False(_vm.StartTrainingCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Start_is_disabled_for_an_archived_project()
+    {
+        await OpenAsync(TestData.Project(1, archived: true));
+
+        Assert.False(_vm.StartTrainingCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task While_training_only_cancel_is_enabled()
+    {
+        await OpenAsync();
+        Models(Model(9, 1, ModelState.Challenger));
+        await _vm.RefreshCommand.ExecuteAsync(null);
+
+        var running = await StartHeldAsync();
+
+        Assert.True(_vm.IsTraining);
+        Assert.True(_vm.CancelTrainingCommand.CanExecute(null));
+        Assert.False(_vm.StartTrainingCommand.CanExecute(null));
+        Assert.False(_vm.RefreshCommand.CanExecute(null));
+        Assert.False(_vm.MakeChampionCommand.CanExecute(null));
+        Assert.False(_vm.CanSelectProject);
+
+        _training.TrainGate!.SetResult();
+        await Within(running);
+        Assert.False(_vm.IsTraining);
+        Assert.True(_vm.StartTrainingCommand.CanExecute(null));
+    }
+
+    // ===== starting =====
+
+    [Fact]
+    public async Task A_green_gate_starts_at_once_with_the_settings_on_the_page()
+    {
+        await OpenAsync();
+        _vm.Seed = 77;
+        _vm.MaxMissRatePercent = 2.5;
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 1, ModelState.Champion, null);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Empty(_dialogs.Calls);
+        Assert.Equal([(1, new TrainingSettings(77, 25))], _training.Trained);
+        Assert.Equal(TextKeys.TrainingMessageDone + "|1|" + TextKeys.TrainingModelStateChampion, _vm.InfoMessage);
+        Assert.Null(_vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_yellow_gate_asks_first_and_a_no_starts_nothing()
+    {
+        await OpenAsync(verdict: EvaluationVerdict.Yellow);
+        _dialogs.Answer = false;
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        var call = Assert.Single(_dialogs.Calls);
+        Assert.Equal(TextKeys.TrainingConfirmWarningsTitle, call.Title);
+        Assert.Equal(TextKeys.TrainingConfirmWarningsMessage, call.Message);
+        Assert.Empty(_training.Trained);
+    }
+
+    [Fact]
+    public async Task A_yellow_gate_confirmed_starts_the_training()
+    {
+        await OpenAsync(verdict: EvaluationVerdict.Yellow);
+        _dialogs.Answer = true;
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Single(_dialogs.Calls);
+        Assert.Single(_training.Trained);
+    }
+
+    [Theory]
+    [InlineData(int.MinValue, 1.0)]
+    [InlineData(-1, 1.0)]
+    [InlineData(1, double.NaN)]
+    [InlineData(1, 20.1)]
+    [InlineData(1, -0.1)]
+    [InlineData(1, 1.25)]
+    public async Task Settings_that_cannot_be_used_are_refused_on_the_page(int seed, double missRate)
+    {
+        await OpenAsync();
+        _vm.Seed = seed;
+        _vm.MaxMissRatePercent = missRate;
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Empty(_training.Trained);
+        Assert.StartsWith(TextKeys.TrainingErrorInvalidSettings + "|", _vm.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_largest_values_are_accepted()
+    {
+        await OpenAsync();
+        _vm.Seed = int.MaxValue;
+        _vm.MaxMissRatePercent = 20;
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal([(1, new TrainingSettings(int.MaxValue, 200))], _training.Trained);
+    }
+
+    // ===== progress and stopping =====
+
+    [Fact]
+    public async Task Progress_shows_the_stage_the_fraction_and_the_elapsed_time()
+    {
+        await OpenAsync();
+        Runs(Run(5, TrainingRunState.Running));
+        _training.ProgressScript.Add(new TrainingProgress(TrainingStage.Preparing, 0, null));
+        _training.ProgressScript.Add(new TrainingProgress(TrainingStage.SegformerFolds, 0.42, 5));
+
+        var running = await StartHeldAsync();
+        await SettledAsync();
+
+        Assert.Equal(TextKeys.TrainingStageSegformerFolds, _vm.TrainingStageText);
+        Assert.Equal(0.42, _vm.TrainingProgressValue);
+        Assert.False(_vm.IsTrainingIndeterminate);
+        Assert.Equal(TextKeys.TrainingElapsed + "|0:00:00", _vm.ElapsedText);
+
+        // The run the window is running is shown as running, not as interrupted.
+        Assert.Equal(TextKeys.TrainingRunStateRunning, Assert.Single(_vm.Runs).StateText);
+
+        var changes = Changes(_vm);
+        _time.Advance(TimeSpan.FromSeconds(65));
+        Assert.Equal(TextKeys.TrainingElapsed + "|0:01:05", _vm.ElapsedText);
+        await Within(WaitForAsync(() => changes.Contains(nameof(TrainingViewModel.ElapsedText))));
+
+        _training.TrainGate!.SetResult();
+        await Within(running);
+        Assert.Equal(string.Empty, _vm.TrainingStageText);
+        Assert.Equal(string.Empty, _vm.ElapsedText);
+        Assert.Equal(0, _vm.TrainingProgressValue);
+    }
+
+    [Fact]
+    public async Task The_stages_without_measurable_progress_show_an_indeterminate_bar()
+    {
+        await OpenAsync();
+        _training.ProgressScript.Add(new TrainingProgress(TrainingStage.StartingServer, 0, 5));
+
+        var running = await StartHeldAsync();
+
+        Assert.True(_vm.IsTrainingIndeterminate);
+        Assert.Equal(TextKeys.TrainingStageStartingServer, _vm.TrainingStageText);
+        _training.TrainGate!.SetResult();
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task Stopping_cancels_the_training_and_says_so()
+    {
+        await OpenAsync();
+        var running = await StartHeldAsync();
+
+        _vm.CancelTrainingCommand.Execute(null);
+        await Within(running);
+
+        Assert.True(_training.LastTrainToken.IsCancellationRequested);
+        Assert.False(_vm.IsTraining);
+        Assert.Equal(TextKeys.TrainingMessageCancelled, _vm.InfoMessage);
+        Assert.Null(_vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task The_training_goes_on_while_the_user_visits_other_pages()
+    {
+        await OpenAsync();
+        var running = await StartHeldAsync();
+        var listsBefore = _projects.Calls.Count(c => c == nameof(IProjectService.ListAsync));
+
+        // Coming back to the page while it runs changes nothing but the server pre-start.
+        await _vm.OnNavigatedToAsync();
+
+        Assert.True(_vm.IsTraining);
+        Assert.False(_training.LastTrainToken.IsCancellationRequested);
+        Assert.Equal(listsBefore, _projects.Calls.Count(c => c == nameof(IProjectService.ListAsync)));
+        _training.TrainGate!.SetResult();
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task Closing_the_window_cancels_the_training()
+    {
+        await OpenAsync();
+        var running = await StartHeldAsync();
+
+        _scope.Dispose();
+        await Within(running);
+
+        Assert.True(_training.LastTrainToken.IsCancellationRequested);
+        Assert.False(_vm.IsTraining);
+    }
+
+    [Fact]
+    public async Task Disposing_the_page_cancels_the_training()
+    {
+        await OpenAsync();
+        var running = await StartHeldAsync();
+
+        _vm.Dispose();
+        await Within(running);
+
+        Assert.True(_training.LastTrainToken.IsCancellationRequested);
+    }
+
+    // ===== outcomes =====
+
+    [Fact]
+    public async Task A_finished_training_reloads_the_lists_and_shows_the_new_model()
+    {
+        await OpenAsync();
+        Models(Model(8, 1, ModelState.Champion));
+        await _vm.RefreshCommand.ExecuteAsync(null);
+        Assert.Equal(8, _vm.SelectedModel?.ModelId);
+
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 2, ModelState.Challenger, null);
+        _training.TrainGate = null;
+        Models(Model(9, 2, ModelState.Challenger), Model(8, 1, ModelState.Champion));
+        Runs(Run(6, TrainingRunState.Succeeded, version: 2));
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal([9L, 8L], _vm.Models.Select(m => m.ModelId));
+        Assert.Equal(9, _vm.SelectedModel?.ModelId);
+        Assert.Equal(TextKeys.TrainingRunStateSucceeded, Assert.Single(_vm.Runs).StateText);
+        Assert.Equal(TextKeys.TrainingMessageDone + "|2|" + TextKeys.TrainingModelStateChallenger, _vm.InfoMessage);
+    }
+
+    [Theory]
+    [InlineData(TrainingStatus.GateClosed, TextKeys.TrainingErrorGateClosed)]
+    [InlineData(TrainingStatus.DatasetChanged, TextKeys.TrainingErrorDatasetChanged)]
+    [InlineData(TrainingStatus.NotEnoughData, TextKeys.TrainingErrorNotEnoughData)]
+    [InlineData(TrainingStatus.DatasetUnreadable, TextKeys.TrainingErrorDatasetUnreadable)]
+    [InlineData(TrainingStatus.TorchUnavailable, TextKeys.TrainingErrorTorchUnavailable)]
+    [InlineData(TrainingStatus.WeightsUnavailable, TextKeys.TrainingErrorWeightsUnavailable)]
+    [InlineData(TrainingStatus.OutOfMemory, TextKeys.TrainingErrorOutOfMemory)]
+    [InlineData(TrainingStatus.OutputUnavailable, TextKeys.TrainingErrorOutputUnavailable)]
+    [InlineData(TrainingStatus.ResultRejected, TextKeys.TrainingErrorResultRejected)]
+    [InlineData(TrainingStatus.Failed, TextKeys.TrainingErrorFailed)]
+    [InlineData(TrainingStatus.NotFound, TextKeys.DatasetErrorNotFound)]
+    [InlineData(TrainingStatus.Archived, TextKeys.DatasetErrorArchived)]
+    [InlineData(TrainingStatus.NotAuthorized, TextKeys.ErrorNotAuthorized)]
+    public async Task A_training_that_ends_without_a_model_says_why(TrainingStatus status, string expected)
+    {
+        await OpenAsync();
+        _training.TrainResult = new TrainingRunResult(status, null, null, null, null);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(expected, _vm.ErrorMessage);
+        Assert.Null(_vm.InfoMessage);
+        Assert.False(_vm.IsTraining);
+    }
+
+    [Fact]
+    public async Task Too_many_images_names_the_limit()
+    {
+        await OpenAsync();
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.TooManyImages, null, null, null, null);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.TrainingErrorTooManyImages + "|" + TrainingRules.MaxImages, _vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_server_that_cannot_be_used_shows_the_server_message()
+    {
+        await OpenAsync();
+        _training.Exception = new MlServerException(MlErrorKind.NotInstalled);
+        _training.ThrowOnCall = nameof(ITrainingService.TrainAsync);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.ForMlError(MlErrorKind.NotInstalled), _vm.ErrorMessage);
+        Assert.False(_vm.IsTraining);
+    }
+
+    [Fact]
+    public async Task A_database_error_shows_a_generic_message()
+    {
+        await OpenAsync();
+        _training.Exception = new DataAccessException("x", new InvalidOperationException());
+        _training.ThrowOnCall = nameof(ITrainingService.TrainAsync);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.ErrorDatabase, _vm.ErrorMessage);
+        Assert.DoesNotContain("x", _vm.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    // ===== lists =====
+
+    [Fact]
+    public async Task A_model_shows_its_numbers_with_their_intervals()
+    {
+        Models(Model(9, 3, ModelState.Champion, current: false));
+
+        await OpenAsync();
+
+        var item = Assert.Single(_vm.Models);
+        Assert.Equal(TextKeys.TrainingModelVersion + "|3", item.VersionText);
+        Assert.Equal(TextKeys.TrainingModelStateChampion, item.StateText);
+        Assert.Equal(TextKeys.TrainingModelTestImages + "|76|60|16", item.TestImagesText);
+
+        // 75/76 = 98.68%, interval [92.88%, 99.97%]: the lower bound rounded down, the upper one up.
+        Assert.Equal(TextKeys.TrainingModelAccuracy + "|98.68|92.88|99.97", item.AccuracyText);
+        Assert.Equal(TextKeys.TrainingModelMissed + "|0|16|0|0|20.6", item.MissedText);
+        Assert.Equal(TextKeys.TrainingModelFalseRejects + "|1|60|1.67|0.04|8.94", item.FalseRejectsText);
+        Assert.Equal(TextKeys.TrainingModelAuroc + "|0.999", item.AurocText);
+        Assert.Equal(TextKeys.TrainingModelDatasetChanged, item.DatasetChangedText);
+        Assert.True(item.IsDatasetChanged);
+        Assert.Equal(item.AccuracyText, _vm.ModelAccuracyText);
+    }
+
+    [Fact]
+    public async Task The_detail_shows_each_defect_type_and_the_validation()
+    {
+        Models(Model(9, 1, ModelState.Challenger));
+
+        await OpenAsync();
+
+        Assert.Equal([TextKeys.TrainingDefectTypeLine + "|Scratch|10|10|9|0.610"], _vm.DefectTypeLines);
+        Assert.Equal(TextKeys.TrainingValidationImages + "|304|240|64|5", _vm.ValidationLines[0]);
+        Assert.Equal(TextKeys.TrainingValidationAuroc + "|0.998|0.970|0.985|0.990", _vm.ValidationLines[1]);
+        Assert.Equal(TextKeys.TrainingValidationThreshold + "|0.370|1|0|5", _vm.ModelThresholdText);
+        Assert.True(_vm.HasReport);
+    }
+
+    [Fact]
+    public async Task A_model_without_a_readable_report_still_shows_its_numbers()
+    {
+        var model = Model(9, 1, ModelState.Challenger);
+        _training.ModelsResult = new TrainingModelListResult(DatasetStatus.Done, [model]);
+        _training.Details[9] = new TrainingModelDetailResult(DatasetStatus.Done, model, null);
+
+        await OpenAsync();
+
+        Assert.True(_vm.HasModelDetail);
+        Assert.False(_vm.HasReport);
+        Assert.Empty(_vm.DefectTypeLines);
+        Assert.NotEmpty(_vm.ModelAccuracyText);
+        Assert.Equal(TextKeys.TrainingErrorReportUnreadable, _vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Choosing_another_model_loads_its_detail()
+    {
+        Models(Model(9, 2, ModelState.Challenger), Model(8, 1, ModelState.Champion));
+        await OpenAsync();
+
+        _vm.SelectedModel = _vm.Models[0];
+        await SettledAsync();
+
+        Assert.Equal([8L, 9L], _training.RequestedModels);
+        Assert.Equal(TextKeys.CommonSentences + "|" + TextKeys.TrainingModelVersion + "|2|" + TextKeys.TrainingModelStateChallenger, _vm.ModelTitleText);
+    }
+
+    [Fact]
+    public async Task The_runs_show_state_settings_duration_and_error()
+    {
+        Runs(
+            Run(3, TrainingRunState.Failed, error: TrainingErrorCodes.OutOfMemory, verdict: EvaluationVerdict.Yellow),
+            Run(2, TrainingRunState.Succeeded, version: 1),
+            Run(1, TrainingRunState.Abandoned));
+
+        await OpenAsync();
+
+        var failed = _vm.Runs[0];
+        Assert.Equal(TextKeys.TrainingRunStateFailed, failed.StateText);
+        Assert.Equal(TextKeys.TrainingErrorOutOfMemory, failed.ErrorText);
+        Assert.Equal(TextKeys.TrainingRunDuration + "|0:30:34", failed.DurationText);
+        Assert.Equal(TextKeys.TrainingRunSettings + "|1|1|76", failed.SettingsText);
+        Assert.Equal(TextKeys.TrainingRunWarnings + "|2", failed.WarningsText);
+        Assert.Null(failed.ModelText);
+
+        Assert.Equal(TextKeys.TrainingRunModel + "|1", _vm.Runs[1].ModelText);
+        Assert.Null(_vm.Runs[1].ErrorText);
+        Assert.Equal(TextKeys.TrainingRunStateAbandoned, _vm.Runs[2].StateText);
+    }
+
+    [Fact]
+    public async Task A_running_run_this_window_does_not_run_is_shown_as_interrupted()
+    {
+        Runs(Run(5, TrainingRunState.Running));
+
+        await OpenAsync();
+
+        var run = Assert.Single(_vm.Runs);
+        Assert.True(run.IsInterrupted);
+        Assert.Equal(TextKeys.TrainingRunStateInterrupted, run.StateText);
+        Assert.Null(run.DurationText);
+    }
+
+    [Fact]
+    public async Task An_unknown_error_code_is_shown_as_a_generic_failure()
+    {
+        Runs(Run(3, TrainingRunState.Failed, error: "something_new"));
+
+        await OpenAsync();
+
+        Assert.Equal(TextKeys.TrainingErrorFailed, Assert.Single(_vm.Runs).ErrorText);
+    }
+
+    // ===== the target statement =====
+
+    [Fact]
+    public async Task The_target_is_met_only_when_the_lower_bound_reaches_it()
+    {
+        // 400 of 400 right: the lower bound is 99.08%, over a 99% target.
+        Models(Model(9, 1, ModelState.Champion, tp: 100, fn: 0, fp: 0, tn: 300));
+
+        await OpenAsync();
+
+        Assert.True(_vm.IsTargetMet);
+        Assert.Equal(TextKeys.TrainingTargetMet + "|99|99.08", _vm.ModelTargetText);
+    }
+
+    [Fact]
+    public async Task A_high_accuracy_on_a_small_test_set_does_not_meet_the_target()
+    {
+        // 75 of 76 right is 98.68%, but 76 images can never support 99%: at least 368 are needed.
+        Models(Model(9, 1, ModelState.Champion));
+
+        await OpenAsync();
+
+        Assert.False(_vm.IsTargetMet);
+        Assert.Equal(TextKeys.TrainingTargetTestSetTooSmall + "|99|98.68|92.88|99.97|76|368", _vm.ModelTargetText);
+    }
+
+    [Fact]
+    public async Task A_large_test_set_with_a_low_bound_under_the_target_says_it_is_not_supported()
+    {
+        // 990 of 1000 right is exactly 99%, but its lower bound is under 99%.
+        Models(Model(9, 1, ModelState.Champion, tp: 495, fn: 5, fp: 5, tn: 495));
+
+        await OpenAsync();
+
+        Assert.False(_vm.IsTargetMet);
+        Assert.StartsWith(TextKeys.TrainingTargetNotSupported + "|99|99|98.", _vm.ModelTargetText, StringComparison.Ordinal);
+    }
+
+    // ===== champion =====
+
+    [Fact]
+    public async Task Making_a_champion_asks_first_then_reloads()
+    {
+        Models(Model(9, 2, ModelState.Challenger), Model(8, 1, ModelState.Champion));
+        await OpenAsync();
+        _vm.SelectedModel = _vm.Models[0];
+        await SettledAsync();
+        Assert.True(_vm.MakeChampionCommand.CanExecute(null));
+        _training.OnChampion = () => Models(Model(9, 2, ModelState.Champion), Model(8, 1, ModelState.Archived));
+
+        await _vm.MakeChampionCommand.ExecuteAsync(null);
+
+        var call = Assert.Single(_dialogs.Calls);
+        Assert.Equal(TextKeys.TrainingChampionConfirmTitle, call.Title);
+        Assert.Equal(TextKeys.TrainingChampionConfirmMessage + "|2", call.Message);
+        Assert.Equal([(1, 9L)], _training.Champions);
+        Assert.Equal(9, _vm.SelectedModel?.ModelId);
+        Assert.True(_vm.SelectedModel?.IsChampion);
+        Assert.Equal(TextKeys.TrainingMessageChampion + "|2", _vm.InfoMessage);
+        Assert.False(_vm.MakeChampionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Declining_the_confirmation_changes_nothing()
+    {
+        Models(Model(9, 2, ModelState.Challenger));
+        await OpenAsync();
+        _dialogs.Answer = false;
+
+        await _vm.MakeChampionCommand.ExecuteAsync(null);
+
+        Assert.Empty(_training.Champions);
+    }
+
+    [Fact]
+    public async Task The_champion_cannot_be_made_champion_again_nor_a_model_of_an_archived_project()
+    {
+        Models(Model(8, 1, ModelState.Champion));
+        await OpenAsync();
+        Assert.False(_vm.MakeChampionCommand.CanExecute(null));
+
+        Models(Model(9, 2, ModelState.Challenger));
+        await OpenAsync(TestData.Project(1, archived: true));
+        Assert.Equal(9, _vm.SelectedModel?.ModelId);
+        Assert.False(_vm.MakeChampionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task A_champion_the_database_refuses_shows_why()
+    {
+        Models(Model(9, 2, ModelState.Challenger));
+        await OpenAsync();
+        _training.ChampionStatus = DatasetStatus.NotFound;
+
+        await _vm.MakeChampionCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.DatasetErrorNotFound, _vm.ErrorMessage);
+        Assert.Null(_vm.InfoMessage);
+    }
+
+    // ===== language =====
+
+    [Fact]
+    public async Task Changing_the_language_rebuilds_every_text()
+    {
+        Models(Model(9, 1, ModelState.Champion));
+        Runs(Run(1, TrainingRunState.Succeeded, version: 1));
+        await OpenAsync();
+
+        _localizer.Suffix = "#ro";
+        _localizer.RaiseLanguageChanged();
+
+        Assert.EndsWith("#ro", _vm.Models[0].StateText, StringComparison.Ordinal);
+        Assert.EndsWith("#ro", _vm.Runs[0].StateText, StringComparison.Ordinal);
+        Assert.EndsWith("#ro", _vm.ReadinessText, StringComparison.Ordinal);
+        Assert.Equal(9, _vm.SelectedModel?.ModelId);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        while (!condition())
+        {
+            await Task.Delay(5);
+        }
+    }
+}

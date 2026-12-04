@@ -32,6 +32,7 @@ public sealed class DatasetRegistrationTests : IDisposable
 
         // The SQL implementation of IEvaluationRepository is registered by AddLicentaCore once it exists.
         services.AddSingleton<IEvaluationRepository>(new FakeEvaluationRepository());
+        services.AddSingleton<ITrainingRepository>(new FakeTrainingRepository());
         services.AddSingleton<SessionContext>();
         services.AddLicentaMl();
         services.Configure<MlOptions>(o => o.ServerDirectory = Path.Combine(Path.GetTempPath(), "licenta-registration-test-ml"));
@@ -52,6 +53,7 @@ public sealed class DatasetRegistrationTests : IDisposable
         Assert.IsType<ProjectService>(provider.GetRequiredService<IProjectService>());
         Assert.IsType<DatasetService>(provider.GetRequiredService<IDatasetService>());
         Assert.IsType<DatasetEvaluationService>(provider.GetRequiredService<IDatasetEvaluationService>());
+        Assert.IsType<Licenta.Core.Training.TrainingService>(provider.GetRequiredService<Licenta.Core.Training.ITrainingService>());
         Assert.IsType<ProjectStore>(provider.GetRequiredService<IProjectStore>());
         Assert.IsType<DataRootGuard>(provider.GetRequiredService<IDataRootGuard>());
         Assert.Same(TimeProvider.System, provider.GetRequiredService<TimeProvider>());
@@ -65,6 +67,7 @@ public sealed class DatasetRegistrationTests : IDisposable
         Assert.Same(provider.GetRequiredService<IProjectService>(), provider.GetRequiredService<IProjectService>());
         Assert.Same(provider.GetRequiredService<IDatasetService>(), provider.GetRequiredService<IDatasetService>());
         Assert.Same(provider.GetRequiredService<IDatasetEvaluationService>(), provider.GetRequiredService<IDatasetEvaluationService>());
+        Assert.Same(provider.GetRequiredService<Licenta.Core.Training.ITrainingService>(), provider.GetRequiredService<Licenta.Core.Training.ITrainingService>());
         Assert.Same(provider.GetRequiredService<IProjectStore>(), provider.GetRequiredService<IProjectStore>());
         Assert.Same(provider.GetRequiredService<IDataRootGuard>(), provider.GetRequiredService<IDataRootGuard>());
     }

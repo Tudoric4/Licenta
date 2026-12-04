@@ -1191,4 +1191,277 @@
   <data name="Eval_A_estimate_improving_close" xml:space="preserve">
     <value>The estimate is close to the target: it is measured with three quarters of the OK pictures, and the ones the project has may be just enough when all are used. A few more OK pictures make it safer.</value>
   </data>
+  <data name="Training_Explanation" xml:space="preserve">
+    <value>Training uses the current dataset: the models learn from the training part and are measured once, at the end, on the fixed test set. It can take a long time; you can use other pages meanwhile.</value>
+  </data>
+  <data name="Training_Project" xml:space="preserve">
+    <value>Project</value>
+  </data>
+  <data name="Training_Settings_Title" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="Training_Seed" xml:space="preserve">
+    <value>Seed</value>
+  </data>
+  <data name="Training_Seed_Help" xml:space="preserve">
+    <value>The same seed and the same data give the same folds and the same order of the data.</value>
+  </data>
+  <data name="Training_MissRate" xml:space="preserve">
+    <value>Missed defects allowed (%)</value>
+  </data>
+  <data name="Training_MissRate_Help" xml:space="preserve">
+    <value>The decision threshold is chosen so that at most this share of the defects is missed on the validation predictions.</value>
+  </data>
+  <data name="Training_Start" xml:space="preserve">
+    <value>Start training</value>
+  </data>
+  <data name="Training_Cancel" xml:space="preserve">
+    <value>Stop</value>
+  </data>
+  <data name="Training_Progress_Name" xml:space="preserve">
+    <value>Training progress</value>
+  </data>
+  <data name="Training_Models_Title" xml:space="preserve">
+    <value>Models</value>
+  </data>
+  <data name="Training_Models_Name" xml:space="preserve">
+    <value>Models of the project</value>
+  </data>
+  <data name="Training_Models_None" xml:space="preserve">
+    <value>The project has no trained model yet.</value>
+  </data>
+  <data name="Training_Detail_Title" xml:space="preserve">
+    <value>Selected model</value>
+  </data>
+  <data name="Training_Detail_None" xml:space="preserve">
+    <value>Choose a model from the list to see its results.</value>
+  </data>
+  <data name="Training_Test_Title" xml:space="preserve">
+    <value>Fixed test set</value>
+  </data>
+  <data name="Training_DefectTypes_Title" xml:space="preserve">
+    <value>By defect type (test set)</value>
+  </data>
+  <data name="Training_DefectTypes_Name" xml:space="preserve">
+    <value>Results by defect type</value>
+  </data>
+  <data name="Training_Validation_Title" xml:space="preserve">
+    <value>Validation (training part, out-of-fold)</value>
+  </data>
+  <data name="Training_Validation_Name" xml:space="preserve">
+    <value>Validation results</value>
+  </data>
+  <data name="Training_Validation_Note" xml:space="preserve">
+    <value>Validation numbers come from the training part and only explain how the threshold was chosen; the accuracy of the model is the one measured on the test set.</value>
+  </data>
+  <data name="Training_Runs_Title" xml:space="preserve">
+    <value>Training history</value>
+  </data>
+  <data name="Training_Runs_Name" xml:space="preserve">
+    <value>Training runs of the project</value>
+  </data>
+  <data name="Training_Runs_None" xml:space="preserve">
+    <value>The project has not been trained yet.</value>
+  </data>
+  <data name="Training_MakeChampion" xml:space="preserve">
+    <value>Make champion</value>
+  </data>
+  <data name="Training_Stage_Preparing" xml:space="preserve">
+    <value>Reading the dataset and recording the run…</value>
+  </data>
+  <data name="Training_Stage_StartingServer" xml:space="preserve">
+    <value>Starting the ML server…</value>
+  </data>
+  <data name="Training_Stage_ReadingImages" xml:space="preserve">
+    <value>Reading the images…</value>
+  </data>
+  <data name="Training_Stage_LoadingModels" xml:space="preserve">
+    <value>Loading the pretrained networks…</value>
+  </data>
+  <data name="Training_Stage_PatchcoreFolds" xml:space="preserve">
+    <value>Validation: PatchCore…</value>
+  </data>
+  <data name="Training_Stage_SegformerFolds" xml:space="preserve">
+    <value>Validation: SegFormer…</value>
+  </data>
+  <data name="Training_Stage_UnetppFolds" xml:space="preserve">
+    <value>Validation: U-Net++…</value>
+  </data>
+  <data name="Training_Stage_MetaModel" xml:space="preserve">
+    <value>Training the meta-model and choosing the threshold…</value>
+  </data>
+  <data name="Training_Stage_PatchcoreFinal" xml:space="preserve">
+    <value>Final model: PatchCore…</value>
+  </data>
+  <data name="Training_Stage_SegformerFinal" xml:space="preserve">
+    <value>Final model: SegFormer…</value>
+  </data>
+  <data name="Training_Stage_UnetppFinal" xml:space="preserve">
+    <value>Final model: U-Net++…</value>
+  </data>
+  <data name="Training_Stage_Testing" xml:space="preserve">
+    <value>Measuring on the fixed test set…</value>
+  </data>
+  <data name="Training_Stage_SavingFiles" xml:space="preserve">
+    <value>Writing the model files…</value>
+  </data>
+  <data name="Training_Stage_Saving" xml:space="preserve">
+    <value>Checking the files and recording the model…</value>
+  </data>
+  <data name="Training_Elapsed" xml:space="preserve">
+    <value>Elapsed: {0}</value>
+  </data>
+  <data name="Training_ConfirmWarnings_Title" xml:space="preserve">
+    <value>Train with warnings?</value>
+  </data>
+  <data name="Training_ConfirmWarnings_Message" xml:space="preserve">
+    <value>The last evaluation of the dataset has warnings, so the models may turn out worse than they could. Train anyway? The warnings are recorded with the training run.</value>
+  </data>
+  <data name="Training_ConfirmWarnings_Confirm" xml:space="preserve">
+    <value>Train anyway</value>
+  </data>
+  <data name="Training_Msg_Done" xml:space="preserve">
+    <value>Training finished: version {0} was recorded as {1}.</value>
+  </data>
+  <data name="Training_Msg_Cancelled" xml:space="preserve">
+    <value>Training was stopped. No model was recorded.</value>
+  </data>
+  <data name="Training_Msg_Champion" xml:space="preserve">
+    <value>Version {0} is now the champion.</value>
+  </data>
+  <data name="Training_Err_GateClosed" xml:space="preserve">
+    <value>The database did not allow training: the dataset has no current evaluation, or the evaluation is red. Evaluate the dataset again on the Dataset page.</value>
+  </data>
+  <data name="Training_Err_DatasetChanged" xml:space="preserve">
+    <value>The dataset changed while the training was starting. Try again.</value>
+  </data>
+  <data name="Training_Err_InvalidSettings" xml:space="preserve">
+    <value>The seed must be a whole number from {0} to {1}, and the missed defects allowed a percentage from {2} to {3}, with at most one decimal.</value>
+  </data>
+  <data name="Training_Err_TooManyImages" xml:space="preserve">
+    <value>One training run accepts at most {0} images; the project has more.</value>
+  </data>
+  <data name="Training_Err_NotEnoughData" xml:space="preserve">
+    <value>The dataset does not meet the minimum conditions for training: enough OK pictures in several groups, marked defects in the training part, an active defect type, and both OK and defect pictures in the test part.</value>
+  </data>
+  <data name="Training_Err_DatasetUnreadable" xml:space="preserve">
+    <value>A picture or a mask could not be read. Evaluate the dataset again to find it.</value>
+  </data>
+  <data name="Training_Err_TorchUnavailable" xml:space="preserve">
+    <value>PyTorch is not installed or cannot be loaded. Run ml\setup.ps1.</value>
+  </data>
+  <data name="Training_Err_WeightsUnavailable" xml:space="preserve">
+    <value>A file of pretrained weights is missing or damaged. Run ml\setup.ps1.</value>
+  </data>
+  <data name="Training_Err_OutOfMemory" xml:space="preserve">
+    <value>The memory of the graphics card (or of the computer) was not enough. Close other programs that use the graphics card and try again.</value>
+  </data>
+  <data name="Training_Err_OutputUnavailable" xml:space="preserve">
+    <value>The model files could not be written. Check the free space in the data folder.</value>
+  </data>
+  <data name="Training_Err_ResultRejected" xml:space="preserve">
+    <value>The result of the training did not pass the checks of the application and was not recorded.</value>
+  </data>
+  <data name="Training_Err_Failed" xml:space="preserve">
+    <value>The training failed. Details are in the log.</value>
+  </data>
+  <data name="Training_Err_ReportUnreadable" xml:space="preserve">
+    <value>The stored report of this model cannot be read; only the numbers of the test set are shown.</value>
+  </data>
+  <data name="Training_Model_Version" xml:space="preserve">
+    <value>Version {0}</value>
+  </data>
+  <data name="Training_Model_State_Champion" xml:space="preserve">
+    <value>Champion</value>
+  </data>
+  <data name="Training_Model_State_Challenger" xml:space="preserve">
+    <value>Challenger</value>
+  </data>
+  <data name="Training_Model_State_Archived" xml:space="preserve">
+    <value>Archived</value>
+  </data>
+  <data name="Training_Model_Created" xml:space="preserve">
+    <value>Trained on {0} by {1}</value>
+  </data>
+  <data name="Training_Model_TestImages" xml:space="preserve">
+    <value>Test images: {0} (OK: {1}, defect: {2})</value>
+  </data>
+  <data name="Training_Model_Accuracy" xml:space="preserve">
+    <value>Accuracy: {0}% (95% interval: {1}% – {2}%)</value>
+  </data>
+  <data name="Training_Model_Missed" xml:space="preserve">
+    <value>Missed defects: {0} of {1} ({2}%, 95% interval: {3}% – {4}%)</value>
+  </data>
+  <data name="Training_Model_FalseRejects" xml:space="preserve">
+    <value>False rejects: {0} of {1} ({2}%, 95% interval: {3}% – {4}%)</value>
+  </data>
+  <data name="Training_Model_Auroc" xml:space="preserve">
+    <value>AUROC: {0}</value>
+  </data>
+  <data name="Training_NotAvailable" xml:space="preserve">
+    <value>not available</value>
+  </data>
+  <data name="Training_Model_DatasetChanged" xml:space="preserve">
+    <value>The dataset changed after this model was trained.</value>
+  </data>
+  <data name="Training_Target_Met" xml:space="preserve">
+    <value>Target of {0}% met: even the lower bound of the 95% interval ({1}%) reaches it.</value>
+  </data>
+  <data name="Training_Target_NotSupported" xml:space="preserve">
+    <value>Target of {0}% not confirmed: the measured accuracy is {1}%, but the lower bound of the 95% interval is {2}%. A better model, or more test images, are needed before the target can be claimed.</value>
+  </data>
+  <data name="Training_Target_TestSetTooSmall" xml:space="preserve">
+    <value>Target of {0}% not confirmed: the measured accuracy is {1}% (95% interval: {2}% – {3}%). Test images: {4}; even without a single mistake, at least {5} are needed before the lower bound can reach the target.</value>
+  </data>
+  <data name="Training_DefectType_Line" xml:space="preserve">
+    <value>{0}: test images: {1}, detected: {2}, right type: {3}, IoU: {4}</value>
+  </data>
+  <data name="Training_Validation_Images" xml:space="preserve">
+    <value>Images: {0} (OK: {1}, defect: {2}); folds: {3}</value>
+  </data>
+  <data name="Training_Validation_Auroc" xml:space="preserve">
+    <value>AUROC: {0} (PatchCore: {1}, SegFormer: {2}, U-Net++: {3})</value>
+  </data>
+  <data name="Training_Validation_Threshold" xml:space="preserve">
+    <value>Decision threshold: {0}, chosen for missed defects of at most {1}%. At this threshold: missed defects: {2}, false rejects: {3}.</value>
+  </data>
+  <data name="Training_ChampionConfirm_Title" xml:space="preserve">
+    <value>Make this model the champion?</value>
+  </data>
+  <data name="Training_ChampionConfirm_Message" xml:space="preserve">
+    <value>Version {0} becomes the model used for inspection. The current champion is archived.</value>
+  </data>
+  <data name="Training_Run_State_Running" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="Training_Run_State_Succeeded" xml:space="preserve">
+    <value>Succeeded</value>
+  </data>
+  <data name="Training_Run_State_Failed" xml:space="preserve">
+    <value>Failed</value>
+  </data>
+  <data name="Training_Run_State_Cancelled" xml:space="preserve">
+    <value>Stopped</value>
+  </data>
+  <data name="Training_Run_State_Abandoned" xml:space="preserve">
+    <value>Abandoned</value>
+  </data>
+  <data name="Training_Run_State_Interrupted" xml:space="preserve">
+    <value>Interrupted (the application was closed or the user signed out)</value>
+  </data>
+  <data name="Training_Run_Started" xml:space="preserve">
+    <value>Started on {0} by {1}</value>
+  </data>
+  <data name="Training_Run_Duration" xml:space="preserve">
+    <value>Duration: {0}</value>
+  </data>
+  <data name="Training_Run_Model" xml:space="preserve">
+    <value>Model: version {0}</value>
+  </data>
+  <data name="Training_Run_Settings" xml:space="preserve">
+    <value>Seed: {0}; missed defects allowed: {1}%; test images: {2}</value>
+  </data>
+  <data name="Training_Run_Warnings" xml:space="preserve">
+    <value>Started on an evaluation with warnings (warnings: {0})</value>
+  </data>
 </root>
