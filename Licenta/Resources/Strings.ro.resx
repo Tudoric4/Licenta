@@ -1191,4 +1191,277 @@
   <data name="Eval_A_estimate_improving_close" xml:space="preserve">
     <value>Estimarea este aproape de țintă: este măsurată cu trei sferturi din pozele OK, iar cele pe care le are proiectul ar putea fi la limită suficiente când sunt folosite toate. Câteva poze OK în plus dau siguranță.</value>
   </data>
+  <data name="Training_Explanation" xml:space="preserve">
+    <value>Antrenarea folosește datasetul curent: modelele învață din partea de antrenare și sunt măsurate o singură dată, la final, pe setul fix de test. Poate dura mult; între timp poți folosi alte pagini.</value>
+  </data>
+  <data name="Training_Project" xml:space="preserve">
+    <value>Proiect</value>
+  </data>
+  <data name="Training_Settings_Title" xml:space="preserve">
+    <value>Setări</value>
+  </data>
+  <data name="Training_Seed" xml:space="preserve">
+    <value>Seed</value>
+  </data>
+  <data name="Training_Seed_Help" xml:space="preserve">
+    <value>Același seed și aceleași date dau aceleași părți și aceeași ordine a datelor.</value>
+  </data>
+  <data name="Training_MissRate" xml:space="preserve">
+    <value>Defecte ratate acceptate (%)</value>
+  </data>
+  <data name="Training_MissRate_Help" xml:space="preserve">
+    <value>Pragul de decizie se alege astfel încât cel mult această parte din defecte să fie ratată pe predicțiile de validare.</value>
+  </data>
+  <data name="Training_Start" xml:space="preserve">
+    <value>Pornește antrenarea</value>
+  </data>
+  <data name="Training_Cancel" xml:space="preserve">
+    <value>Oprește</value>
+  </data>
+  <data name="Training_Progress_Name" xml:space="preserve">
+    <value>Progresul antrenării</value>
+  </data>
+  <data name="Training_Models_Title" xml:space="preserve">
+    <value>Modele</value>
+  </data>
+  <data name="Training_Models_Name" xml:space="preserve">
+    <value>Modelele proiectului</value>
+  </data>
+  <data name="Training_Models_None" xml:space="preserve">
+    <value>Proiectul nu are încă niciun model antrenat.</value>
+  </data>
+  <data name="Training_Detail_Title" xml:space="preserve">
+    <value>Modelul selectat</value>
+  </data>
+  <data name="Training_Detail_None" xml:space="preserve">
+    <value>Alege un model din listă pentru a-i vedea rezultatele.</value>
+  </data>
+  <data name="Training_Test_Title" xml:space="preserve">
+    <value>Setul fix de test</value>
+  </data>
+  <data name="Training_DefectTypes_Title" xml:space="preserve">
+    <value>Pe tipuri de defecte (setul de test)</value>
+  </data>
+  <data name="Training_DefectTypes_Name" xml:space="preserve">
+    <value>Rezultatele pe tipuri de defecte</value>
+  </data>
+  <data name="Training_Validation_Title" xml:space="preserve">
+    <value>Validare (partea de antrenare, out-of-fold)</value>
+  </data>
+  <data name="Training_Validation_Name" xml:space="preserve">
+    <value>Rezultatele validării</value>
+  </data>
+  <data name="Training_Validation_Note" xml:space="preserve">
+    <value>Numerele validării vin din partea de antrenare și explică doar cum a fost ales pragul; acuratețea modelului este cea măsurată pe setul de test.</value>
+  </data>
+  <data name="Training_Runs_Title" xml:space="preserve">
+    <value>Istoricul antrenărilor</value>
+  </data>
+  <data name="Training_Runs_Name" xml:space="preserve">
+    <value>Rulările de antrenare ale proiectului</value>
+  </data>
+  <data name="Training_Runs_None" xml:space="preserve">
+    <value>Proiectul nu a fost încă antrenat.</value>
+  </data>
+  <data name="Training_MakeChampion" xml:space="preserve">
+    <value>Fă-l champion</value>
+  </data>
+  <data name="Training_Stage_Preparing" xml:space="preserve">
+    <value>Se citește datasetul și se înregistrează rularea…</value>
+  </data>
+  <data name="Training_Stage_StartingServer" xml:space="preserve">
+    <value>Se pornește serverul ML…</value>
+  </data>
+  <data name="Training_Stage_ReadingImages" xml:space="preserve">
+    <value>Se citesc imaginile…</value>
+  </data>
+  <data name="Training_Stage_LoadingModels" xml:space="preserve">
+    <value>Se încarcă rețelele preantrenate…</value>
+  </data>
+  <data name="Training_Stage_PatchcoreFolds" xml:space="preserve">
+    <value>Validare: PatchCore…</value>
+  </data>
+  <data name="Training_Stage_SegformerFolds" xml:space="preserve">
+    <value>Validare: SegFormer…</value>
+  </data>
+  <data name="Training_Stage_UnetppFolds" xml:space="preserve">
+    <value>Validare: U-Net++…</value>
+  </data>
+  <data name="Training_Stage_MetaModel" xml:space="preserve">
+    <value>Se antrenează meta-modelul și se alege pragul…</value>
+  </data>
+  <data name="Training_Stage_PatchcoreFinal" xml:space="preserve">
+    <value>Modelul final: PatchCore…</value>
+  </data>
+  <data name="Training_Stage_SegformerFinal" xml:space="preserve">
+    <value>Modelul final: SegFormer…</value>
+  </data>
+  <data name="Training_Stage_UnetppFinal" xml:space="preserve">
+    <value>Modelul final: U-Net++…</value>
+  </data>
+  <data name="Training_Stage_Testing" xml:space="preserve">
+    <value>Se măsoară pe setul fix de test…</value>
+  </data>
+  <data name="Training_Stage_SavingFiles" xml:space="preserve">
+    <value>Se scriu fișierele modelului…</value>
+  </data>
+  <data name="Training_Stage_Saving" xml:space="preserve">
+    <value>Se verifică fișierele și se înregistrează modelul…</value>
+  </data>
+  <data name="Training_Elapsed" xml:space="preserve">
+    <value>Timp scurs: {0}</value>
+  </data>
+  <data name="Training_ConfirmWarnings_Title" xml:space="preserve">
+    <value>Antrenezi cu avertismente?</value>
+  </data>
+  <data name="Training_ConfirmWarnings_Message" xml:space="preserve">
+    <value>Ultima evaluare a datasetului are avertismente, deci modelele pot ieși mai slabe decât ar putea. Antrenezi totuși? Avertismentele se înregistrează odată cu rularea.</value>
+  </data>
+  <data name="Training_ConfirmWarnings_Confirm" xml:space="preserve">
+    <value>Antrenează totuși</value>
+  </data>
+  <data name="Training_Msg_Done" xml:space="preserve">
+    <value>Antrenarea s-a încheiat: versiunea {0} a fost înregistrată ca {1}.</value>
+  </data>
+  <data name="Training_Msg_Cancelled" xml:space="preserve">
+    <value>Antrenarea a fost oprită. Nu s-a înregistrat niciun model.</value>
+  </data>
+  <data name="Training_Msg_Champion" xml:space="preserve">
+    <value>Versiunea {0} este acum champion.</value>
+  </data>
+  <data name="Training_Err_GateClosed" xml:space="preserve">
+    <value>Baza de date nu a permis antrenarea: datasetul nu are o evaluare actuală sau evaluarea este roșie. Evaluează din nou datasetul în pagina Dataset.</value>
+  </data>
+  <data name="Training_Err_DatasetChanged" xml:space="preserve">
+    <value>Datasetul s-a schimbat în timp ce pornea antrenarea. Încearcă din nou.</value>
+  </data>
+  <data name="Training_Err_InvalidSettings" xml:space="preserve">
+    <value>Seed-ul trebuie să fie un număr întreg de la {0} la {1}, iar defectele ratate acceptate un procent de la {2} la {3}, cu cel mult o zecimală.</value>
+  </data>
+  <data name="Training_Err_TooManyImages" xml:space="preserve">
+    <value>O rulare de antrenare acceptă cel mult {0} imagini; proiectul are mai multe.</value>
+  </data>
+  <data name="Training_Err_NotEnoughData" xml:space="preserve">
+    <value>Datasetul nu îndeplinește condițiile minime pentru antrenare: destule poze OK în mai multe grupuri, defecte marcate în partea de antrenare, un tip de defect activ și poze OK și cu defect în partea de test.</value>
+  </data>
+  <data name="Training_Err_DatasetUnreadable" xml:space="preserve">
+    <value>O poză sau o mască nu a putut fi citită. Evaluează din nou datasetul pentru a o găsi.</value>
+  </data>
+  <data name="Training_Err_TorchUnavailable" xml:space="preserve">
+    <value>PyTorch nu este instalat sau nu poate fi încărcat. Rulează ml\setup.ps1.</value>
+  </data>
+  <data name="Training_Err_WeightsUnavailable" xml:space="preserve">
+    <value>Lipsește sau este deteriorat un fișier de ponderi preantrenate. Rulează ml\setup.ps1.</value>
+  </data>
+  <data name="Training_Err_OutOfMemory" xml:space="preserve">
+    <value>Memoria plăcii video (sau a calculatorului) nu a ajuns. Închide alte programe care folosesc placa video și încearcă din nou.</value>
+  </data>
+  <data name="Training_Err_OutputUnavailable" xml:space="preserve">
+    <value>Fișierele modelului nu au putut fi scrise. Verifică spațiul liber din folderul de date.</value>
+  </data>
+  <data name="Training_Err_ResultRejected" xml:space="preserve">
+    <value>Rezultatul antrenării nu a trecut verificările aplicației și nu a fost înregistrat.</value>
+  </data>
+  <data name="Training_Err_Failed" xml:space="preserve">
+    <value>Antrenarea a eșuat. Detaliile sunt în jurnal.</value>
+  </data>
+  <data name="Training_Err_ReportUnreadable" xml:space="preserve">
+    <value>Raportul păstrat al acestui model nu poate fi citit; se arată doar numerele setului de test.</value>
+  </data>
+  <data name="Training_Model_Version" xml:space="preserve">
+    <value>Versiunea {0}</value>
+  </data>
+  <data name="Training_Model_State_Champion" xml:space="preserve">
+    <value>Champion</value>
+  </data>
+  <data name="Training_Model_State_Challenger" xml:space="preserve">
+    <value>Challenger</value>
+  </data>
+  <data name="Training_Model_State_Archived" xml:space="preserve">
+    <value>Arhivat</value>
+  </data>
+  <data name="Training_Model_Created" xml:space="preserve">
+    <value>Antrenat pe {0} de {1}</value>
+  </data>
+  <data name="Training_Model_TestImages" xml:space="preserve">
+    <value>Imagini de test: {0} (OK: {1}, defect: {2})</value>
+  </data>
+  <data name="Training_Model_Accuracy" xml:space="preserve">
+    <value>Acuratețe: {0}% (interval de 95%: {1}% – {2}%)</value>
+  </data>
+  <data name="Training_Model_Missed" xml:space="preserve">
+    <value>Defecte ratate: {0} din {1} ({2}%, interval de 95%: {3}% – {4}%)</value>
+  </data>
+  <data name="Training_Model_FalseRejects" xml:space="preserve">
+    <value>Rebuturi false: {0} din {1} ({2}%, interval de 95%: {3}% – {4}%)</value>
+  </data>
+  <data name="Training_Model_Auroc" xml:space="preserve">
+    <value>AUROC: {0}</value>
+  </data>
+  <data name="Training_NotAvailable" xml:space="preserve">
+    <value>indisponibil</value>
+  </data>
+  <data name="Training_Model_DatasetChanged" xml:space="preserve">
+    <value>Datasetul s-a schimbat după antrenarea acestui model.</value>
+  </data>
+  <data name="Training_Target_Met" xml:space="preserve">
+    <value>Ținta de {0}% este atinsă: chiar și limita de jos a intervalului de 95% ({1}%) o atinge.</value>
+  </data>
+  <data name="Training_Target_NotSupported" xml:space="preserve">
+    <value>Ținta de {0}% nu este confirmată: acuratețea măsurată este {1}%, dar limita de jos a intervalului de 95% este {2}%. Este nevoie de un model mai bun sau de mai multe imagini de test înainte ca ținta să poată fi afirmată.</value>
+  </data>
+  <data name="Training_Target_TestSetTooSmall" xml:space="preserve">
+    <value>Ținta de {0}% nu este confirmată: acuratețea măsurată este {1}% (interval de 95%: {2}% – {3}%). Imagini de test: {4}; chiar fără nicio greșeală, sunt necesare cel puțin {5} pentru ca limita de jos să poată atinge ținta.</value>
+  </data>
+  <data name="Training_DefectType_Line" xml:space="preserve">
+    <value>{0}: imagini de test: {1}, detectate: {2}, tip corect: {3}, IoU: {4}</value>
+  </data>
+  <data name="Training_Validation_Images" xml:space="preserve">
+    <value>Imagini: {0} (OK: {1}, defect: {2}); părți: {3}</value>
+  </data>
+  <data name="Training_Validation_Auroc" xml:space="preserve">
+    <value>AUROC: {0} (PatchCore: {1}, SegFormer: {2}, U-Net++: {3})</value>
+  </data>
+  <data name="Training_Validation_Threshold" xml:space="preserve">
+    <value>Pragul de decizie: {0}, ales pentru cel mult {1}% defecte ratate. La acest prag: defecte ratate: {2}, rebuturi false: {3}.</value>
+  </data>
+  <data name="Training_ChampionConfirm_Title" xml:space="preserve">
+    <value>Faci acest model champion?</value>
+  </data>
+  <data name="Training_ChampionConfirm_Message" xml:space="preserve">
+    <value>Versiunea {0} devine modelul folosit la inspecție. Championul actual este arhivat.</value>
+  </data>
+  <data name="Training_Run_State_Running" xml:space="preserve">
+    <value>În curs</value>
+  </data>
+  <data name="Training_Run_State_Succeeded" xml:space="preserve">
+    <value>Reușită</value>
+  </data>
+  <data name="Training_Run_State_Failed" xml:space="preserve">
+    <value>Eșuată</value>
+  </data>
+  <data name="Training_Run_State_Cancelled" xml:space="preserve">
+    <value>Oprită</value>
+  </data>
+  <data name="Training_Run_State_Abandoned" xml:space="preserve">
+    <value>Abandonată</value>
+  </data>
+  <data name="Training_Run_State_Interrupted" xml:space="preserve">
+    <value>Întreruptă (aplicația a fost închisă sau utilizatorul s-a deconectat)</value>
+  </data>
+  <data name="Training_Run_Started" xml:space="preserve">
+    <value>Pornită pe {0} de {1}</value>
+  </data>
+  <data name="Training_Run_Duration" xml:space="preserve">
+    <value>Durată: {0}</value>
+  </data>
+  <data name="Training_Run_Model" xml:space="preserve">
+    <value>Model: versiunea {0}</value>
+  </data>
+  <data name="Training_Run_Settings" xml:space="preserve">
+    <value>Seed: {0}; defecte ratate acceptate: {1}%; imagini de test: {2}</value>
+  </data>
+  <data name="Training_Run_Warnings" xml:space="preserve">
+    <value>Pornită pe o evaluare cu avertismente (avertismente: {0})</value>
+  </data>
 </root>

@@ -23,7 +23,7 @@ namespace Licenta.Core.Evaluation;
 internal sealed class DatasetEvaluationService : IDatasetEvaluationService
 {
     /// <summary>How many times the dataset is read again when it changes while being read.</summary>
-    internal const int MaxReadAttempts = 3;
+    internal const int MaxReadAttempts = DatasetSnapshotReader.MaxReadAttempts;
 
     /// <summary>Image ids kept per finding when the full report would not fit the database column.</summary>
     private const int ReducedFindingImages = 20;
@@ -371,121 +371,28 @@ internal sealed class DatasetEvaluationService : IDatasetEvaluationService
         return text.Length <= EvaluationLimits.MaxReportLength ? text : null;
     }
 
-    private static EvaluationStatus ToEvaluationStatus(DatasetDbStatus status) => status switch
-    {
-        DatasetDbStatus.Unauthorized => EvaluationStatus.NotAuthorized,
-        DatasetDbStatus.NotFound => EvaluationStatus.NotFound,
-        DatasetDbStatus.Archived => EvaluationStatus.Archived,
-        _ => EvaluationStatus.Failed,
-    };
-
-    /// <summary>
-    /// Reads the project, its defect types and its images between two readings of the dataset
-    /// stamp. Equal stamps mean nothing changed in between, so what was read is one state of the
-    /// dataset and the stamp names it.
-    /// </summary>
+    /// <summary>A consistent state of the dataset (see <see cref="DatasetSnapshotReader"/>).</summary>
     private async Task<(EvaluationStatus Status, DatasetSnapshot? Snapshot)> ReadDatasetAsync(byte[] token, int projectId, CancellationToken cancellationToken)
     {
-        for (var attempt = 0; attempt < MaxReadAttempts; attempt++)
+        var (status, snapshot) = await DatasetSnapshotReader.ReadAsync(_dataset, _evaluations, token, projectId, EvaluationLimits.MaxImages, cancellationToken);
+        switch (status)
         {
-            var before = await _evaluations.GetDatasetStampAsync(token, projectId, cancellationToken);
-            if (before.Status != DatasetDbStatus.Done)
-            {
-                return (ToEvaluationStatus(before.Status), null);
-            }
-
-            var projects = await _dataset.ListProjectsAsync(token, includeArchived: true, cancellationToken);
-            if (projects.Status != DatasetDbStatus.Done)
-            {
-                return (ToEvaluationStatus(projects.Status), null);
-            }
-
-            ProjectInfo? project = null;
-            foreach (var candidate in projects.Projects)
-            {
-                if (candidate.ProjectId == projectId)
-                {
-                    project = candidate;
-                    break;
-                }
-            }
-
-            if (project is null)
-            {
+            case SnapshotStatus.Done:
+                return (EvaluationStatus.Done, snapshot);
+            case SnapshotStatus.NotAuthorized:
+                return (EvaluationStatus.NotAuthorized, null);
+            case SnapshotStatus.NotFound:
                 return (EvaluationStatus.NotFound, null);
-            }
-
-            if (project.IsArchived)
-            {
+            case SnapshotStatus.Archived:
                 return (EvaluationStatus.Archived, null);
-            }
-
-            if (project.Counts.Images > EvaluationLimits.MaxImages)
-            {
+            case SnapshotStatus.TooManyImages:
                 return (EvaluationStatus.TooManyImages, null);
-            }
-
-            var types = await _dataset.ListDefectTypesAsync(token, projectId, cancellationToken);
-            if (types.Status != DatasetDbStatus.Done)
-            {
-                return (ToEvaluationStatus(types.Status), null);
-            }
-
-            var images = new List<DatasetImage>(project.Counts.Images);
-            long after = 0;
-            while (true)
-            {
-                var page = await _dataset.ListImagesAsync(token, projectId, after, DatasetRules.ImagePageSize, cancellationToken);
-                if (page.Status != DatasetDbStatus.Done)
-                {
-                    return (ToEvaluationStatus(page.Status), null);
-                }
-
-                images.AddRange(page.Images);
-                if (images.Count > EvaluationLimits.MaxImages)
-                {
-                    return (EvaluationStatus.TooManyImages, null);
-                }
-
-                if (page.Images.Count < DatasetRules.ImagePageSize)
-                {
-                    break;
-                }
-
-                var last = page.Images[^1].ImageId;
-                if (last <= after)
-                {
-                    throw new DataAccessException(
-                        "Database call app.usp_Images_List returned a result that does not match the contract.",
-                        new InvalidDataException("The page is not ordered by image id."));
-                }
-
-                after = last;
-            }
-
-            var afterRead = await _evaluations.GetDatasetStampAsync(token, projectId, cancellationToken);
-            if (afterRead.Status != DatasetDbStatus.Done)
-            {
-                return (ToEvaluationStatus(afterRead.Status), null);
-            }
-
-            if (before.Stamp is { Length: 32 } first && afterRead.Stamp is { Length: 32 } second)
-            {
-                if (first.AsSpan().SequenceEqual(second))
-                {
-                    return (EvaluationStatus.Done, new DatasetSnapshot(project, types.Types, images, first));
-                }
-            }
-            else
-            {
-                throw new DataAccessException(
-                    "Database call app.usp_DatasetEvaluations_GetStamp returned a result that does not match the contract.",
-                    new InvalidDataException("The stamp is missing or has the wrong length."));
-            }
+            case SnapshotStatus.DatasetChanged:
+                _logger.EvaluationNotStored(projectId, "the dataset kept changing while it was read");
+                return (EvaluationStatus.DatasetChanged, null);
+            default:
+                return (EvaluationStatus.Failed, null);
         }
-
-        _logger.EvaluationNotStored(projectId, "the dataset kept changing while it was read");
-        return (EvaluationStatus.DatasetChanged, null);
     }
 
     /// <summary>Turns what the job reports into the stages the interface knows.</summary>
@@ -514,6 +421,3 @@ internal sealed class DatasetEvaluationService : IDatasetEvaluationService
         }
     }
 }
-
-/// <summary>One consistent state of a project's dataset, and the stamp the database gives it.</summary>
-internal sealed record DatasetSnapshot(ProjectInfo Project, IReadOnlyList<DefectType> DefectTypes, IReadOnlyList<DatasetImage> Images, byte[] Stamp);

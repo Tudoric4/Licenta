@@ -30,6 +30,30 @@ public static class MlApi
     public const string StageCheckingDiversity = "checking_diversity";
     public const string StageEstimating = "estimating";
 
+    /// <summary>The job of step 6: trains the models of a project and measures them on its fixed test set (docs/antrenare.md).</summary>
+    public const string TrainingJob = "training";
+
+    /// <summary>Stages reported by the <see cref="TrainingJob"/> job, in order (it starts with <see cref="StageReadingImages"/>).</summary>
+    public const string StageLoadingModels = "loading_models";
+    public const string StagePatchcoreFolds = "patchcore_folds";
+    public const string StageSegformerFolds = "segformer_folds";
+    public const string StageUnetppFolds = "unetpp_folds";
+    public const string StageMetaModel = "meta_model";
+    public const string StagePatchcoreFinal = "patchcore_final";
+    public const string StageSegformerFinal = "segformer_final";
+    public const string StageUnetppFinal = "unetpp_final";
+    public const string StageTesting = "testing";
+    public const string StageSaving = "saving";
+
+    /// <summary>Codes a failed <see cref="TrainingJob"/> job reports in <c>error.code</c>.</summary>
+    public const string ErrorNotEnoughData = "not_enough_data";
+    public const string ErrorDatasetUnreadable = "dataset_unreadable";
+    public const string ErrorTorchUnavailable = "torch_unavailable";
+    public const string ErrorWeightsUnavailable = "weights_unavailable";
+    public const string ErrorOutOfMemory = "out_of_memory";
+    public const string ErrorOutputUnavailable = "output_unavailable";
+    public const string ErrorInternal = "internal_error";
+
     /// <summary>A job id is 32 lower-case hexadecimal digits; anything else never reaches a URL.</summary>
     public static bool IsValidJobId(string? id)
     {

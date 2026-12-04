@@ -57,4 +57,34 @@ internal sealed class FakeProjectStore : IProjectStore
         Files.Remove(relativePath);
         Deleted.Add(relativePath);
     }
+
+    /// <summary>The model folders deleted, as (storage key, model key).</summary>
+    public List<(Guid Storage, Guid Model)> DeletedModelFolders { get; } = [];
+
+    public bool FailFolderDeletes { get; set; }
+
+    public bool FailHashes { get; set; }
+
+    public Task<FileDigest> HashAsync(string relativePath, long maxBytes, CancellationToken cancellationToken)
+    {
+        Journal.Add("hash:" + relativePath);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (FailHashes || !Files.TryGetValue(relativePath, out var content) || content.Length > maxBytes)
+        {
+            return Task.FromException<FileDigest>(new StorageException("hash failed"));
+        }
+
+        return Task.FromResult(new FileDigest(System.Security.Cryptography.SHA256.HashData(content), content.Length));
+    }
+
+    public void DeleteModelFolder(Guid storageKey, Guid modelKey)
+    {
+        Journal.Add("delete-model:" + modelKey.ToString("N"));
+        if (FailFolderDeletes)
+        {
+            throw new StorageException("delete failed");
+        }
+
+        DeletedModelFolders.Add((storageKey, modelKey));
+    }
 }
