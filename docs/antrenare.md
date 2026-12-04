@@ -103,7 +103,7 @@ antrenării. Baza păstrează cheia, nu calea (ca la imagini, `docs/dataset.md`)
 
 | Fișier | Conținut |
 |---|---|
-| `patchcore.safetensors` | Banca de memorie și tot ce trebuie pentru scor (proiecția, statisticile de normalizare a scorului) |
+| `patchcore.safetensors` | Banca de memorie (un singur tensor, float16). Configurația PatchCore stă în `meta.json`; proiecția aleatoare este folosită doar la alegerea coresetului, iar scorul este standardizat de meta-model, deci nu se păstrează |
 | `segformer.safetensors` | Ponderile rețelei finale |
 | `unetpp.safetensors` | Ponderile rețelei finale |
 | `meta.json` | Versiunea formatului, versiunea `licenta_ml`, corespondența canal → `class_index`, configurația fiecărui model (mărimi de intrare, normalizare), lista ordonată a trăsăturilor, media și abaterea lor, coeficienții și termenul liber ai regresiei logistice, pragul de decizie |
@@ -143,7 +143,7 @@ oricărui alt rând.
 | `StartedByUserId` | int (FK `Users`) | |
 | `StartedAt` | datetime2(3) | |
 | `FinishedAt` | datetime2(3) NULL | `NULL` exact când `State = 'running'` |
-| `DurationMs` | int NULL ≥ 0 | |
+| `DurationMs` | int NULL ≥ 0 | Setat exact la `succeeded`, `failed`, `cancelled` (o rulare `abandoned` nu are durată) |
 | `ErrorCode` | varchar(40) NULL | Cod stabil (litere mici ASCII, cifre, `_`), doar la `failed`; niciun text liber |
 | `EngineVersion` | varchar(20) NULL | Versiunea `licenta_ml`, la `succeeded` |
 
@@ -159,7 +159,7 @@ de rulări ale fiecărui proiect; cele care au un model nu se șterg cât exist�
 | `Version` | int ≥ 1 | Unic în proiect; cel mai mare + 1, nu se refolosește |
 | `State` | varchar(10) | `champion`, `challenger`, `archived`; cel mult un `champion` și cel mult un `challenger` pe proiect (indexuri unice filtrate) |
 | `ModelKey` | uniqueidentifier, unic | Folderul modelului |
-| `TrainingRunId` | bigint (FK `TrainingRuns`), unic | |
+| `TrainingRunId` | bigint, unic | Cheie externă compusă (`TrainingRunId`, `ProjectId`, `ModelKey`) către `TrainingRuns`: modelul este al proiectului și al folderului rulării lui |
 | `DatasetStamp` | binary(32) | Starea datasetului pe care a fost antrenat și măsurat |
 | `TestOkCount`, `TestDefectCount` | int ≥ 0 | Copiate din rulare (numărate de bază) |
 | `TruePositives`, `FalseNegatives`, `FalsePositives`, `TrueNegatives` | int ≥ 0 | Pozitiv = DEFECT. Constrângeri: `TruePositives + FalseNegatives = TestDefectCount`, `FalsePositives + TrueNegatives = TestOkCount` |
@@ -180,7 +180,7 @@ cheile lor pentru ca aplicația să le șteargă folderele.
 | Procedură | Parametri | Rezultat | 5 = Conflict înseamnă |
 |---|---|---|---|
 | `usp_TrainingRuns_Start` | `@ProjectId int, @DatasetStamp binary(32), @ModelKey uniqueidentifier, @Seed int, @MaxMissRatePermille smallint` | `Status, TrainingRunId, EvaluationVerdict, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount`; apoi (doar la 0) cheile `ModelKey` ale rulărilor abandonate de această pornire | **Poarta este închisă**: proiectul nu are nicio evaluare; cea mai nouă evaluare are altă ștampilă decât cea curentă; verdictul ei este `red`; sau `@DatasetStamp` diferă de ștampila curentă |
-| `usp_TrainingRuns_Finish` | `@TrainingRunId bigint, @State varchar(10), @ErrorCode varchar(41), @DurationMs int` | `Status` | Rularea nu mai este `running` |
+| `usp_TrainingRuns_Finish` | `@TrainingRunId bigint, @State varchar(10), @ErrorCode nvarchar(41), @DurationMs int` | `Status` | Rularea nu mai este `running` |
 | `usp_TrainingRuns_Complete` | `@TrainingRunId bigint, @TruePositives int, @FalseNegatives int, @FalsePositives int, @TrueNegatives int, @AurocPermyriad smallint, @PatchcoreSha256 binary(32), @PatchcoreSize bigint, @SegformerSha256 binary(32), @SegformerSize bigint, @UnetppSha256 binary(32), @UnetppSize bigint, @MetaSha256 binary(32), @MetaSize bigint, @DurationMs int, @EngineVersion varchar(21), @Report nvarchar(max)` | `Status, ModelId, Version, State`; apoi (doar la 0) cheile `ModelKey` ale modelelor șterse | Rularea nu mai este `running` |
 | `usp_TrainingRuns_List` | `@ProjectId int` | `Status`; apoi cel mult 50 de rânduri, cele mai noi întâi: `TrainingRunId, State, StartedAt, FinishedAt, StartedBy` (numele contului), `EvaluationVerdict, EvaluationWarningCount, Seed, MaxMissRatePermille, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount, DurationMs, ErrorCode, ModelId, ModelVersion` (ultimele două `NULL` fără model) | — |
 | `usp_Models_List` | `@ProjectId int` | `Status`; apoi modelele proiectului, versiunea cea mai mare întâi: `ModelId, Version, State, ModelKey, TrainingRunId, CreatedAt, CreatedBy, TestOkCount, TestDefectCount, TruePositives, FalseNegatives, FalsePositives, TrueNegatives, AurocPermyriad, EngineVersion, DatasetIsCurrent bit` | — |
@@ -200,13 +200,20 @@ Precizări:
   închisă în timpul antrenării; fișierele ei nu mai sunt ale nimănui. O rulare abandonată nu
   mai poate fi terminată (`_Finish` și `_Complete` întorc 5).
 - `_Start`: `@ModelKey` zero sau deja folosită (în `TrainingRuns` sau `Models`), `@Seed`
-  negativ, `@MaxMissRatePermille` în afara 0–200, orice parametru `NULL` → 2.
+  negativ, `@MaxMissRatePermille` în afara 0–200, orice parametru `NULL` → 2. Cheia deja
+  folosită se poate afla doar sub blocarea proiectului, deci acest 2 vine înaintea lui 4 și 6.
 - `_Finish`: `@State` este `failed` sau `cancelled` (altceva → 2); `@ErrorCode` este
-  obligatoriu la `failed` și interzis (`NULL`) la `cancelled`; forma lui greșită → 2.
+  obligatoriu la `failed` și interzis (`NULL`) la `cancelled`; forma lui greșită → 2;
+  `@DurationMs` este obligatoriu și ≥ 0. `@ErrorCode` este `nvarchar` (coloana rămâne
+  `varchar(40)`): într-un parametru `varchar`, SQL Server ar înlocui în tăcere un caracter ca
+  `ă` cu `a`, iar un cod greșit ar trece de verificare. Proiect arhivat între timp → 6, iar
+  rularea rămâne `running` până la regula de abandonare (un proiect arhivat nu mai primește
+  nicio scriere).
 - `_Complete`: sume care nu se potrivesc cu `TestDefectCount` / `TestOkCount` ale rulării,
   numere negative, mărimi în afara limitelor, hash-uri `NULL`, raport care nu este JSON sau
   depășește limita, `@EngineVersion` cu altă formă → 2. `@AurocPermyriad` poate fi `NULL`.
-  Proiect arhivat între timp → 6. Rularea devine `succeeded`; modelul primește
+  Potrivirea sumelor are nevoie de rulare, deci se verifică sub blocări, după 4 și înaintea
+  lui 6 și 5. Proiect arhivat între timp → 6. Rularea devine `succeeded`; modelul primește
   `Version = cea mai mare + 1` și starea `champion` dacă proiectul nu are un champion, altfel
   `challenger` (un challenger existent devine `archived`). `DatasetStamp` al modelului este
   cel al rulării. Ștampila curentă nu se mai compară: imaginile adăugate în timpul antrenării
@@ -214,8 +221,9 @@ Precizări:
 - `_SetChampion`: modelul devine `champion`, fostul champion devine `archived`. Model deja
   champion → 0 fără scriere. Proiect arhivat → 6. Promovarea automată, cu regula ei, este a
   Pasului 8; aici este doar alegerea explicită a unui Admin.
-- Orice procedură care arhivează un model aplică regula „cele mai noi 3 arhivate” și întoarce
-  cheile modelelor șterse. Rularea unui model șters rămâne (fără model) până la regula celor 50.
+- Orice procedură care arhivează un model aplică regula „cele mai noi 3 arhivate” (cele 3 cu
+  versiunea cea mai mare, nu cele arhivate cel mai recent) și întoarce cheile modelelor
+  șterse. `_SetChampion` întoarce al doilea set de rezultate la orice 0, gol când nu a scris. Rularea unui model șters rămâne (fără model) până la regula celor 50.
 - `_List`, `_Models_List` și `_Models_Get` merg și pe un proiect arhivat. `DatasetIsCurrent`
   se calculează cu o singură ștampilă curentă, sub blocarea proiectului (ca la evaluări).
 - Fiecare procedură care scrie verifică din nou, sub blocările ei, că apelantul mai este un

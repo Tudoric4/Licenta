@@ -1,11 +1,14 @@
-"""Downloads the backbone weights once: ``python -I -m licenta_ml.tools.fetch_weights``.
+"""Downloads the pretrained weights once: ``python -I -m licenta_ml.tools.fetch_weights``.
 
-Run by ``ml/setup.ps1``, never by the server. Standard library only. The only address ever
-requested is the pinned ``WEIGHTS_URL``; redirects are followed only to HTTPS hosts of Hugging
+Run by ``ml/setup.ps1``, never by the server. Standard library only. Every file of the registry
+in ``licenta_ml/models/pretrained.py`` is handled in turn: a file already present with the
+pinned size and SHA-256 is left alone, any other is downloaded. The only addresses ever
+requested are the pinned URLs of the registry; redirects are followed only to HTTPS hosts of Hugging
 Face (``huggingface.co`` / ``hf.co`` and their subdomains). At most the expected number of
 bytes is accepted. The download goes to a ``.part`` file next to the target, is checked for
 size and SHA-256, and only then renamed onto the target, so a half-written or tampered file
-never carries the final name. Exit code 0 on success (or when the file is already correct).
+never carries the final name. A failed file does not stop the others. Exit code 0 only when
+every file is present and verified at the end.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from licenta_ml.models.backbone import (
     default_weights_dir,
     file_matches,
 )
+from licenta_ml.models.pretrained import PRETRAINED_FILES
 
 TIMEOUT_SECONDS: Final = 60
 CHUNK_BYTES: Final = 1024 * 1024
@@ -45,6 +49,22 @@ class WeightsSpec:
     file_name: str = WEIGHTS_FILE_NAME
     size: int = WEIGHTS_SIZE
     sha256: str = WEIGHTS_SHA256
+    label: str = "backbone weights"
+    """Used in the messages: never a URL or a path."""
+
+
+def registry_specs() -> tuple[WeightsSpec, ...]:
+    """One spec per file of ``licenta_ml.models.pretrained.PRETRAINED_FILES``."""
+    return tuple(
+        WeightsSpec(
+            url=entry.url,
+            file_name=entry.file_name,
+            size=entry.size,
+            sha256=entry.sha256,
+            label=entry.label,
+        )
+        for entry in PRETRAINED_FILES.values()
+    )
 
 
 class DownloadError(Exception):
@@ -173,27 +193,44 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     spec: WeightsSpec | None = None,
+    specs: Sequence[WeightsSpec] | None = None,
     weights_dir: Path | None = None,
     open_url: OpenUrl = _default_open,
 ) -> int:
+    """Fetches ``specs`` (default: the whole registry; ``spec`` alone: just that one)."""
     del argv  # no options
-    spec = spec if spec is not None else WeightsSpec()
+    if spec is not None and specs is not None:
+        raise ValueError("give spec or specs, not both")
+    chosen = (spec,) if spec is not None else tuple(specs) if specs is not None else registry_specs()
+    names = [item.file_name for item in chosen]
+    if len(set(names)) != len(names) or any(Path(name).name != name for name in names):
+        raise ValueError("file names must be distinct plain names")
     directory = weights_dir if weights_dir is not None else default_weights_dir()
+    failed = 0
+    for item in chosen:
+        try:
+            if not _fetch_one(item, directory, open_url):
+                failed += 1
+        except KeyboardInterrupt:
+            print("Download cancelled.", file=sys.stderr)
+            return 130
+    return 1 if failed else 0
+
+
+def _fetch_one(spec: WeightsSpec, directory: Path, open_url: OpenUrl) -> bool:
+    label = spec.label[:1].upper() + spec.label[1:]
     target = directory / spec.file_name
     if file_matches(target, spec.size, spec.sha256):
-        print("Backbone weights already present and verified.")
-        return 0
-    print(f"Downloading the backbone weights ({spec.size // (1024 * 1024)} MiB)...")
+        print(f"{label} already present and verified.")
+        return True
+    print(f"Downloading the {spec.label} ({spec.size // (1024 * 1024)} MiB)...")
     try:
         download(spec, target, open_url)
     except DownloadError as error:
-        print(f"Could not download the backbone weights ({error}).", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("Download cancelled.", file=sys.stderr)
-        return 130
-    print("Backbone weights downloaded and verified.")
-    return 0
+        print(f"Could not download the {spec.label} ({error}).", file=sys.stderr)
+        return False
+    print(f"{label} downloaded and verified.")
+    return True
 
 
 if __name__ == "__main__":

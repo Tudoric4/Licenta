@@ -60,13 +60,18 @@ public sealed class ModelFolderTests : IDisposable
     [Theory]
     [InlineData("patchcore.safetensors", true)]
     [InlineData("meta.json", true)]
-    [InlineData("meta.json.1a2b.tmp", true)]
-    [InlineData("x.tmp", true)]
-    [InlineData(".tmp", false)]
+    [InlineData(".meta.json.0123456789abcdef.partial", true)]
+    [InlineData(".patchcore.safetensors.fedcba9876543210.partial", true)]
+    [InlineData(".meta.json.0123456789abcde.partial", false)]
+    [InlineData(".meta.json.0123456789ABCDEF.partial", false)]
+    [InlineData(".meta.json.0123456789abcdeg.partial", false)]
+    [InlineData(".notes.txt.0123456789abcdef.partial", false)]
+    [InlineData("meta.json.0123456789abcdef.partial", false)]
+    [InlineData(".meta.json.0123456789abcdef.partial.exe", false)]
+    [InlineData("x.tmp", false)]
+    [InlineData(".partial", false)]
     [InlineData("notes.txt", false)]
     [InlineData("META.JSON", false)]
-    [InlineData("a b.tmp", false)]
-    [InlineData("é.tmp", false)]
     [InlineData("", false)]
     public void Only_the_known_files_and_temporary_files_belong_to_a_model_folder(string name, bool expected) =>
         Assert.Equal(expected, ProjectPaths.IsModelFolderEntry(name));
@@ -147,7 +152,7 @@ public sealed class ModelFolderTests : IDisposable
     [Fact]
     public void A_model_folder_is_deleted_with_its_files_and_temporary_files()
     {
-        WriteModel([.. ProjectPaths.ModelFiles, "meta.json.0a1b2c.tmp"]);
+        WriteModel([.. ProjectPaths.ModelFiles, ".meta.json.0a1b2c3d4e5f6071.partial"]);
 
         _store.DeleteModelFolder(Storage, Model);
 
@@ -179,12 +184,12 @@ public sealed class ModelFolderTests : IDisposable
     public void A_sub_folder_is_never_deleted()
     {
         WriteModel(ProjectPaths.MetaFile);
-        Directory.CreateDirectory(Path.Combine(ModelFolder, "meta.json.tmp"));
-        File.WriteAllText(Path.Combine(ModelFolder, "meta.json.tmp", "keep.txt"), "x");
+        Directory.CreateDirectory(Path.Combine(ModelFolder, ".meta.json.0a1b2c3d4e5f6071.partial"));
+        File.WriteAllText(Path.Combine(ModelFolder, ".meta.json.0a1b2c3d4e5f6071.partial", "keep.txt"), "x");
 
         Assert.Throws<StorageException>(() => _store.DeleteModelFolder(Storage, Model));
 
-        Assert.True(File.Exists(Path.Combine(ModelFolder, "meta.json.tmp", "keep.txt")));
+        Assert.True(File.Exists(Path.Combine(ModelFolder, ".meta.json.0a1b2c3d4e5f6071.partial", "keep.txt")));
     }
 
     [WindowsFact]

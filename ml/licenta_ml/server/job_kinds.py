@@ -1,5 +1,5 @@
 """Job kinds available in production (docs/api.md, "Tipul environment_check",
-"Tipul dataset_evaluation")."""
+"Tipul dataset_evaluation", "Tipul training")."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from licenta_ml.dataset_quality.params import DatasetEvaluationParams
 from licenta_ml.server.config import Settings
 from licenta_ml.server.jobs import JobContext, JobKind, RunFunction
 from licenta_ml.server.schemas import RequestModel
+from licenta_ml.training.params import TrainingParams
 
 _LOG = logging.getLogger(__name__)
 
@@ -101,10 +102,23 @@ def dataset_evaluation_runner(data_root: Path) -> RunFunction:
     return run
 
 
+def training_runner(data_root: Path) -> RunFunction:
+    """The ``training`` job, reading the dataset and writing the model below ``data_root``."""
+
+    def run(params: TrainingParams, context: JobContext) -> Mapping[str, Any]:
+        # Imported on the first job: NumPy and PyTorch are not needed to start the server.
+        from licenta_ml.training.pipeline import run_training
+
+        return run_training(data_root, params, context)
+
+    return run
+
+
 def default_job_kinds(settings: Settings) -> dict[str, JobKind]:
     return {
         "environment_check": JobKind(EnvironmentCheckParams, run_environment_check),
         "dataset_evaluation": JobKind(
             DatasetEvaluationParams, dataset_evaluation_runner(settings.data_root)
         ),
+        "training": JobKind(TrainingParams, training_runner(settings.data_root)),
     }

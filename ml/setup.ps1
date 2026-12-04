@@ -14,23 +14,24 @@
       4. Installs the licenta_ml package itself, editable, without dependencies.
       5. Installs PyTorch with CUDA from requirements-torch.lock with --require-hashes
          (about 3 GB; skipped with -SkipTorch).
-      6. Downloads the pretrained backbone weights used by the dataset evaluation and by
-         training (ml\weights, about 276 MB) from a pinned address and checks their SHA-256
-         (skipped with -SkipTorch or -SkipWeights; nothing is downloaded when the file is
-         already there with the right hash).
+      6. Downloads the pretrained weights into ml\weights: the WideResNet50-2 backbone of the
+         dataset evaluation and PatchCore (about 276 MB), the ResNet-34 encoder of U-Net++
+         (about 87 MB) and the MiT-B0 encoder of SegFormer (about 14 MB), each from a pinned
+         address, checking its SHA-256 (skipped with -SkipTorch or -SkipWeights; a file
+         already there with the right hash is not downloaded again).
       7. Prints a short verification.
 
     Running it again updates the existing environment. Packages are downloaded only through pip
-    and checked against the hashes in the lock files; the weights are checked against the hash
-    fixed in licenta_ml/models/backbone.py.
+    and checked against the hashes in the lock files; the weights are checked against the hashes
+    fixed in licenta_ml/models/pretrained.py.
 
 .PARAMETER SkipTorch
     Does not install PyTorch. The server starts and answers; environment_check then reports
     torch_installed = false.
 
 .PARAMETER SkipWeights
-    Does not download the backbone weights. The dataset evaluation then skips its diversity and
-    estimate checks and says so.
+    Does not download any pretrained weights. The dataset evaluation then skips its diversity
+    and estimate checks and says so, and training fails with weights_unavailable.
 
 .PARAMETER Recreate
     Deletes ml\.venv first and builds it from scratch.
@@ -139,10 +140,10 @@ else {
 }
 
 if ($SkipTorch -or $SkipWeights) {
-    Write-Host 'Backbone weights skipped.'
+    Write-Host 'Pretrained weights skipped.'
 }
 else {
-    # The module downloads only from the address fixed in the code and refuses a file whose
+    # The module downloads only from the addresses fixed in the code and refuses a file whose
     # size or SHA-256 differs; an existing, correct file is left alone.
     Invoke-Native $venvPython -I -m licenta_ml.tools.fetch_weights
 }

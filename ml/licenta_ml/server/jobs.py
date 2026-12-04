@@ -14,7 +14,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
-from licenta_ml.server.errors import ERRORS
+from licenta_ml.server.errors import ERRORS, JOB_ERRORS
 from licenta_ml.server.schemas import ErrorInfo, JobResponse, JobStateName
 
 _LOG = logging.getLogger(__name__)
@@ -41,6 +41,19 @@ class JobNotFoundError(Exception):
 
 class JobCancelledError(Exception):
     """Raised inside a job by ``JobContext.raise_if_cancelled``."""
+
+
+class JobFailedError(Exception):
+    """Raised inside a job to end it as ``failed`` with a stable code of ``JOB_ERRORS``.
+
+    The code is the only thing the client sees; the message is the generic one of the code.
+    """
+
+    def __init__(self, code: str) -> None:
+        if code not in JOB_ERRORS:
+            raise ValueError("unknown job error code")
+        super().__init__(code)
+        self.code = code
 
 
 RunFunction = Callable[[Any, "JobContext"], Mapping[str, Any]]
@@ -248,6 +261,15 @@ class JobManager:
         except JobCancelledError:
             with self._lock:
                 self._finish_locked(job, "cancelled")
+            return
+        except JobFailedError as failure:
+            _LOG.warning("Job %s (%s) failed: %s", job.id, job.kind, failure.code)
+            with self._lock:
+                self._finish_locked(
+                    job,
+                    "failed",
+                    error=ErrorInfo(code=failure.code, message=JOB_ERRORS[failure.code]),
+                )
             return
         except Exception:
             _LOG.exception("Job %s (%s) failed", job.id, job.kind)

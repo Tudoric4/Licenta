@@ -402,7 +402,14 @@ internal sealed class TrainingService : ITrainingService
     /// The parameters of the job (docs/api.md, "Tipul training"). Paths are built here from keys,
     /// never read from the database, so they cannot leave the project folder.
     /// </summary>
-    internal static JsonDocument BuildParameters(DatasetSnapshot snapshot, TrainingSettings settings, Guid modelKey)
+    internal static JsonDocument BuildParameters(DatasetSnapshot snapshot, TrainingSettings settings, Guid modelKey) =>
+        BuildParameters(snapshot, settings, modelKey, TrainingRules.Folds, TrainingRules.MaxEpochs);
+
+    /// <summary>
+    /// The same with the number of folds and of epochs chosen by the caller: the application
+    /// always sends its own two constants; a test of the real job uses small ones to stay short.
+    /// </summary>
+    internal static JsonDocument BuildParameters(DatasetSnapshot snapshot, TrainingSettings settings, Guid modelKey, int folds, int maxEpochs)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(settings);
@@ -414,8 +421,8 @@ internal sealed class TrainingService : ITrainingService
             writer.WriteStartObject();
             writer.WriteNumber("seed", settings.Seed);
             writer.WriteNumber("max_miss_rate_permille", settings.MaxMissRatePermille);
-            writer.WriteNumber("folds", TrainingRules.Folds);
-            writer.WriteNumber("max_epochs", TrainingRules.MaxEpochs);
+            writer.WriteNumber("folds", folds);
+            writer.WriteNumber("max_epochs", maxEpochs);
             writer.WriteString("output_dir", ProjectPaths.ModelFolder(project.StorageKey, modelKey));
 
             writer.WriteStartArray("defect_types");

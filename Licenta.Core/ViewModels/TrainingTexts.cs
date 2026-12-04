@@ -75,8 +75,11 @@ internal static class TrainingTexts
     public static string PercentUp(double fraction, CultureInfo culture) =>
         (Math.Ceiling(Math.Round(fraction * 10_000, 6)) / 100).ToString("0.##", culture);
 
-    /// <summary>A score between 0 and 1 (AUROC, threshold, IoU) with three decimals.</summary>
-    public static string Score(double value, CultureInfo culture) => value.ToString("0.000", culture);
+    /// <summary>
+    /// A score between 0 and 1 (AUROC, threshold, IoU) with four decimals: the precision the
+    /// report and the database keep, so 0.9996 is never shown as a perfect 1.000.
+    /// </summary>
+    public static string Score(double value, CultureInfo culture) => value.ToString("0.0000", culture);
 
     /// <summary>A duration as hours, minutes and seconds.</summary>
     public static string Duration(TimeSpan duration, CultureInfo culture)

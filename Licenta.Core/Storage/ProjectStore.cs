@@ -57,7 +57,8 @@ internal static class ProjectPaths
 
     /// <summary>
     /// True for what may be found in a model folder and deleted with it: the four model files and
-    /// the temporary files the ML server writes before renaming them (names ending in ".tmp").
+    /// the temporary files the ML server writes before renaming them, named
+    /// <c>.{file name}.{16 hexadecimal digits}.partial</c> (ml/licenta_ml/training/artifacts.py).
     /// </summary>
     public static bool IsModelFolderEntry(string name)
     {
@@ -67,20 +68,34 @@ internal static class ProjectPaths
             return true;
         }
 
-        if (name.Length is <= 4 or > 200 || !name.EndsWith(".tmp", StringComparison.Ordinal))
+        const string Suffix = ".partial";
+        const int TokenLength = 16;
+        foreach (var file in ModelFiles)
         {
-            return false;
-        }
-
-        foreach (var c in name)
-        {
-            if (!(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
+            // ".", the file name, ".", the token, the suffix.
+            if (name.Length != 1 + file.Length + 1 + TokenLength + Suffix.Length
+                || name[0] != '.'
+                || string.CompareOrdinal(name, 1, file, 0, file.Length) != 0
+                || name[1 + file.Length] != '.'
+                || !name.EndsWith(Suffix, StringComparison.Ordinal))
             {
-                return false;
+                continue;
+            }
+
+            var token = name.AsSpan(2 + file.Length, TokenLength);
+            var hex = true;
+            foreach (var c in token)
+            {
+                hex &= c is (>= '0' and <= '9') or (>= 'a' and <= 'f');
+            }
+
+            if (hex)
+            {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     public static string Extension(ImageFormat format) => format switch

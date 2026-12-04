@@ -15,10 +15,14 @@ The HTTP contract is `docs/api.md`; this folder implements it.
 - `licenta_ml/dataset_quality/` (continued) - `features.py`, `diversity.py`, `estimate.py` and
   `deep.py` are the checks that need the backbone; they are skipped, and the report says so,
   when PyTorch or the weights are missing.
-- `licenta_ml/models/` - the pretrained WideResNet50-2 backbone: file name, pinned address,
-  size and SHA-256 of the weights (`backbone.py`) and the network definition (`wide_resnet.py`).
-- `licenta_ml/tools/fetch_weights.py` - downloads the weights into `weights/` (run by
-  `setup.ps1`; the server itself never touches the network).
+- `licenta_ml/models/` - the network definitions, written in the project (no timm,
+  torchvision or transformers): the pretrained WideResNet50-2 backbone (`backbone.py`,
+  `wide_resnet.py`); the segmentation networks behind one entry point (`segmentation.py`):
+  SegFormer-B0 (`mit.py`, `segformer.py`) and U-Net++ with a ResNet-34 encoder (`resnet.py`,
+  `unetpp.py`); `pretrained.py` is the registry of the pretrained files (name, pinned address,
+  size, SHA-256, licence).
+- `licenta_ml/tools/fetch_weights.py` - downloads every file of that registry into `weights/`
+  (run by `setup.ps1`; the server itself never touches the network).
 - `tests/` - pytest suite; runs on CPU on Windows and Linux. Tests that need PyTorch or the
   weights are skipped where those are not installed.
 - `requirements-pip.lock` - pip itself, pinned with hashes; installed first.
