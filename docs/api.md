@@ -129,7 +129,7 @@ Răspuns rapid, fără GPU și fără PyTorch.
 {
   "status": "ok",
   "api_version": 1,
-  "server_version": "0.5.0",
+  "server_version": "0.6.0",
   "uptime_seconds": 12.4,
   "torch_loaded": false,
   "active_job_id": null
@@ -200,7 +200,7 @@ Obiectul `Job`:
 | `progress` | Număr între 0 și 1, care nu scade |
 | `stage` | Cod scurt al etapei curente (definit de fiecare tip de job) sau `null` |
 | `result` | Obiect definit de tipul jobului; prezent doar în starea `succeeded` |
-| `error` | `{ "code", "message" }`, doar în starea `failed`; aceleași reguli ca la erorile HTTP |
+| `error` | `{ "code", "message" }`, doar în starea `failed`; aceleași reguli ca la erorile HTTP. `code` este `internal_error` sau un cod definit de tipul jobului |
 
 Stările `succeeded`, `failed` și `cancelled` sunt finale. Serverul ține minte ultimele 20 de
 joburi terminate; cele mai vechi răspund `404 job_not_found`. Joburile nu supraviețuiesc
@@ -381,7 +381,142 @@ rețeaua: dacă fișierul lipsește sau are alt hash, grupele care au nevoie de 
 (`backbone_unavailable`). Hash-ul este verificat din nou la fiecare încărcare, iar fișierul se
 citește doar ca `safetensors`.
 
-## Endpoint-uri planificate pentru pașii 6–8
+#### Tipul `training` (Pasul 6)
+
+Antrenează modelele unui proiect și le măsoară pe setul fix de test. Ce face fiecare etapă
+și de ce este în `docs/antrenare.md`; aici este doar forma cererii și a răspunsului.
+
+Parametri:
+
+```json
+{
+  "seed": 1,
+  "max_miss_rate_permille": 10,
+  "folds": 5,
+  "max_epochs": 60,
+  "output_dir": "projects/0f8fad5bd9cb469fa16570867728950e/models/9b2d5b4678f14f0f8d8c1f6f0e2a7c11",
+  "defect_types": [ { "class_index": 1, "active": true } ],
+  "images": [
+    {
+      "id": 1024,
+      "path": "projects/0f8fad5bd9cb469fa16570867728950e/work/7c9e6679742540de944be07fc1f90ae7.png",
+      "label": "defect",
+      "split": "train",
+      "mask_path": "projects/0f8fad5bd9cb469fa16570867728950e/masks/3f2504e04f8911d39a0c0305e82c3301.png",
+      "group": 17
+    }
+  ]
+}
+```
+
+| Câmp | Reguli |
+|---|---|
+| `seed` | Întreg 0–2147483647 |
+| `max_miss_rate_permille` | Întreg 0–200: rata de defecte ratate acceptată la alegerea pragului |
+| `folds` | Întreg 2–10 (aplicația trimite 5) |
+| `max_epochs` | Întreg 1–500: limita de epoci a unei antrenări de segmentare (oprirea timpurie o poate scurta) |
+| `output_dir` | Exact forma `projects/<32 hex>/models/<32 hex>`, cu litere mici; aceeași cheie de proiect ca imaginile |
+| `defect_types` | 1–32 intrări; `class_index` 1–255, fără repetări |
+| `images` | 1–20000 intrări; `id` întreg 1–2^63−1, fără repetări; `path` fără repetări |
+| `images[].path`, `.label`, `.split`, `.mask_path`, `.group` | Aceleași reguli ca la `dataset_evaluation` |
+
+În plus, **un grup (`group`) nu poate avea imagini și în `train`, și în `test`**: setul fix de
+test nu ajunge la antrenare nici printr-o copie aproape identică. Orice abatere este
+`422 invalid_request` la `POST /jobs`, înainte ca jobul să existe.
+
+Etape (`stage`), în ordine: `reading_images`, `loading_models`, `patchcore_folds`,
+`segformer_folds`, `unetpp_folds`, `meta_model`, `patchcore_final`, `segformer_final`,
+`unetpp_final`, `testing`, `saving`. Anularea este verificată la fiecare imagine citită și la
+fiecare lot de antrenare sau de predicție.
+
+Rezultat:
+
+```json
+{
+  "engine_version": "0.6.0",
+  "duration_seconds": 1834.2,
+  "device": "cuda",
+  "seed": 1,
+  "dataset": {
+    "train_ok": 240, "train_defect": 64, "train_defect_annotated": 60,
+    "test_ok": 60, "test_defect": 16,
+    "defect_types": [ { "class_index": 1, "train": 40, "test": 10 } ]
+  },
+  "models": {
+    "patchcore": { "file": "patchcore.safetensors", "sha256": "<64 hex>", "size": 104857600, "memory_patches": 40000 },
+    "segformer": { "file": "segformer.safetensors", "sha256": "<64 hex>", "size": 15000000, "epochs": 31 },
+    "unetpp": { "file": "unetpp.safetensors", "sha256": "<64 hex>", "size": 64000000, "epochs": 27 },
+    "meta": { "file": "meta.json", "sha256": "<64 hex>", "size": 2048 }
+  },
+  "validation": {
+    "folds": 5,
+    "images": 304, "ok": 240, "defect": 64,
+    "auroc": 0.998,
+    "model_auroc": { "patchcore": 0.97, "segformer": 0.985, "unetpp": 0.99 },
+    "threshold": 0.37,
+    "max_miss_rate_permille": 10,
+    "missed": 0,
+    "false_rejects": 5
+  },
+  "test": {
+    "images": 76, "ok": 60, "defect": 16,
+    "true_positives": 16, "false_negatives": 0, "false_positives": 1, "true_negatives": 59,
+    "confidence_level": 0.95,
+    "accuracy": { "value": 0.9868, "low": 0.9289, "high": 0.9997 },
+    "miss_rate": { "value": 0.0, "low": 0.0, "high": 0.2059 },
+    "false_reject_rate": { "value": 0.0167, "low": 0.0004, "high": 0.0894 },
+    "auroc": 0.999,
+    "model_auroc": { "patchcore": 0.98, "segformer": 0.99, "unetpp": 0.99 },
+    "false_negative_ids": [],
+    "false_positive_ids": [ 2231 ],
+    "defect_types": [
+      { "class_index": 1, "images": 10, "detected": 10, "type_correct": 9, "iou": 0.61 }
+    ]
+  }
+}
+```
+
+| Câmp | Conținut |
+|---|---|
+| `device` | `cuda` sau `cpu` |
+| `dataset` | Ce a folosit efectiv jobul. `train_defect_annotated`: pozele cu defect din antrenare care au mască. `defect_types`: câte o intrare pentru fiecare tip **activ**, în ordinea `class_index`; numără pozele a căror mască îl conține |
+| `models.*.file` | Numele fix al fișierului din `output_dir` (`patchcore.safetensors`, `segformer.safetensors`, `unetpp.safetensors`, `meta.json`); `sha256` cu litere mici; `size` 1–2147483648 |
+| `models.patchcore.memory_patches` | Mărimea băncii de memorie (întreg ≥ 1) |
+| `models.segformer.epochs`, `models.unetpp.epochs` | Epocile modelului final (1–`max_epochs`) |
+| `validation` | Predicțiile out-of-fold pe partea de antrenare. `auroc` și `model_auroc.*`: între 0 și 1. `threshold`: pragul ales, între 0 și 1 (o imagine este DEFECT dacă probabilitatea ei este ≥ prag). `missed`, `false_rejects`: numărul de poze de validare greșite la acest prag |
+| `test` | Măsurat o singură dată, pe setul fix de test. `images = ok + defect`; `true_positives + false_negatives = defect`; `false_positives + true_negatives = ok` (pozitiv = DEFECT) |
+| `test.accuracy`, `.miss_rate`, `.false_reject_rate` | Proporția și intervalul ei Clopper–Pearson la nivelul `confidence_level` (mereu 0,95); `low ≤ value ≤ high`, toate între 0 și 1. `miss_rate` = `false_negatives / defect`; `false_reject_rate` = `false_positives / ok` |
+| `test.auroc`, `test.model_auroc.*` | Între 0 și 1 (testul are mereu ambele clase: altfel jobul nu pornește) |
+| `test.false_negative_ids`, `.false_positive_ids` | Id-urile pozelor de test greșite, crescător, cel mult 200 fiecare (numărul total este în matricea de confuzie) |
+| `test.defect_types` | Câte o intrare pentru fiecare tip activ, în ordinea `class_index`. `images`: pozele de test a căror mască îl conține; `detected`: câte dintre ele au fost declarate DEFECT; `type_correct`: la câte dintre cele detectate tipul prezis este unul dintre tipurile din mască; `iou`: intersecție / reuniune pe pixeli peste pozele de test, între 0 și 1, sau `null` dacă reuniunea este goală |
+
+Același seed și aceleași date dau aceleași părți și aceeași ordine a datelor; pe placa video
+numerele pot diferi ușor de la o rulare la alta.
+
+Jobul ajunge `failed` cu unul dintre codurile de mai jos în `error.code` (aceste coduri apar
+doar în obiectul `Job`, nu ca răspunsuri HTTP):
+
+| `error.code` | Când |
+|---|---|
+| `not_enough_data` | Datele nu îndeplinesc condițiile minime din `docs/antrenare.md` |
+| `dataset_unreadable` | O imagine sau o mască lipsește ori nu este fișierul așteptat |
+| `torch_unavailable` | PyTorch nu este instalat sau nu se poate încărca |
+| `weights_unavailable` | Lipsește sau nu se potrivește un fișier de ponderi preantrenate |
+| `out_of_memory` | Memoria plăcii video (sau a calculatorului) nu a ajuns |
+| `output_unavailable` | Folderul de ieșire există deja sau nu poate fi scris |
+| `internal_error` | Orice altceva |
+
+La eșec sau anulare serverul șterge ce a scris în `output_dir`, inclusiv folderul.
+
+#### Ponderile preantrenate ale rețelelor de segmentare
+
+SegFormer (MiT-B0) și encoderul U-Net++ pornesc de la ponderi preantrenate pe ImageNet,
+păstrate în `ml/weights/` lângă cele ale backbone-ului și descărcate de `ml/setup.ps1` la fel:
+de la o revizie fixată, cu mărimea și SHA-256 verificate. Numele, adresa, mărimea, hash-ul și
+licența fiecărui fișier sunt constante în `licenta_ml/models/pretrained.py`. Fără ele jobul
+`training` eșuează cu `weights_unavailable`; serverul nu le descarcă niciodată singur.
+
+## Endpoint-uri planificate pentru pașii 7–8
 
 Fixate aici ca formă, pentru ca sistemul de joburi și clientul să nu trebuiască refăcute.
 Câmpurile exacte ale parametrilor și rezultatelor se completează la pasul respectiv, în acest
@@ -390,7 +525,6 @@ sunt prelucrate de aplicație.
 
 | Pas | Cerere | Rol |
 |---|---|---|
-| 6 | `POST /jobs`, `kind: "training"` | Antrenarea inițială. Parametri: imaginile, tipurile de defecte, folderul de ieșire (relativ), seed, ținta de defecte ratate. Rezultat: metricile pe setul fix de test, căile și SHA-256 ale ponderilor |
 | 7 | `POST /inference/sessions` | Încarcă modelul Champion al unui proiect în VRAM și îl încălzește. `409 gpu_busy` dacă rulează un job. Răspuns: `session_id` |
 | 7 | `POST /inference/sessions/{id}/predict` | O imagine: fie `{ "path": "..." }`, fie corp `image/png` / `image/jpeg` (cameră). Răspuns: verdict, tipul defectului, scoruri, masca (PNG, base64), timpul de calcul |
 | 7 | `DELETE /inference/sessions/{id}` | Eliberează modelul din VRAM |
@@ -404,7 +538,8 @@ Reguli care se aplică deja acestor endpoint-uri:
 - Ponderile se încarcă doar din `safetensors`, din interiorul rădăcinii de date, după
   compararea SHA-256 cu valoarea primită de la aplicație (care o are din baza de date).
 - Setul fix de test este marcat de aplicație în parametrii jobului; serverul refuză un job de
-  antrenare în care aceeași imagine apare și la antrenare, și la test.
+  antrenare în care aceeași imagine (sau același grup de aproape-duplicate) apare și la
+  antrenare, și la test.
 
 ## Limite cunoscute
 

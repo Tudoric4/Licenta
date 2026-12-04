@@ -25,7 +25,7 @@ nu a atins `LicentaDb`.
 | 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows, inclusiv cu camera reală |
 | 5 | Modulul de evaluare a datasetului | gata; verificat pe Windows cu poze sintetice (pragurile rămân de verificat pe poze reale) |
-| 6 | Antrenarea inițială, model Champion v1 | neînceput |
+| 6 | Antrenarea inițială, model Champion v1 | **în lucru** (branch `pas-6-antrenare-initiala`; contractul este `docs/antrenare.md` și `docs/api.md`, „Tipul `training`”) |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
