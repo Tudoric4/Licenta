@@ -60,6 +60,13 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         "app.usp_DatasetEvaluations_Save",
         "app.usp_DatasetEvaluations_List",
         "app.usp_DatasetEvaluations_Get",
+        "app.usp_TrainingRuns_Start",
+        "app.usp_TrainingRuns_Finish",
+        "app.usp_TrainingRuns_Complete",
+        "app.usp_TrainingRuns_List",
+        "app.usp_Models_List",
+        "app.usp_Models_Get",
+        "app.usp_Models_SetChampion",
     };
 
     // ----- Lock order -----
@@ -310,6 +317,9 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
 
             // Migration 004, likewise.
             _ when EvaluationTestKit.Procedures.Contains(procedure) => EvaluationTestKit.WellFormedParameters(procedure, token),
+
+            // Migration 005, likewise.
+            _ when TrainingTestKit.Procedures.Contains(procedure) => TrainingTestKit.WellFormedParameters(procedure, token),
             _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
         };
     }
