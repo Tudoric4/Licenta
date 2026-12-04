@@ -475,6 +475,29 @@ salvare și reîncărcare dau aceleași predicții.
 
 **De verificat pe Windows.** Antrenare completă pe GPU, consumul de VRAM, durata, metricile.
 
+**Cum s-a făcut (abateri și precizări).** Contractul complet este `docs/antrenare.md`; forma
+jobului este în `docs/api.md`, „Tipul `training`”.
+
+- SegFormer (MiT-B0) și U-Net++ au definițiile rețelelor scrise în proiect, fără pachetele
+  `segmentation_models_pytorch`, `timm` și `torchvision` (decizia utilizatorului din
+  2026-12-04, aceeași ca pentru backbone la Pasul 5): rezultatul este același, fără trei
+  dependențe mari. Ponderile preantrenate sunt fișiere `safetensors` descărcate de
+  `ml/setup.ps1` de la o revizie fixată și verificate prin SHA-256.
+- „Căi” în tabelul `Models`: înlocuite de o cheie (`ModelKey`) și de nume fixe de fișiere, din
+  același motiv ca la imagini (`docs/dataset.md`): baza nu păstrează căi.
+- „Rata de defecte ratate cerută de proiect” este un parametru al fiecărei antrenări
+  (`MaxMissRatePermille`, păstrat în `TrainingRuns`), cu valoarea implicită dedusă din ținta
+  de acuratețe a proiectului (1 − țintă). Nu este o setare a proiectului: ar fi schimbat
+  ștampila datasetului fără ca datele să se fi schimbat.
+- Primul model reușit al unui proiect devine Champion. Un model antrenat ulterior devine
+  Challenger și poate fi făcut Champion doar explicit, de un Admin (`usp_Models_SetChampion`).
+  Promovarea automată, cu regula ei, rămâne a Pasului 8.
+- Poarta antrenării (evaluare actuală, care nu este roșie) este impusă de bază în
+  `usp_TrainingRuns_Start`, iar numerele matricei de confuzie ale unui model trebuie să se
+  potrivească cu mărimea setului de test numărată de bază la pornire.
+- Acuratețea și intervalele ei afișate sunt recalculate în aplicație din matricea de confuzie
+  păstrată în bază; valorile calculate de server sunt doar comparate cu ele.
+
 ---
 
 ## Pasul 7 — Inspecția
