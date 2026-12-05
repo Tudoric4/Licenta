@@ -54,6 +54,21 @@ public static class MlApi
     public const string ErrorOutputUnavailable = "output_unavailable";
     public const string ErrorInternal = "internal_error";
 
+    /// <summary>
+    /// The job of step 8: measures a stored model on a list of test images with exactly the code
+    /// the training measures its model with (docs/feedback.md). Its stages are
+    /// <see cref="StageLoadingModels"/> and <see cref="StageTesting"/>.
+    /// </summary>
+    public const string ModelEvaluationJob = "model_evaluation";
+
+    /// <summary>
+    /// Code a failed <see cref="ModelEvaluationJob"/> job reports when a file of the model is
+    /// missing, differs from its hash or is not valid. The job also fails with
+    /// <see cref="ErrorDatasetUnreadable"/>, <see cref="ErrorTorchUnavailable"/>,
+    /// <see cref="ErrorOutOfMemory"/> and <see cref="ErrorInternal"/>.
+    /// </summary>
+    public const string ErrorModelUnavailable = "model_unavailable";
+
     /// <summary>Largest working copy the server accepts (PNG, 512 x 512), in bytes.</summary>
     public const int MaxInferenceImageBytes = 8 * 1024 * 1024;
 

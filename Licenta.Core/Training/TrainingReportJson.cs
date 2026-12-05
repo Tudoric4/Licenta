@@ -189,50 +189,78 @@ public static class TrainingReportJson
             writer.WriteNumber("false_rejects", validation.FalseRejects);
             writer.WriteEndObject();
 
-            var test = report.Test;
-            writer.WriteStartObject("test");
-            writer.WriteNumber("images", test.Images);
-            writer.WriteNumber("ok", test.Ok);
-            writer.WriteNumber("defect", test.Defect);
-            writer.WriteNumber("true_positives", test.TruePositives);
-            writer.WriteNumber("false_negatives", test.FalseNegatives);
-            writer.WriteNumber("false_positives", test.FalsePositives);
-            writer.WriteNumber("true_negatives", test.TrueNegatives);
-            writer.WriteNumber("confidence_level", test.ConfidenceLevel);
-            WriteInterval(writer, "accuracy", test.Accuracy);
-            WriteInterval(writer, "miss_rate", test.MissRate);
-            WriteInterval(writer, "false_reject_rate", test.FalseRejectRate);
-            writer.WriteNumber("auroc", test.Auroc);
-            WriteAurocs(writer, test.ModelAuroc);
-            WriteIds(writer, "false_negative_ids", test.FalseNegativeIds);
-            WriteIds(writer, "false_positive_ids", test.FalsePositiveIds);
-            writer.WriteStartArray("defect_types");
-            foreach (var type in test.DefectTypes)
-            {
-                writer.WriteStartObject();
-                writer.WriteNumber("class_index", type.ClassIndex);
-                writer.WriteNumber("images", type.Images);
-                writer.WriteNumber("detected", type.Detected);
-                writer.WriteNumber("type_correct", type.TypeCorrect);
-                if (type.Iou is { } iou)
-                {
-                    writer.WriteNumber("iou", iou);
-                }
-                else
-                {
-                    writer.WriteNull("iou");
-                }
-
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndArray();
-            writer.WriteEndObject();
+            WriteTest(writer, report.Test);
 
             writer.WriteEndObject();
         }
 
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>
+    /// The <c>test</c> object alone, or null when it is not a valid one: the same rules as inside
+    /// a whole report (the result of the job <c>model_evaluation</c> carries one).
+    /// </summary>
+    internal static TrainingTestResult? TryParseTest(JsonElement element)
+    {
+        try
+        {
+            Require(element.ValueKind == JsonValueKind.Object);
+            return ParseTest(element);
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidOperationException or KeyNotFoundException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The rule of the engine version of a report (and of the database column).</summary>
+    internal static bool IsValidEngineVersion(string? value) => IsEngineVersion(value);
+
+    /// <summary>Writes the <c>test</c> object in the form <see cref="TryParseTest"/> reads.</summary>
+    internal static void WriteTest(Utf8JsonWriter writer, TrainingTestResult test)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(test);
+
+        writer.WriteStartObject("test");
+        writer.WriteNumber("images", test.Images);
+        writer.WriteNumber("ok", test.Ok);
+        writer.WriteNumber("defect", test.Defect);
+        writer.WriteNumber("true_positives", test.TruePositives);
+        writer.WriteNumber("false_negatives", test.FalseNegatives);
+        writer.WriteNumber("false_positives", test.FalsePositives);
+        writer.WriteNumber("true_negatives", test.TrueNegatives);
+        writer.WriteNumber("confidence_level", test.ConfidenceLevel);
+        WriteInterval(writer, "accuracy", test.Accuracy);
+        WriteInterval(writer, "miss_rate", test.MissRate);
+        WriteInterval(writer, "false_reject_rate", test.FalseRejectRate);
+        writer.WriteNumber("auroc", test.Auroc);
+        WriteAurocs(writer, test.ModelAuroc);
+        WriteIds(writer, "false_negative_ids", test.FalseNegativeIds);
+        WriteIds(writer, "false_positive_ids", test.FalsePositiveIds);
+        writer.WriteStartArray("defect_types");
+        foreach (var type in test.DefectTypes)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("class_index", type.ClassIndex);
+            writer.WriteNumber("images", type.Images);
+            writer.WriteNumber("detected", type.Detected);
+            writer.WriteNumber("type_correct", type.TypeCorrect);
+            if (type.Iou is { } iou)
+            {
+                writer.WriteNumber("iou", iou);
+            }
+            else
+            {
+                writer.WriteNull("iou");
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
     }
 
     /// <summary>

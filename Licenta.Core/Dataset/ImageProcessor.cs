@@ -143,6 +143,41 @@ internal static class ImageProcessor
         }
     }
 
+    /// <summary>
+    /// The perceptual fingerprint of a stored 512×512 working copy (PNG), computed on its pixels
+    /// exactly as <see cref="TryPrepare"/> computes it on the copy it builds, so the same picture
+    /// has the same fingerprint whether it was imported or confirmed after an inspection. False
+    /// when the content is not a PNG of 512×512 that decodes completely. CPU-bound: call it from
+    /// a pool thread, and only after the header was checked (<c>StoredPng.IsWorkSized</c>).
+    /// </summary>
+    public static bool TryHashWorkCopy(byte[] png, out ulong hash)
+    {
+        ArgumentNullException.ThrowIfNull(png);
+        hash = 0;
+        if (png.Length == 0 || png.LongLength > DatasetRules.MaxImageFileBytes)
+        {
+            return false;
+        }
+
+        using var data = SKData.CreateCopy(png);
+        using var codec = SKCodec.Create(data);
+        if (codec is null || codec.EncodedFormat != SKEncodedImageFormat.Png || codec.Info.Width != Work || codec.Info.Height != Work)
+        {
+            return false;
+        }
+
+        // A working copy is opaque; read without premultiplying, the colour channels are the ones written.
+        var info = new SKImageInfo(Work, Work, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        using var bitmap = new SKBitmap();
+        if (!bitmap.TryAllocPixels(info) || codec.GetPixels(info, bitmap.GetPixels()) != SKCodecResult.Success)
+        {
+            return false;
+        }
+
+        hash = PerceptualHash.Compute(bitmap.GetPixelSpan(), Work, Work);
+        return true;
+    }
+
     /// <summary>Draws the (upright) picture, or its region of interest, into a new black 512×512 bitmap; the caller disposes it.</summary>
     private static SKBitmap Render(SKBitmap source, SKMatrix upright, int uprightWidth, int uprightHeight, RegionOfInterest? roi)
     {
