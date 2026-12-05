@@ -45,11 +45,11 @@ fișierele. Baza păstrează chei, niciodată căi.
 | `ImageKey` | `uniqueidentifier` | unic, diferit de GUID-ul gol |
 | `HasMask` | `bit` | `HasMask = 1` exact când `DefectPixels > 0` |
 | `Source` | `tinyint` | 1 = folder, 2 = cameră |
-| `OriginalName` | `nvarchar(260) NULL` | numele fișierului (fără folder), text valid (`internal.ufn_IsValidText`); obligatoriu la folder, `NULL` la cameră |
+| `OriginalName` | `nvarchar(260) NULL` | numele fișierului (fără folder: fără `\` și `/`), text valid (`internal.ufn_IsValidText`); obligatoriu la folder, `NULL` la cameră |
 | `ModelKey`, `ModelVersion` | `uniqueidentifier`, `int` | **copiate de bază** din Champion-ul proiectului; fără FK (istoricul rămâne după ștergerea modelului) |
 | `IsDefect` | `bit` | `IsDefect = 1` exact când `DefectProbability >= Threshold` |
 | `DefectProbability`, `Threshold` | `float` | între 0 și 1 |
-| `DefectTypeId` | `int NULL` | FK `DefectTypes`, al aceluiași proiect; `NULL` când `IsDefect = 0`; poate fi `NULL` și la DEFECT (segmentarea nu a marcat niciun pixel) |
+| `DefectTypeId` | `int NULL` | FK `(DefectTypeId, ProjectId)` către `DefectTypes` (tipul este al aceluiași proiect; migrarea adaugă pentru asta `UQ_DefectTypes_Id_Project`); nenul **exact** când `IsDefect = 1` și `DefectPixels > 0` (tipul prezis al zonei marcate); `NULL` la OK și la un DEFECT fără pixeli marcați |
 | `PatchcoreScore` | `float` | ≥ 0 |
 | `SegformerScore`, `UnetppScore` | `float` | între 0 și 1 |
 | `DefectPixels` | `int` | 0 – 262 144 |
@@ -63,40 +63,58 @@ Index pentru listă și pentru curățenie: `(ProjectId, InspectionId DESC)`.
 
 Toate cer o sesiune validă a **oricărui** utilizator activ (Admin sau Operator); rolul și
 utilizatorul sunt citite de bază din sesiune. Token-ul este transformat în hash în primele
-instrucțiuni, ca în toate procedurile. Stările 0 și 1 înseamnă peste tot „reușit” și
+reușit și
+neautorizat; o stare diferită de 0 nu întoarce rânduri și nu schimbă nimic.„reușit” și
 „neautorizat”; o stare diferită de 0 nu întoarce rânduri și nu schimbă nimic.
 
 **`usp_Inspection_Projects_List @Token, @IncludeArchived bit`** — proiectele, în ordinea
 numelui: `ProjectId`, `StorageKey`, `Name`, `IsArchived`, zona de interes (`RoiX`, `RoiY`,
 `RoiWidth`, `RoiHeight`), `ChampionVersion` (`NULL` fără Champion), `ChampionCreatedAt`.
+Starea 2 = `@IncludeArchived` este `NULL`.
 
-**`usp_Inspection_Champion_Get @Token, @ProjectId`** — stări: 2 = proiect inexistent sau
-arhivat, 3 = proiectul nu are Champion. Primul set de rânduri (un rând): `ModelKey`,
+**`usp_Inspection_Champion_Get @Token, @ProjectId`** — stări: 2 = proiect inexistent,
+arhivat sau `@ProjectId` `NULL`, 3 = proiectul nu are Champion. Primul set de rânduri (un rând): `ModelKey`,
 `Version`, cele patru `…Sha256` și `…Size`, `EngineVersion`, `CreatedAt`. Al doilea set: toate
-tipurile de defecte ale proiectului (`DefectTypeId`, `ClassIndex`, `Name`, `IsActive`).
+tipurile de defecte ale proiectului (`DefectTypeId`, `ClassIndex`, `Name`, `IsActive`), în
+ordinea `ClassIndex`.
 
 **`usp_Inspections_Add`** — parametri: `@Token`, `@ProjectId`, `@ImageKey`, `@HasMask`,
 `@Source`, `@OriginalName`, `@ModelKey`, `@IsDefect`, `@DefectProbability`, `@Threshold`,
 `@DefectClassIndex tinyint NULL`, `@PatchcoreScore`, `@SegformerScore`, `@UnetppScore`,
-`@DefectPixels`, `@InferenceMs`. Ieșiri: `@InspectionId`, `@CreatedAt`.
+`@DefectPixels`, `@InferenceMs`. Fără parametri de ieșire: rândul de stare are coloanele
+`Status`, `InspectionId`, `CreatedAt` (ultimele două `NULL` când starea nu este 0).
 
 | Stare | Când |
 |---|---|
-| 0 | Înregistrat. Setul de rânduri întors: `ImageKey`, `HasMask` ale inspecțiilor șterse de limita de 10 000 (de obicei niciunul) |
-| 2 | Valori invalide (orice regulă din tabel; număr nefinit; `@DefectClassIndex` care nu este un tip al proiectului sau este dat la un verdict OK) |
+| 0 | Înregistrat. Al doilea set de rânduri: `ImageKey`, `HasMask` ale inspecțiilor șterse de limita de 10 000 (de obicei niciunul) |
+| 2 | Valori invalide: orice regulă din tabel sau `NULL` într-un parametru obligatoriu; `@DefectClassIndex` lipsă la un DEFECT cu pixeli marcați, dat la un verdict OK sau la zero pixeli, 0, ori care nu este un tip al proiectului. Un număr nefinit nu poate fi trimis (`float` nu are NaN): depozitul răspunde 2 fără să apeleze baza |
 | 3 | Proiect inexistent sau arhivat |
 | 4 | `@ModelKey` nu este Champion-ul de acum al proiectului |
 | 5 | `@ImageKey` există deja: nu se scrie nimic (o inspecție se înregistrează o singură dată) |
 
+Ordinea verificărilor: sesiunea (1), apoi valorile (2), fără nicio blocare; apoi, în tranzacție,
+sub blocarea rândului proiectului: sesiunea din nou (1), proiectul (3), cheia imaginii (5),
+Champion-ul (4) și, la sfârșit, tipul lui `@DefectClassIndex` (2).
+
 Verificările, înregistrarea și curățenia sunt într-o singură tranzacție; două apeluri simultane
-cu aceeași cheie dau un 0 și un 5, niciodată două rânduri și niciodată o eroare.
+cu aceeași cheie dau un 0 și un 5, niciodată două rânduri și niciodată o eroare (în același
+proiect le serializează blocarea proiectului; în două proiecte, al doilea primește eroarea
+indexului unic, pe care procedura o întoarce ca 5). Ordinea blocărilor (antetul migrării):
+rândul proiectului întâi, ca `usp_TrainingRuns_Complete` și `usp_Models_SetChampion`, deci un
+Add și o schimbare de Champion a aceluiași proiect se succedă, iar rândul scris numește
+modelul care era Champion la commit.
 
 **`usp_Inspections_List`** — parametri: `@Token`, `@ProjectId int NULL`, `@IsDefect bit NULL`,
 `@Source tinyint NULL`, `@FromUtc datetime2(3) NULL` (inclusiv), `@ToUtc datetime2(3) NULL`
-(exclusiv), `@BeforeId bigint NULL`, `@Take int` (1 – 500). Starea 2 = parametri invalizi.
+(exclusiv), `@BeforeId bigint NULL`, `@Take int` (1 – 500). Starea 2 = `@Take` `NULL` sau în
+afara 1 – 500, `@ProjectId < 1`, `@Source` alt număr decât 1 sau 2, `@FromUtc > @ToUtc`,
+`@BeforeId < 1`. Un proiect inexistent dă 0 și nicio linie.
 Rândurile, de la cea mai nouă (`InspectionId` descrescător, doar cele cu `InspectionId <
 @BeforeId` când este dat): toate coloanele tabelului, plus `ProjectName`, `StorageKey`,
-`Username`, `DefectTypeName`, `DefectClassIndex`. Include și proiectele arhivate.
+`Username`, `DefectTypeName`, `DefectClassIndex`. Include și proiectele arhivate. Lista
+citește `dbo.Inspections` cu `READPAST` și în două instrucțiuni, deci nu așteaptă niciodată un
+Add în curs: un rând încă necomis (sau pe care curățenia îl șterge chiar atunci) lipsește din
+pagină și apare la următoarea listă; `CreatedAt` crește cu `InspectionId` în același proiect.
 
 ## Aplicația (`Licenta.Core/Inspection`)
 
