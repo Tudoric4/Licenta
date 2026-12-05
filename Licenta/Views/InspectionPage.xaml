@@ -7,6 +7,22 @@
       Title="{loc:Loc Nav_Inspection}"
       ScrollViewer.CanContentScroll="False">
     <Page.Resources>
+        <views:ClassIndexToBrushConverter x:Key="ClassIndexToBrush" />
+        <Style x:Key="NamedTypeItem" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name, Mode=OneWay}" />
+        </Style>
+        <!-- A line that does not apply takes no room. -->
+        <Style x:Key="OptionalText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Style.Triggers>
+                <Trigger Property="Text" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <!-- The entries of these lists are data records; this gives each the name a screen reader should say. -->
         <Style x:Key="NamedComboBoxItem" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
             <Setter Property="AutomationProperties.Name" Value="{Binding DisplayText, Mode=OneWay}" />
@@ -24,6 +40,12 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
             <Style.Triggers>
+                <Trigger Property="Text" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
                 <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                     <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
                 </DataTrigger>
@@ -126,7 +148,8 @@
         </StackPanel>
 
         <!-- The picture with its defect map -->
-        <Grid Grid.Row="4" Grid.Column="0" Margin="0,0,16,0">
+        <Grid Grid.Row="4" Grid.Column="0" Margin="0,0,16,0"
+              Visibility="{Binding IsBrushOpen, Converter={StaticResource InverseBooleanToVisibility}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
@@ -140,9 +163,71 @@
                       IsChecked="{Binding ShowMask, Mode=TwoWay}" />
         </Grid>
 
+        <!-- NOK: the operator marks the defect on the picture, the predicted map already drawn -->
+        <Grid x:Name="FeedbackBrushPanel" Grid.Row="4" Grid.Column="0" Margin="0,0,16,0"
+              Visibility="{Binding IsBrushOpen, Converter={StaticResource BooleanToVisibility}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                <TextBlock Text="{loc:Loc Inspection_Brush_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+                <TextBlock Text="{loc:Loc Inspection_Brush_Help}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="FeedbackBrushHintText" Text="{Binding BrushHint, Mode=OneWay}" Style="{StaticResource OptionalText}"
+                           FontWeight="SemiBold" Margin="0,4,0,0" />
+            </StackPanel>
+            <WrapPanel Grid.Row="1">
+                <StackPanel Margin="0,0,12,4">
+                    <TextBlock Text="{loc:Loc Dataset_Brush_Type}" Margin="0,0,0,4" />
+                    <ComboBox x:Name="FeedbackTypeInput" Width="200" ItemsSource="{Binding BrushTypes}"
+                              TextSearch.TextPath="Name" ItemContainerStyle="{StaticResource NamedTypeItem}"
+                              SelectedItem="{Binding BrushType, Mode=TwoWay}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Rectangle Width="14" Height="14" RadiusX="3" RadiusY="3" Margin="0,0,8,0" VerticalAlignment="Center"
+                                               Fill="{Binding ClassIndex, Converter={StaticResource ClassIndexToBrush}}" />
+                                    <TextBlock Text="{Binding Name, Mode=OneWay}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Margin="0,0,12,4">
+                    <TextBlock Text="{loc:Loc Dataset_Brush_Size}" Margin="0,0,0,4" />
+                    <Slider x:Name="FeedbackBrushSizeInput" Width="150" Minimum="1" Maximum="64" SmallChange="1" LargeChange="4"
+                            IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,6,0,0"
+                            Value="{Binding BrushRadius, Mode=TwoWay}" />
+                </StackPanel>
+                <ToggleButton x:Name="FeedbackEraserButton" Content="{loc:Loc Dataset_Brush_Eraser}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                              IsChecked="{Binding IsBrushEraser, Mode=TwoWay}" />
+                <ui:Button x:Name="FeedbackFitViewButton" Content="{loc:Loc Dataset_FitView}" Icon="{ui:SymbolIcon ZoomFit24}"
+                           Margin="0,0,8,4" VerticalAlignment="Bottom" Click="OnFeedbackFitViewClick" />
+            </WrapPanel>
+            <Border Grid.Row="2" Background="#FF1E1E1E" CornerRadius="6" ClipToBounds="True" MinHeight="200" Margin="0,4,0,0">
+                <views:MaskCanvas x:Name="FeedbackCanvas" AutomationProperties.Name="{loc:Loc Inspection_Brush_CanvasName}"
+                                  ImageBytes="{Binding BrushImage, Mode=OneWay}"
+                                  Document="{Binding BrushMask, Mode=OneWay}"
+                                  ActiveClass="{Binding BrushClassIndex, Mode=OneWay}"
+                                  BrushRadius="{Binding BrushRadius, Mode=OneWay}"
+                                  IsEraser="{Binding IsBrushEraser, Mode=OneWay}"
+                                  CanPaint="{Binding CanBrushPaint, Mode=OneWay}" />
+            </Border>
+            <WrapPanel Grid.Row="3" Margin="0,8,0,0">
+                <ui:Button x:Name="FeedbackSaveButton" Content="{loc:Loc Inspection_Brush_Save}" Appearance="Primary"
+                           Icon="{ui:SymbolIcon Save24}" Margin="0,0,8,4" Command="{Binding FeedbackSaveCommand}" />
+                <ui:Button x:Name="FeedbackCancelButton" Content="{loc:Loc Common_Cancel}"
+                           Icon="{ui:SymbolIcon Dismiss24}" Margin="0,0,8,4" Command="{Binding FeedbackCancelCommand}" />
+            </WrapPanel>
+        </Grid>
+
         <!-- The verdict and the results -->
         <Grid Grid.Row="4" Grid.Column="1">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -182,7 +267,31 @@
                 <TextBlock x:Name="ModelVersionText" Text="{Binding ModelVersionText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
                 <TextBlock x:Name="RecordedText" Text="{Binding RecordedText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
             </StackPanel>
-            <ListBox x:Name="ResultsList" Grid.Row="2" ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedResult, Mode=TwoWay}"
+            <!-- Operator feedback on the selected recorded result -->
+            <Border x:Name="FeedbackCard" Grid.Row="2" CornerRadius="6" Padding="12,10" Margin="0,0,0,8" BorderThickness="1"
+                    Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    Visibility="{Binding ShowFeedback, Converter={StaticResource BooleanToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="{loc:Loc Inspection_Feedback_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+                    <TextBlock x:Name="FeedbackTargetText" Text="{Binding FeedbackTargetTitle, Mode=OneWay}" Style="{StaticResource OptionalText}"
+                               FontWeight="SemiBold" />
+                    <TextBlock x:Name="FeedbackTargetDetailText" Text="{Binding FeedbackTargetDetail, Mode=OneWay}" Style="{StaticResource OptionalText}"
+                               FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <StackPanel Visibility="{Binding CanGiveFeedback, Converter={StaticResource BooleanToVisibility}}">
+                        <TextBlock Text="{loc:Loc Inspection_Feedback_Question}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <WrapPanel Margin="0,8,0,0">
+                            <ui:Button x:Name="FeedbackOkButton" Content="{loc:Loc Inspection_Feedback_Ok}"
+                                       Icon="{ui:SymbolIcon Checkmark24}" Margin="0,0,8,4" Command="{Binding FeedbackOkCommand}" />
+                            <ui:Button x:Name="FeedbackNokButton" Content="{loc:Loc Inspection_Feedback_Nok}"
+                                       Icon="{ui:SymbolIcon Warning24}" Margin="0,0,8,4" Command="{Binding FeedbackNokCommand}" />
+                        </WrapPanel>
+                    </StackPanel>
+                    <TextBlock x:Name="FeedbackStateText" Text="{Binding FeedbackStateText, Mode=OneWay}" Style="{StaticResource OptionalText}"
+                               FontWeight="SemiBold" Margin="0,6,0,0" />
+                </StackPanel>
+            </Border>
+            <ListBox x:Name="ResultsList" Grid.Row="3" ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedResult, Mode=TwoWay}"
                      ItemContainerStyle="{StaticResource NamedResultItem}"
                      AutomationProperties.Name="{loc:Loc Inspection_Results}">
                 <ListBox.ItemTemplate>
@@ -190,6 +299,7 @@
                         <StackPanel Margin="0,2">
                             <TextBlock Text="{Binding Title, Mode=OneWay}" Style="{StaticResource ListTitleText}" />
                             <TextBlock Text="{Binding DetailText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding FeedbackText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" FontWeight="SemiBold" />
                         </StackPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>

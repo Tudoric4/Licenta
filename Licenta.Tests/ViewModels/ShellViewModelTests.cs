@@ -1508,4 +1508,103 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.Empty(changed);
         Assert.Equal(subscribers - 1, _localizer.Subscribers);
     }
+
+    // ----- The automatic re-training -----
+
+    /// <summary>Lets the watch loop run for the given number of minutes of the fake clock, the user active.</summary>
+    private async Task WatchMinutesAsync(ShellViewModel vm, int minutes, bool active = true)
+    {
+        for (var i = 0; i < minutes * ShellViewModel.SessionCheckEveryTicks; i++)
+        {
+            if (active)
+            {
+                vm.RecordActivity();
+            }
+
+            _time.Advance(ShellViewModel.WatchInterval);
+            await Task.Delay(15);
+        }
+    }
+
+    [Fact]
+    public async Task For_an_administrator_the_watch_asks_for_a_due_re_training_once_a_minute()
+    {
+        var vm = Create(Admin);
+        var trigger = new FakeRetrainingTrigger();
+        vm.UseRetrainingTrigger(trigger);
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+
+        await WatchMinutesAsync(vm, 2);
+
+        Assert.InRange(trigger.Calls, 1, 2);
+        Assert.Equal(_auth.CheckSessionCount, trigger.Calls);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task For_an_operator_the_watch_never_asks_for_a_re_training()
+    {
+        var vm = Create(Operator);
+        var trigger = new FakeRetrainingTrigger();
+        vm.UseRetrainingTrigger(trigger);
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+
+        await WatchMinutesAsync(vm, 2);
+
+        Assert.True(_auth.CheckSessionCount >= 1);
+        Assert.Equal(0, trigger.Calls);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task A_locked_window_never_asks_for_a_re_training_even_while_work_keeps_the_session()
+    {
+        var vm = Create(Admin);
+        var trigger = new FakeRetrainingTrigger();
+        vm.UseRetrainingTrigger(trigger);
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+        vm.Lock();
+        using var handle = vm.KeepSessionAlive();
+
+        await WatchMinutesAsync(vm, 2, active: false);
+
+        Assert.True(_auth.CheckSessionCount >= 1);
+        Assert.Equal(0, trigger.Calls);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task A_cancelled_check_does_not_stop_the_watch()
+    {
+        var vm = Create(Admin);
+        var trigger = new FakeRetrainingTrigger { Exception = new OperationCanceledException() };
+        vm.UseRetrainingTrigger(trigger);
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+
+        await WatchMinutesAsync(vm, 3);
+
+        Assert.True(trigger.Calls >= 2, $"Asked only {trigger.Calls} times.");
+        Assert.False(run.IsCompleted);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public void The_retraining_trigger_is_required()
+    {
+        var vm = Create(Admin);
+
+        Assert.Throws<ArgumentNullException>(() => vm.UseRetrainingTrigger(null!));
+    }
 }

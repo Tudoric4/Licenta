@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Logging;
+using Licenta.Core.Retraining;
 using Licenta.Core.Ui;
 using Microsoft.Extensions.Logging;
 
@@ -81,6 +82,9 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
 
     /// <summary>Set by <see cref="Dispose"/>: the window is gone, nobody will unlock it any more.</summary>
     private bool _disposed;
+
+    /// <summary>Starts a due re-training by itself; set once the window is shown (<see cref="UseRetrainingTrigger"/>).</summary>
+    private IRetrainingTrigger? _retrainingTrigger;
 
     public ShellViewModel(
         IAuthService auth,
@@ -339,7 +343,37 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
             {
                 ticks = 0;
                 await VerifySessionAsync(cancellationToken);
+                await CheckRetrainingAsync(cancellationToken);
             }
+        }
+    }
+
+    /// <summary>
+    /// Gives the shell what starts a due re-training once a minute. Not a constructor argument:
+    /// the Training page that implements it depends on this view-model, as its session guard.
+    /// </summary>
+    public void UseRetrainingTrigger(IRetrainingTrigger trigger) =>
+        _retrainingTrigger = trigger ?? throw new ArgumentNullException(nameof(trigger));
+
+    /// <summary>
+    /// Asks for a due re-training: only for an administrator, with the window unlocked and its
+    /// session not being renewed. The trigger decides whether this window is free for it. Never throws.
+    /// </summary>
+    private async Task CheckRetrainingAsync(CancellationToken cancellationToken)
+    {
+        if (_retrainingTrigger is not { } trigger || _user.Role != Role.Admin || IsLocked || _leaving || _disposed || _renewal is not null
+            || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        try
+        {
+            await trigger.CheckAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // The window is closing.
         }
     }
 

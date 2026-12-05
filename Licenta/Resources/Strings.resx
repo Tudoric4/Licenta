@@ -1710,4 +1710,217 @@
   <data name="History_InferenceTime" xml:space="preserve">
     <value>Inference time: {0} ms</value>
   </data>
+  <data name="Inspection_Feedback_Saved" xml:space="preserve">
+    <value>Thank you. The picture was added to the dataset.</value>
+  </data>
+  <data name="Inspection_Feedback_SavedQueue" xml:space="preserve">
+    <value>Thank you. The picture was added to the dataset. Confirmed pictures waiting for re-training: {0} · Threshold: {1}.</value>
+  </data>
+  <data name="Inspection_Feedback_SameContent" xml:space="preserve">
+    <value>Feedback saved. The picture was not added to the dataset again: a picture with the same content is already there.</value>
+  </data>
+  <data name="Inspection_Feedback_NearTest" xml:space="preserve">
+    <value>Feedback saved. The picture was not added to the dataset: it is almost identical to a picture of the test set, which must stay apart from training.</value>
+  </data>
+  <data name="Inspection_Feedback_AlreadyGiven" xml:space="preserve">
+    <value>This result was already confirmed, possibly from another window.</value>
+  </data>
+  <data name="Inspection_Feedback_ConfirmedOk" xml:space="preserve">
+    <value>Confirmed: OK</value>
+  </data>
+  <data name="Inspection_Feedback_ConfirmedDefect" xml:space="preserve">
+    <value>Confirmed: with a defect (NOK)</value>
+  </data>
+  <data name="Inspection_Feedback_ConfirmedEarlier" xml:space="preserve">
+    <value>Already confirmed</value>
+  </data>
+  <data name="Inspection_Feedback_Err_NotFound" xml:space="preserve">
+    <value>This result is no longer in the history. Inspect the picture again to give feedback.</value>
+  </data>
+  <data name="Inspection_Feedback_Err_Invalid" xml:space="preserve">
+    <value>The marked defect could not be saved. Mark it again and try once more.</value>
+  </data>
+  <data name="Inspection_Feedback_Err_DatasetFull" xml:space="preserve">
+    <value>The dataset of the project is full (maximum number of pictures: {0}). The feedback was not saved.</value>
+  </data>
+  <data name="Inspection_Feedback_Err_Image" xml:space="preserve">
+    <value>The picture of this result could not be read. The feedback was not saved.</value>
+  </data>
+  <data name="Inspection_Brush_NoTypes" xml:space="preserve">
+    <value>The model has no active defect type to mark with. Save without marking to confirm only that the product has a defect.</value>
+  </data>
+  <data name="Inspection_Feedback_Title" xml:space="preserve">
+    <value>Feedback</value>
+  </data>
+  <data name="Inspection_Feedback_Question" xml:space="preserve">
+    <value>Is the verdict right? OK: the product is good. NOK: it has a defect, which you mark on the picture.</value>
+  </data>
+  <data name="Inspection_Feedback_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Inspection_Feedback_Nok" xml:space="preserve">
+    <value>NOK</value>
+  </data>
+  <data name="Inspection_Brush_Title" xml:space="preserve">
+    <value>Mark the defect</value>
+  </data>
+  <data name="Inspection_Brush_Help" xml:space="preserve">
+    <value>The defect map predicted by the model is already drawn. Correct it with the brush and the eraser, then save. Saving with nothing marked confirms only that the product has a defect.</value>
+  </data>
+  <data name="Inspection_Brush_CanvasName" xml:space="preserve">
+    <value>Marking the defect</value>
+  </data>
+  <data name="Inspection_Brush_Save" xml:space="preserve">
+    <value>Save as NOK</value>
+  </data>
+  <data name="Retrain_AutoStarted" xml:space="preserve">
+    <value>A re-training started automatically. Project: {0} · Confirmed pictures: {1} · Threshold: {2}.</value>
+  </data>
+  <data name="Retrain_Cancelled" xml:space="preserve">
+    <value>The re-training was stopped. The Champion stays.</value>
+  </data>
+  <data name="Retrain_Confirm_Title" xml:space="preserve">
+    <value>Retrain now?</value>
+  </data>
+  <data name="Retrain_Confirm_Message" xml:space="preserve">
+    <value>A new model of the project {0} is trained on the current dataset, confirmed pictures included, then compared with the Champion on the same test set. It becomes the Champion only if it misses no more defects and classifies more test pictures correctly. This can take a long time and keeps the graphics card busy.</value>
+  </data>
+  <data name="Retrain_Confirm_Confirm" xml:space="preserve">
+    <value>Retrain</value>
+  </data>
+  <data name="Retrain_Decision_Promoted" xml:space="preserve">
+    <value>Challenger promoted</value>
+  </data>
+  <data name="Retrain_Decision_Kept" xml:space="preserve">
+    <value>Champion kept</value>
+  </data>
+  <data name="Retrain_State_Running" xml:space="preserve">
+    <value>Running</value>
+  </data>
+  <data name="Retrain_State_Failed" xml:space="preserve">
+    <value>Failed</value>
+  </data>
+  <data name="Retrain_State_Cancelled" xml:space="preserve">
+    <value>Stopped</value>
+  </data>
+  <data name="Retrain_State_Abandoned" xml:space="preserve">
+    <value>Interrupted</value>
+  </data>
+  <data name="Retrain_Trigger_Admin" xml:space="preserve">
+    <value>Started by an administrator</value>
+  </data>
+  <data name="Retrain_Trigger_Threshold" xml:space="preserve">
+    <value>Started automatically</value>
+  </data>
+  <data name="Retrain_Reason_MoreMissed" xml:space="preserve">
+    <value>The Challenger misses more defects than the Champion.</value>
+  </data>
+  <data name="Retrain_Reason_NotBetter" xml:space="preserve">
+    <value>The Challenger does not classify more test pictures correctly than the Champion.</value>
+  </data>
+  <data name="Retrain_Reason_TrainingFailed" xml:space="preserve">
+    <value>The training of the new model failed.</value>
+  </data>
+  <data name="Retrain_Err_NoChampion" xml:space="preserve">
+    <value>The project has no Champion yet. Train it and choose a Champion first.</value>
+  </data>
+  <data name="Retrain_Err_NotDue" xml:space="preserve">
+    <value>The re-training did not start: the threshold of confirmed pictures is 0 or has not been reached.</value>
+  </data>
+  <data name="Retrain_Err_InspectionRunning" xml:space="preserve">
+    <value>An inspection is running and uses the graphics card. Stop the inspection, then start the re-training.</value>
+  </data>
+  <data name="Retrain_Err_EvaluationRed" xml:space="preserve">
+    <value>The dataset evaluation found problems that block training. Fix them on the Dataset page, then try again.</value>
+  </data>
+  <data name="Retrain_Err_EvaluationFailed" xml:space="preserve">
+    <value>The dataset could not be evaluated. The details were saved to the log.</value>
+  </data>
+  <data name="Retrain_Err_ChampionUnavailable" xml:space="preserve">
+    <value>The Champion could not be measured again: its files are missing or were changed. The details were saved to the log.</value>
+  </data>
+  <data name="Retrain_Err_Superseded" xml:space="preserve">
+    <value>The Champion or the test set changed while the re-training ran. Nothing was promoted.</value>
+  </data>
+  <data name="Retrain_Err_Failed" xml:space="preserve">
+    <value>The re-training could not be completed. The details were saved to the log.</value>
+  </data>
+  <data name="Retrain_Err_Threshold" xml:space="preserve">
+    <value>The threshold must be a whole number from {0} to {1}.</value>
+  </data>
+  <data name="Retrain_Err_Training" xml:space="preserve">
+    <value>The re-training did not produce a new model. {0}</value>
+  </data>
+  <data name="Retrain_Item_Title" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="Retrain_Item_Started" xml:space="preserve">
+    <value>Started: {0} · By: {1}</value>
+  </data>
+  <data name="Retrain_Item_Feedback" xml:space="preserve">
+    <value>Confirmed pictures: {0}</value>
+  </data>
+  <data name="Retrain_Item_Champion" xml:space="preserve">
+    <value>Champion v{0} · Correct: {1}/{2} · Missed defects: {3}/{4}</value>
+  </data>
+  <data name="Retrain_Item_Challenger" xml:space="preserve">
+    <value>Challenger v{0} · Correct: {1}/{2} · Missed defects: {3}/{4}</value>
+  </data>
+  <data name="Retrain_Kept" xml:space="preserve">
+    <value>The Champion (version {0}) stays. {1} Version {2} remains the Challenger.</value>
+  </data>
+  <data name="Retrain_Promoted" xml:space="preserve">
+    <value>The Challenger (version {0}) is the new Champion. The previous Champion (version {1}) was archived.</value>
+  </data>
+  <data name="Retrain_Queue" xml:space="preserve">
+    <value>Confirmed pictures waiting: {0} · Automatic re-training at: {1}</value>
+  </data>
+  <data name="Retrain_QueueOff" xml:space="preserve">
+    <value>Confirmed pictures waiting: {0} · Automatic re-training is off (threshold 0).</value>
+  </data>
+  <data name="Retrain_Stage_Preparing" xml:space="preserve">
+    <value>Preparing the re-training…</value>
+  </data>
+  <data name="Retrain_Stage_Evaluating" xml:space="preserve">
+    <value>Evaluating the dataset…</value>
+  </data>
+  <data name="Retrain_Stage_Training" xml:space="preserve">
+    <value>Training the Challenger: {0}</value>
+  </data>
+  <data name="Retrain_Stage_Measuring" xml:space="preserve">
+    <value>Measuring the Champion on the test set…</value>
+  </data>
+  <data name="Retrain_Stage_Deciding" xml:space="preserve">
+    <value>Comparing the two models…</value>
+  </data>
+  <data name="Retrain_ThresholdSaved" xml:space="preserve">
+    <value>Threshold saved: {0}.</value>
+  </data>
+  <data name="Retrain_Title" xml:space="preserve">
+    <value>Re-training</value>
+  </data>
+  <data name="Retrain_Explanation" xml:space="preserve">
+    <value>Pictures confirmed by operators are added to the dataset. A re-training trains a new model, the Challenger, and compares it with the Champion on the same test set. The Challenger replaces the Champion only if it is better.</value>
+  </data>
+  <data name="Retrain_Threshold" xml:space="preserve">
+    <value>Confirmed pictures that start a re-training (0: never automatically)</value>
+  </data>
+  <data name="Retrain_Threshold_Help" xml:space="preserve">
+    <value>A whole number from 0 to 10000.</value>
+  </data>
+  <data name="Retrain_SaveThreshold" xml:space="preserve">
+    <value>Save threshold</value>
+  </data>
+  <data name="Retrain_Now" xml:space="preserve">
+    <value>Retrain now</value>
+  </data>
+  <data name="Retrain_History_Title" xml:space="preserve">
+    <value>Re-trainings</value>
+  </data>
+  <data name="Retrain_History_None" xml:space="preserve">
+    <value>No re-training yet.</value>
+  </data>
+  <data name="Retrain_History_Name" xml:space="preserve">
+    <value>Re-trainings of the project</value>
+  </data>
 </root>

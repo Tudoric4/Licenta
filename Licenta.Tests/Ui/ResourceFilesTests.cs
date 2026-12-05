@@ -55,6 +55,15 @@ public sealed partial class ResourceFilesTests
     [InlineData("History_ExportedTruncated")]
     [InlineData("Inspection_Done")]
     [InlineData("Inspection_Stopped")]
+    [InlineData("Inspection_Feedback_SavedQueue")]
+    [InlineData("Inspection_Feedback_Err_DatasetFull")]
+    [InlineData("Retrain_AutoStarted")]
+    [InlineData("Retrain_Queue")]
+    [InlineData("Retrain_QueueOff")]
+    [InlineData("Retrain_Item_Feedback")]
+    [InlineData("Retrain_Item_Champion")]
+    [InlineData("Retrain_Item_Challenger")]
+    [InlineData("Retrain_ThresholdSaved")]
     public void A_count_is_never_followed_by_a_noun_that_would_need_a_plural_form(string key)
     {
         // "1 rows" and "20 rânduri" are wrong; the count stands after a label ("Rows exported: {0}").

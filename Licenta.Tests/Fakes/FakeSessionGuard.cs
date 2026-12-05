@@ -6,6 +6,8 @@ internal sealed class FakeSessionGuard : ISessionGuard
 {
     public int Calls { get; private set; }
 
+    public bool IsLocked { get; set; }
+
     /// <summary>Handles of <see cref="KeepSessionAlive"/> not disposed yet.</summary>
     public int KeptAlive { get; private set; }
 

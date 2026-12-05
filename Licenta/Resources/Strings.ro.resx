@@ -1710,4 +1710,217 @@
   <data name="History_InferenceTime" xml:space="preserve">
     <value>Timp de inferență: {0} ms</value>
   </data>
+  <data name="Inspection_Feedback_Saved" xml:space="preserve">
+    <value>Mulțumim. Imaginea a fost adăugată în dataset.</value>
+  </data>
+  <data name="Inspection_Feedback_SavedQueue" xml:space="preserve">
+    <value>Mulțumim. Imaginea a fost adăugată în dataset. Imagini confirmate care așteaptă re-antrenarea: {0} · Prag: {1}.</value>
+  </data>
+  <data name="Inspection_Feedback_SameContent" xml:space="preserve">
+    <value>Feedback-ul a fost salvat. Imaginea nu a mai fost adăugată în dataset: există deja una cu același conținut.</value>
+  </data>
+  <data name="Inspection_Feedback_NearTest" xml:space="preserve">
+    <value>Feedback-ul a fost salvat. Imaginea nu a fost adăugată în dataset: este aproape identică cu o imagine din setul de test, care trebuie să rămână separat de antrenare.</value>
+  </data>
+  <data name="Inspection_Feedback_AlreadyGiven" xml:space="preserve">
+    <value>Acest rezultat a fost deja confirmat, poate din altă fereastră.</value>
+  </data>
+  <data name="Inspection_Feedback_ConfirmedOk" xml:space="preserve">
+    <value>Confirmat: OK</value>
+  </data>
+  <data name="Inspection_Feedback_ConfirmedDefect" xml:space="preserve">
+    <value>Confirmat: cu defect (NOK)</value>
+  </data>
+  <data name="Inspection_Feedback_ConfirmedEarlier" xml:space="preserve">
+    <value>Confirmat deja</value>
+  </data>
+  <data name="Inspection_Feedback_Err_NotFound" xml:space="preserve">
+    <value>Rezultatul nu mai există în istoric. Inspectează din nou imaginea pentru a da feedback.</value>
+  </data>
+  <data name="Inspection_Feedback_Err_Invalid" xml:space="preserve">
+    <value>Defectul marcat nu a putut fi salvat. Marchează-l din nou și încearcă încă o dată.</value>
+  </data>
+  <data name="Inspection_Feedback_Err_DatasetFull" xml:space="preserve">
+    <value>Dataset-ul proiectului este plin (număr maxim de imagini: {0}). Feedback-ul nu a fost salvat.</value>
+  </data>
+  <data name="Inspection_Feedback_Err_Image" xml:space="preserve">
+    <value>Imaginea acestui rezultat nu a putut fi citită. Feedback-ul nu a fost salvat.</value>
+  </data>
+  <data name="Inspection_Brush_NoTypes" xml:space="preserve">
+    <value>Modelul nu are niciun tip de defect activ cu care să marchezi. Salvează fără să marchezi pentru a confirma doar că produsul are un defect.</value>
+  </data>
+  <data name="Inspection_Feedback_Title" xml:space="preserve">
+    <value>Feedback</value>
+  </data>
+  <data name="Inspection_Feedback_Question" xml:space="preserve">
+    <value>Verdictul este corect? OK: produsul este bun. NOK: are un defect, pe care îl marchezi pe imagine.</value>
+  </data>
+  <data name="Inspection_Feedback_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Inspection_Feedback_Nok" xml:space="preserve">
+    <value>NOK</value>
+  </data>
+  <data name="Inspection_Brush_Title" xml:space="preserve">
+    <value>Marchează defectul</value>
+  </data>
+  <data name="Inspection_Brush_Help" xml:space="preserve">
+    <value>Harta defectelor prezisă de model este deja desenată. Corecteaz-o cu pensula și cu radiera, apoi salvează. Dacă salvezi fără nimic marcat, confirmi doar că produsul are un defect.</value>
+  </data>
+  <data name="Inspection_Brush_CanvasName" xml:space="preserve">
+    <value>Marcarea defectului</value>
+  </data>
+  <data name="Inspection_Brush_Save" xml:space="preserve">
+    <value>Salvează ca NOK</value>
+  </data>
+  <data name="Retrain_AutoStarted" xml:space="preserve">
+    <value>O re-antrenare a pornit automat. Proiect: {0} · Imagini confirmate: {1} · Prag: {2}.</value>
+  </data>
+  <data name="Retrain_Cancelled" xml:space="preserve">
+    <value>Re-antrenarea a fost oprită. Championul rămâne.</value>
+  </data>
+  <data name="Retrain_Confirm_Title" xml:space="preserve">
+    <value>Pornești re-antrenarea acum?</value>
+  </data>
+  <data name="Retrain_Confirm_Message" xml:space="preserve">
+    <value>Pentru proiectul {0} se antrenează un model nou pe dataset-ul actual, inclusiv pe imaginile confirmate, apoi este comparat cu Championul pe același set de test. Devine Champion doar dacă nu ratează mai multe defecte și clasifică corect mai multe imagini de test. Poate dura mult și ține ocupată placa grafică.</value>
+  </data>
+  <data name="Retrain_Confirm_Confirm" xml:space="preserve">
+    <value>Re-antrenează</value>
+  </data>
+  <data name="Retrain_Decision_Promoted" xml:space="preserve">
+    <value>Challenger promovat</value>
+  </data>
+  <data name="Retrain_Decision_Kept" xml:space="preserve">
+    <value>Champion păstrat</value>
+  </data>
+  <data name="Retrain_State_Running" xml:space="preserve">
+    <value>În curs</value>
+  </data>
+  <data name="Retrain_State_Failed" xml:space="preserve">
+    <value>Eșuată</value>
+  </data>
+  <data name="Retrain_State_Cancelled" xml:space="preserve">
+    <value>Oprită</value>
+  </data>
+  <data name="Retrain_State_Abandoned" xml:space="preserve">
+    <value>Întreruptă</value>
+  </data>
+  <data name="Retrain_Trigger_Admin" xml:space="preserve">
+    <value>Pornită de un administrator</value>
+  </data>
+  <data name="Retrain_Trigger_Threshold" xml:space="preserve">
+    <value>Pornită automat</value>
+  </data>
+  <data name="Retrain_Reason_MoreMissed" xml:space="preserve">
+    <value>Challengerul ratează mai multe defecte decât Championul.</value>
+  </data>
+  <data name="Retrain_Reason_NotBetter" xml:space="preserve">
+    <value>Challengerul nu clasifică corect mai multe imagini de test decât Championul.</value>
+  </data>
+  <data name="Retrain_Reason_TrainingFailed" xml:space="preserve">
+    <value>Antrenarea modelului nou a eșuat.</value>
+  </data>
+  <data name="Retrain_Err_NoChampion" xml:space="preserve">
+    <value>Proiectul nu are încă un Champion. Antrenează-l și alege mai întâi un Champion.</value>
+  </data>
+  <data name="Retrain_Err_NotDue" xml:space="preserve">
+    <value>Re-antrenarea nu a pornit: pragul de imagini confirmate este 0 sau nu a fost atins.</value>
+  </data>
+  <data name="Retrain_Err_InspectionRunning" xml:space="preserve">
+    <value>O inspecție este în curs și folosește placa grafică. Oprește inspecția, apoi pornește re-antrenarea.</value>
+  </data>
+  <data name="Retrain_Err_EvaluationRed" xml:space="preserve">
+    <value>Evaluarea dataset-ului a găsit probleme care blochează antrenarea. Rezolvă-le în pagina Dataset, apoi încearcă din nou.</value>
+  </data>
+  <data name="Retrain_Err_EvaluationFailed" xml:space="preserve">
+    <value>Dataset-ul nu a putut fi evaluat. Detaliile au fost salvate în log.</value>
+  </data>
+  <data name="Retrain_Err_ChampionUnavailable" xml:space="preserve">
+    <value>Championul nu a putut fi măsurat din nou: fișierele lui lipsesc sau au fost modificate. Detaliile au fost salvate în log.</value>
+  </data>
+  <data name="Retrain_Err_Superseded" xml:space="preserve">
+    <value>Championul sau setul de test s-a schimbat în timpul re-antrenării. Nu a fost promovat nimic.</value>
+  </data>
+  <data name="Retrain_Err_Failed" xml:space="preserve">
+    <value>Re-antrenarea nu a putut fi finalizată. Detaliile au fost salvate în log.</value>
+  </data>
+  <data name="Retrain_Err_Threshold" xml:space="preserve">
+    <value>Pragul trebuie să fie un număr întreg între {0} și {1}.</value>
+  </data>
+  <data name="Retrain_Err_Training" xml:space="preserve">
+    <value>Re-antrenarea nu a produs un model nou. {0}</value>
+  </data>
+  <data name="Retrain_Item_Title" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="Retrain_Item_Started" xml:space="preserve">
+    <value>Pornită: {0} · De: {1}</value>
+  </data>
+  <data name="Retrain_Item_Feedback" xml:space="preserve">
+    <value>Imagini confirmate: {0}</value>
+  </data>
+  <data name="Retrain_Item_Champion" xml:space="preserve">
+    <value>Champion v{0} · Corecte: {1}/{2} · Defecte ratate: {3}/{4}</value>
+  </data>
+  <data name="Retrain_Item_Challenger" xml:space="preserve">
+    <value>Challenger v{0} · Corecte: {1}/{2} · Defecte ratate: {3}/{4}</value>
+  </data>
+  <data name="Retrain_Kept" xml:space="preserve">
+    <value>Championul (versiunea {0}) rămâne. {1} Versiunea {2} rămâne Challenger.</value>
+  </data>
+  <data name="Retrain_Promoted" xml:space="preserve">
+    <value>Challengerul (versiunea {0}) este noul Champion. Championul anterior (versiunea {1}) a fost arhivat.</value>
+  </data>
+  <data name="Retrain_Queue" xml:space="preserve">
+    <value>Imagini confirmate în așteptare: {0} · Re-antrenare automată la: {1}</value>
+  </data>
+  <data name="Retrain_QueueOff" xml:space="preserve">
+    <value>Imagini confirmate în așteptare: {0} · Re-antrenarea automată este oprită (prag 0).</value>
+  </data>
+  <data name="Retrain_Stage_Preparing" xml:space="preserve">
+    <value>Se pregătește re-antrenarea…</value>
+  </data>
+  <data name="Retrain_Stage_Evaluating" xml:space="preserve">
+    <value>Se evaluează dataset-ul…</value>
+  </data>
+  <data name="Retrain_Stage_Training" xml:space="preserve">
+    <value>Se antrenează Challengerul: {0}</value>
+  </data>
+  <data name="Retrain_Stage_Measuring" xml:space="preserve">
+    <value>Se măsoară Championul pe setul de test…</value>
+  </data>
+  <data name="Retrain_Stage_Deciding" xml:space="preserve">
+    <value>Se compară cele două modele…</value>
+  </data>
+  <data name="Retrain_ThresholdSaved" xml:space="preserve">
+    <value>Prag salvat: {0}.</value>
+  </data>
+  <data name="Retrain_Title" xml:space="preserve">
+    <value>Re-antrenare</value>
+  </data>
+  <data name="Retrain_Explanation" xml:space="preserve">
+    <value>Imaginile confirmate de operatori sunt adăugate în dataset. O re-antrenare antrenează un model nou, Challengerul, și îl compară cu Championul pe același set de test. Challengerul înlocuiește Championul doar dacă este mai bun.</value>
+  </data>
+  <data name="Retrain_Threshold" xml:space="preserve">
+    <value>Imagini confirmate care pornesc o re-antrenare (0: niciodată automat)</value>
+  </data>
+  <data name="Retrain_Threshold_Help" xml:space="preserve">
+    <value>Un număr întreg între 0 și 10000.</value>
+  </data>
+  <data name="Retrain_SaveThreshold" xml:space="preserve">
+    <value>Salvează pragul</value>
+  </data>
+  <data name="Retrain_Now" xml:space="preserve">
+    <value>Re-antrenează acum</value>
+  </data>
+  <data name="Retrain_History_Title" xml:space="preserve">
+    <value>Re-antrenări</value>
+  </data>
+  <data name="Retrain_History_None" xml:space="preserve">
+    <value>Nicio re-antrenare încă.</value>
+  </data>
+  <data name="Retrain_History_Name" xml:space="preserve">
+    <value>Re-antrenările proiectului</value>
+  </data>
 </root>

@@ -1,4 +1,5 @@
 using Licenta.Core.Auth;
+using Licenta.Core.Inspection;
 using Licenta.Core.Ml;
 using Licenta.Core.Ui;
 using Licenta.Core.ViewModels;
@@ -125,10 +126,25 @@ public sealed class DashboardViewModelTests : IDisposable
                 new FakeProjectService(),
                 new FakeDatasetEvaluationService(),
                 new FakeTrainingService(),
+                new FakeRetrainingService(),
                 new FakeDialogService(),
                 _server,
                 new FakeSessionGuard(),
                 new FakeSystemAwake(),
+                new FakeSessionContext(new AuthenticatedUser(1, "Admin.User", Role.Admin)),
+                new InspectionActivity(),
+                new DatasetViewModel(
+                    new FakeProjectService(),
+                    new FakeDatasetService(),
+                    new FakeDatasetEvaluationService(),
+                    new FakeCameraService(),
+                    new FakeFilePicker(),
+                    new FakeDialogService(),
+                    new FakeSessionGuard(),
+                    new ProjectSelection(),
+                    _localizer,
+                    scope,
+                    logs.CreateLogger<DatasetViewModel>()),
                 new ProjectSelection(),
                 _time,
                 _localizer,
@@ -136,6 +152,8 @@ public sealed class DashboardViewModelTests : IDisposable
                 logs.CreateLogger<TrainingViewModel>()),
             new InspectionViewModel(
                 new FakeInspectionService(),
+                new FakeFeedbackService(),
+                new FakeRetrainingTrigger(),
                 new FakeFilePicker(),
                 new FakeCameraService(),
                 _server,

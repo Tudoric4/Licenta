@@ -5,9 +5,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
+using Licenta.Core.Feedback;
 using Licenta.Core.Inspection;
 using Licenta.Core.Logging;
 using Licenta.Core.Ml;
+using Licenta.Core.Retraining;
 using Licenta.Core.Ui;
 using Microsoft.Extensions.Logging;
 
@@ -98,6 +100,35 @@ public sealed class InspectionResultItemViewModel : ObservableObject
 
     public bool HasImages => Result.WorkPng is not null;
 
+    /// <summary>A recorded inspection with a verdict: the user may say whether the verdict is right.</summary>
+    public bool CanTakeFeedback => Result.IsInspected && Result.IsRecorded && Result.InspectionId is not null;
+
+    /// <summary>True once feedback was given on this result from this window (or the database said it already had one).</summary>
+    public bool HasFeedback { get; private set; }
+
+    /// <summary>What the user confirmed; null when nothing was, or when the database already had a feedback from elsewhere.</summary>
+    public FeedbackLabel? ConfirmedLabel { get; private set; }
+
+    /// <summary>What was confirmed, as the list shows it; null while nothing was.</summary>
+    public string? FeedbackText => !HasFeedback
+        ? null
+        : _localizer[ConfirmedLabel switch
+        {
+            FeedbackLabel.Ok => TextKeys.InspectionFeedbackConfirmedOk,
+            FeedbackLabel.Defect => TextKeys.InspectionFeedbackConfirmedDefect,
+            _ => TextKeys.InspectionFeedbackConfirmedEarlier,
+        }];
+
+    /// <summary>Records that the feedback is given; <paramref name="label"/> is null when it was given before, elsewhere.</summary>
+    public void MarkFeedback(FeedbackLabel? label)
+    {
+        HasFeedback = true;
+        ConfirmedLabel = label;
+        OnPropertyChanged(nameof(HasFeedback));
+        OnPropertyChanged(nameof(ConfirmedLabel));
+        OnPropertyChanged(nameof(FeedbackText));
+    }
+
     /// <summary>Lets go of the pictures; they can be read again from the history when the item is selected.</summary>
     public void DropImages()
     {
@@ -139,6 +170,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     internal const int ResultsWithImages = 20;
 
     private readonly IInspectionService _service;
+    private readonly IFeedbackService _feedback;
+    private readonly IRetrainingTrigger _retrainingTrigger;
     private readonly IFilePicker _files;
     private readonly ICameraService _camera;
     private readonly IMlServerHost _server;
@@ -161,6 +194,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     public InspectionViewModel(
         IInspectionService service,
+        IFeedbackService feedback,
+        IRetrainingTrigger retrainingTrigger,
         IFilePicker files,
         ICameraService camera,
         IMlServerHost server,
@@ -175,6 +210,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     {
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _service = service ?? throw new ArgumentNullException(nameof(service));
+        _feedback = feedback ?? throw new ArgumentNullException(nameof(feedback));
+        _retrainingTrigger = retrainingTrigger ?? throw new ArgumentNullException(nameof(retrainingTrigger));
         _files = files ?? throw new ArgumentNullException(nameof(files));
         _camera = camera ?? throw new ArgumentNullException(nameof(camera));
         _server = server ?? throw new ArgumentNullException(nameof(server));
@@ -399,7 +436,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         }
 
         ClearMessages();
-        ResetRun(item.Project.StorageKey);
+        ResetRun(item.Project);
 
         // Before the first await: a second click finds the page running.
         _runIsCamera = IsCameraSource;
@@ -437,6 +474,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
             session = open.Session;
             _session = session;
+            _runDefectTypes = session.DefectTypes;
             if (_runIsCamera)
             {
                 await RunCameraAsync(session, recordEvery, cancellation.Token);
@@ -472,6 +510,9 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             cancellation.Dispose();
             IsRunning = false;
             ended.SetResult();
+
+            // The graphics card is free again: a re-training that is due may start now.
+            StartRetrainingCheck();
         }
     }
 
@@ -578,6 +619,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         {
             _selectionLoad = ShowSelectedAsync(value);
         }
+
+        UpdateFeedbackTarget();
     }
 
     private bool CanChooseFolder() => !IsRunning && !IsBusy && IsFolderSource;
@@ -589,9 +632,12 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     private bool CanRecord() => IsRunning && _runIsCamera && !_isRecording && CurrentResult is { CanRecord: true };
 
-    private void ResetRun(Guid storageKey)
+    private void ResetRun(InspectionProject project)
     {
-        _runStorageKey = storageKey;
+        CloseBrush();
+        _runProject = project;
+        _runDefectTypes = [];
+        _runStorageKey = project.StorageKey;
         _ok = 0;
         _defects = 0;
         _skipped = 0;
@@ -601,6 +647,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         SelectedResult = null;
         CurrentResult = null;
         NotifyCounters();
+        UpdateFeedbackTarget();
     }
 
     private void NotifyCounters()
@@ -841,6 +888,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         {
             Results[ResultsWithImages].DropImages();
         }
+
+        UpdateFeedbackTarget();
     }
 
     /// <summary>Pictures read again for an old result stay only while it is the chosen one.</summary>

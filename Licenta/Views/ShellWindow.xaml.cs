@@ -4,10 +4,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Licenta.Core.Retraining;
 using Licenta.Core.Ui;
 using Licenta.Core.ViewModels;
 using Licenta.Resources;
 using Licenta.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wpf.Ui.Controls;
 
@@ -39,6 +41,7 @@ public partial class ShellWindow : FluentWindow
     private readonly DialogService _dialogs;
     private readonly ILogger<ShellWindow> _logger;
     private readonly CancellationTokenSource _closing = new();
+    private readonly IServiceProvider _services;
     private Point _lastMousePosition;
     private bool _inputHooked;
     private bool _closeAllowed;
@@ -50,6 +53,7 @@ public partial class ShellWindow : FluentWindow
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _services = services;
 
         DataContext = viewModel;
         InitializeComponent();
@@ -150,6 +154,14 @@ public partial class ShellWindow : FluentWindow
         _inputHooked = true;
 
         Navigation.Navigate(PageMap[_viewModel.CurrentPage].PageType);
+
+        // A due re-training starts by itself even if the Training page was never opened. Resolved
+        // here, on the UI thread, from the scope of this window: the same view-model as the page.
+        if (_viewModel.Pages.Contains(AppPage.Training))
+        {
+            _viewModel.UseRetrainingTrigger(_services.GetRequiredService<IRetrainingTrigger>());
+        }
+
         RunWatch();
     }
 

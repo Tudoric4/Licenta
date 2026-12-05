@@ -17,6 +17,9 @@
         <Style x:Key="NamedRunItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
             <Setter Property="AutomationProperties.Name" Value="{Binding StateText, Mode=OneWay}" />
         </Style>
+        <Style x:Key="NamedRetrainingItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title, Mode=OneWay}" />
+        </Style>
         <Style x:Key="SecondaryText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
@@ -243,18 +246,66 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- History of the training runs -->
+        <!-- Re-training from the operators' feedback, then the history of the training runs -->
         <Grid Grid.Row="4" Grid.Column="2" Margin="16,0,0,0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="{loc:Loc Training_Runs_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
-            <TextBlock x:Name="NoRunsText" Grid.Row="1" Text="{loc:Loc Training_Runs_None}" TextWrapping="Wrap"
+            <Border x:Name="RetrainingCard" Grid.Row="0" CornerRadius="6" Padding="12,10" Margin="0,0,0,12" BorderThickness="1"
+                    Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    Visibility="{Binding ShowRetraining, Converter={StaticResource BooleanToVisibility}}">
+                <StackPanel>
+                    <TextBlock Text="{loc:Loc Retrain_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+                    <TextBlock Text="{loc:Loc Retrain_Explanation}" TextWrapping="Wrap" FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="RetrainQueueText" Text="{Binding RetrainQueueText, Mode=OneWay}" TextWrapping="Wrap"
+                               FontWeight="SemiBold" Margin="0,8,0,0" />
+                    <WrapPanel Margin="0,8,0,0">
+                        <StackPanel Margin="0,0,8,4">
+                            <TextBlock Text="{loc:Loc Retrain_Threshold}" TextWrapping="Wrap" MaxWidth="180" Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="RetrainThresholdInput" Width="100" MaxLength="5" HorizontalAlignment="Left"
+                                        ToolTip="{loc:Loc Retrain_Threshold_Help}"
+                                        Text="{Binding RetrainThreshold, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
+                        </StackPanel>
+                        <ui:Button x:Name="SaveRetrainThresholdButton" Content="{loc:Loc Retrain_SaveThreshold}"
+                                   Icon="{ui:SymbolIcon Save24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                                   Command="{Binding SaveRetrainThresholdCommand}" />
+                    </WrapPanel>
+                    <ui:Button x:Name="RetrainNowButton" Content="{loc:Loc Retrain_Now}" Appearance="Primary"
+                               Icon="{ui:SymbolIcon ArrowSync24}" Margin="0,4,0,0" Command="{Binding RetrainNowCommand}" />
+
+                    <TextBlock Text="{loc:Loc Retrain_History_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,12,0,4" />
+                    <TextBlock x:Name="NoRetrainingsText" Text="{loc:Loc Retrain_History_None}" TextWrapping="Wrap" FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Visibility="{Binding HasRetrainings, Converter={StaticResource InverseBooleanToVisibility}}" />
+                    <ListBox x:Name="RetrainingsList" ItemsSource="{Binding Retrainings}" MaxHeight="240"
+                             AutomationProperties.Name="{loc:Loc Retrain_History_Name}"
+                             SelectionMode="Single" ItemContainerStyle="{StaticResource NamedRetrainingItem}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             Visibility="{Binding HasRetrainings, Converter={StaticResource BooleanToVisibility}}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,4">
+                                    <TextBlock Text="{Binding Title, Mode=OneWay}" Style="{StaticResource ListTitleText}" />
+                                    <TextBlock Text="{Binding ReasonText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                                    <TextBlock Text="{Binding ChampionText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                                    <TextBlock Text="{Binding ChallengerText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                                    <TextBlock Text="{Binding FeedbackText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                                    <TextBlock Text="{Binding StartedText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+            </Border>
+            <TextBlock Grid.Row="1" Text="{loc:Loc Training_Runs_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
+            <TextBlock x:Name="NoRunsText" Grid.Row="2" Text="{loc:Loc Training_Runs_None}" TextWrapping="Wrap"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        Visibility="{Binding HasRuns, Converter={StaticResource InverseBooleanToVisibility}}" />
-            <ListBox x:Name="RunsList" Grid.Row="2" ItemsSource="{Binding Runs}" AutomationProperties.Name="{loc:Loc Training_Runs_Name}"
+            <ListBox x:Name="RunsList" Grid.Row="3" ItemsSource="{Binding Runs}" AutomationProperties.Name="{loc:Loc Training_Runs_Name}"
                      SelectionMode="Single" ItemContainerStyle="{StaticResource NamedRunItem}"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">

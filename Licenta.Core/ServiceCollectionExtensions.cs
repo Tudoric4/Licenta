@@ -5,6 +5,7 @@ using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
 using Licenta.Core.Inspection;
 using Licenta.Core.Ml;
+using Licenta.Core.Retraining;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
 using Licenta.Core.Training;
@@ -147,6 +148,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ProjectsViewModel>();
         services.TryAddScoped<DatasetViewModel>();
         services.TryAddScoped<TrainingViewModel>();
+        services.TryAddScoped<IRetrainingTrigger>(static sp => sp.GetRequiredService<TrainingViewModel>());
         services.TryAddScoped<InspectionViewModel>();
         services.TryAddScoped<HistoryViewModel>();
         services.TryAddScoped<UsersViewModel>();

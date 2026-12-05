@@ -108,6 +108,12 @@ public interface ISessionGuard
     Task VerifySessionAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// True while the window is locked, also while it waits for a fresh login after the session
+    /// ended. Work that starts by itself (an automatic re-training) does not start then.
+    /// </summary>
+    bool IsLocked { get; }
+
+    /// <summary>
     /// Until the returned object is disposed, the session is checked once a minute even while the
     /// window is locked, which keeps it from expiring as idle. For work that can take longer than a
     /// session may stay idle and whose result can only be recorded with a valid session (a
