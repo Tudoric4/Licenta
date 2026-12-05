@@ -383,7 +383,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         var reload = Task.CompletedTask;
         try
         {
-            result = await _training.TrainAsync(project.ProjectId, settings, new ProgressSink(this), cancellation.Token);
+            result = await _training.TrainAsync(project.ProjectId, settings, new ProgressSink(this), null, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {

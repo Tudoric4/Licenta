@@ -52,7 +52,10 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
 
     public List<long> ChampionRequests { get; } = [];
 
-    public Task<StartTrainingRecord> StartTrainingRunAsync(byte[] sessionToken, NewTrainingRun run, CancellationToken cancellationToken)
+    public Task<DatasetDbStatus> HeartbeatTrainingRunAsync(long trainingRunId, byte[] leaseToken, CancellationToken cancellationToken) =>
+        Task.FromResult(DatasetDbStatus.Done);
+
+    public Task<StartTrainingRecord> StartTrainingRunAsync(byte[] sessionToken, NewTrainingRun run, byte[] leaseToken, CancellationToken cancellationToken)
     {
         Started.Add(run);
         return Run(nameof(StartTrainingRunAsync), sessionToken, () => StartResult, cancellationToken);

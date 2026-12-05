@@ -49,7 +49,7 @@ internal sealed class FakeTrainingService : ITrainingService
 
     public CancellationToken LastTrainToken { get; private set; }
 
-    public async Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, Func<CancellationToken, Task<bool>>? renewSession = null, CancellationToken cancellationToken = default)
     {
         Calls.Add(nameof(TrainAsync));
         Trained.Add((projectId, settings));

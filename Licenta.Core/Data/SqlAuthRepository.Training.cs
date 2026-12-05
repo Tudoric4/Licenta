@@ -41,10 +41,11 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
     private static readonly DatasetDbStatus[] SetChampionStatuses =
         [DatasetDbStatus.Done, DatasetDbStatus.Unauthorized, DatasetDbStatus.InvalidInput, DatasetDbStatus.NotFound, DatasetDbStatus.Archived];
 
-    public Task<StartTrainingRecord> StartTrainingRunAsync(byte[] sessionToken, NewTrainingRun run, CancellationToken cancellationToken)
+    public Task<StartTrainingRecord> StartTrainingRunAsync(byte[] sessionToken, NewTrainingRun run, byte[] leaseToken, CancellationToken cancellationToken)
     {
         var tokenParameter = Token(sessionToken);
         ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(leaseToken);   // CONTRACT STUB: not sent yet (migration 006)
         var stampParameter = Sha256Parameter("@DatasetStamp", run.DatasetStamp);
 
         return RunReaderAsync(
@@ -81,6 +82,10 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
             },
             cancellationToken);
     }
+
+    // CONTRACT STUB: replaced with the call to app.usp_TrainingRuns_Heartbeat (migration 006).
+    public Task<DatasetDbStatus> HeartbeatTrainingRunAsync(long trainingRunId, byte[] leaseToken, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     public Task<DatasetDbStatus> FinishTrainingRunAsync(byte[] sessionToken, long trainingRunId, TrainingRunDbState state, string? errorCode, int durationMs, CancellationToken cancellationToken)
     {

@@ -63,7 +63,7 @@ internal sealed class TrainingService : ITrainingService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, Func<CancellationToken, Task<bool>>? renewSession = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (!TrainingRules.IsValid(settings))
@@ -140,6 +140,7 @@ internal sealed class TrainingService : ITrainingService
             start = await _training.StartTrainingRunAsync(
                 startToken,
                 new NewTrainingRun(projectId, snapshot.Stamp, modelKey, settings.Seed, settings.MaxMissRatePermille),
+                new byte[32],   // CONTRACT STUB: a random lease token, renewed while the job runs
                 CancellationToken.None);
         }
         finally

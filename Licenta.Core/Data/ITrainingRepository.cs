@@ -8,7 +8,7 @@ internal enum TrainingRunDbState : byte
     Failed = 2,
     Cancelled = 3,
 
-    /// <summary>Left <c>running</c> by an application that went away; closed by the next start.</summary>
+    /// <summary>Left <c>running</c> by an application that went away (its lease went stale); closed by the next start.</summary>
     Abandoned = 4,
 }
 
@@ -68,7 +68,10 @@ internal sealed record CompleteTrainingRecord(
     ModelDbState? State,
     IReadOnlyList<Guid> RemovedModelKeys);
 
-/// <summary>One row of <c>app.usp_TrainingRuns_List</c>.</summary>
+/// <summary>
+/// One row of <c>app.usp_TrainingRuns_List</c>. <see cref="IsLive"/>: the run is running and the
+/// application that started it renewed its lease within the lease time (it is alive somewhere).
+/// </summary>
 internal sealed record TrainingRunRow(
     long TrainingRunId,
     TrainingRunDbState State,
@@ -83,7 +86,8 @@ internal sealed record TrainingRunRow(
     int? DurationMs,
     string? ErrorCode,
     long? ModelId,
-    int? ModelVersion);
+    int? ModelVersion,
+    bool IsLive = false);
 
 /// <summary>Result of <c>app.usp_TrainingRuns_List</c>: newest first, at most 50; empty unless Status is Done.</summary>
 internal sealed record TrainingRunListRecord(DatasetDbStatus Status, IReadOnlyList<TrainingRunRow> Runs);
@@ -128,17 +132,28 @@ internal sealed record ModelDetailRecord(
 internal sealed record SetChampionRecord(DatasetDbStatus Status, IReadOnlyList<Guid> RemovedModelKeys);
 
 /// <summary>
-/// The training procedures of schema <c>app</c> (docs/antrenare.md, migration 005), one method
-/// each. Same failure contract as <see cref="IDatasetRepository"/>: a call that cannot be
+/// The training procedures of schema <c>app</c> (docs/antrenare.md, migrations 005 and 006), one
+/// method each. Same failure contract as <see cref="IDatasetRepository"/>: a call that cannot be
 /// completed throws <see cref="DataAccessException"/>; a refusal is a status, never an exception.
 /// </summary>
 internal interface ITrainingRepository
 {
     /// <summary>
     /// Conflict: the training gate is closed (no evaluation, the newest one is outdated or red)
-    /// or the dataset changed since the stamp was read.
+    /// or the dataset changed since the stamp was read. InUse: the project has a running run whose
+    /// lease is fresh (one training per project at a time); nothing is written. A running run
+    /// whose lease is stale is closed as abandoned. <paramref name="leaseToken"/>: 32 random
+    /// bytes chosen by the caller, a secret like the session token (the database keeps only its
+    /// SHA-256); it proves, without a session, that a later heartbeat comes from this start.
     /// </summary>
-    Task<StartTrainingRecord> StartTrainingRunAsync(byte[] sessionToken, NewTrainingRun run, CancellationToken cancellationToken);
+    Task<StartTrainingRecord> StartTrainingRunAsync(byte[] sessionToken, NewTrainingRun run, byte[] leaseToken, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Renews the lease of a running run (<c>app.usp_TrainingRuns_Heartbeat</c>). Needs no session:
+    /// a training outlives the session it was started in. Done: renewed. Conflict: there is no
+    /// running run with this id and this lease (it was closed, or abandoned by another start).
+    /// </summary>
+    Task<DatasetDbStatus> HeartbeatTrainingRunAsync(long trainingRunId, byte[] leaseToken, CancellationToken cancellationToken);
 
     /// <summary>
     /// Closes a run without a model. <paramref name="state"/> is <see cref="TrainingRunDbState.Failed"/>

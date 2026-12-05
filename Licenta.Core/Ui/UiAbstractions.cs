@@ -88,9 +88,32 @@ public interface ISessionGuard
     /// Until the returned object is disposed, the session is checked once a minute even while the
     /// window is locked, which keeps it from expiring as idle. For work that can take longer than a
     /// session may stay idle and whose result can only be recorded with a valid session (a
-    /// training). The lock itself is not affected, and neither is the absolute lifetime of a session.
+    /// training). The lock itself is not affected, and neither is the absolute lifetime of a
+    /// session. When the session ends anyway while a handle is held (its absolute lifetime, or it
+    /// was revoked), the window is locked instead of being left, so the work is not cancelled:
+    /// unlocking is a fresh login.
     /// </summary>
     IDisposable KeepSessionAlive();
+
+    /// <summary>
+    /// For work that holds <see cref="KeepSessionAlive"/> and was refused as not authorized. Asks
+    /// the server about the session now. Valid: returns false at once (the refusal is not about
+    /// the session). Ended: the window is locked and the task completes with true once the user
+    /// has unlocked it (a new session is in use), or with false when the window is left or
+    /// <paramref name="cancellationToken"/> is cancelled. Never throws.
+    /// </summary>
+    Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Keeps the computer from going to sleep by itself while long work runs (a training). The
+/// display may still turn off, and a sleep the user asks for (closing the lid, the power button)
+/// is not prevented. Implemented by the WPF application; thread-safe.
+/// </summary>
+public interface ISystemAwake
+{
+    /// <summary>The computer stays awake until the returned object is disposed. Never throws.</summary>
+    IDisposable KeepAwake();
 }
 
 /// <summary>

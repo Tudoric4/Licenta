@@ -121,6 +121,15 @@ public enum TrainingStatus
     /// <summary>The database refused to start: the training gate is closed (no current evaluation, or a red one).</summary>
     GateClosed,
 
+    /// <summary>The database refused to start: the project is being trained right now by another running application.</summary>
+    AlreadyRunning,
+
+    /// <summary>
+    /// The run was closed by another start: this application could not renew its lease for longer
+    /// than the lease time and the project was started again elsewhere. The job was stopped.
+    /// </summary>
+    Superseded,
+
     /// <summary>The dataset changed while it was read, or between reading it and starting the run.</summary>
     DatasetChanged,
 
@@ -257,7 +266,10 @@ public sealed record TrainingModelSummary(
     string EngineVersion,
     bool DatasetIsCurrent);
 
-/// <summary>One training run; <see cref="ErrorCode"/> is a stable code, set only when it failed.</summary>
+/// <summary>
+/// One training run; <see cref="ErrorCode"/> is a stable code, set only when it failed.
+/// <see cref="IsLive"/>: it is running in an application that is alive (this one or another).
+/// </summary>
 public sealed record TrainingRunSummary(
     long TrainingRunId,
     TrainingRunState State,
@@ -275,7 +287,8 @@ public sealed record TrainingRunSummary(
     int? DurationMs,
     string? ErrorCode,
     long? ModelId,
-    int? ModelVersion);
+    int? ModelVersion,
+    bool IsLive = false);
 
 /// <summary>Result of a training run. The model fields are set only when Status is Done.</summary>
 public sealed record TrainingRunResult(
@@ -300,8 +313,15 @@ public interface ITrainingService
     /// (docs/antrenare.md, "Partea C#"). Long-running: reports progress and can be cancelled (the
     /// job is cancelled on the server too, and the status is <see cref="TrainingStatus.Cancelled"/>).
     /// </summary>
+    /// <remarks>
+    /// A training is never stopped by a time limit. While it runs, the run's lease is renewed
+    /// without a session. When the database refuses to record the result because the session
+    /// ended meanwhile, <paramref name="renewSession"/> is awaited: true means the user signed in
+    /// again and the call is repeated with the new session; false (or no callback) means the
+    /// refusal stands. The model files are kept until then.
+    /// </remarks>
     /// <exception cref="Ml.MlServerException">The ML server could not be used; the run is closed as failed.</exception>
-    Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, CancellationToken cancellationToken = default);
+    Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, Func<CancellationToken, Task<bool>>? renewSession = null, CancellationToken cancellationToken = default);
 
     /// <summary>The training runs of a project, newest first (at most 50).</summary>
     Task<TrainingRunListResult> ListRunsAsync(int projectId, CancellationToken cancellationToken = default);

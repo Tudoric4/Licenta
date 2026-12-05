@@ -83,7 +83,7 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
 
         // Through the repository too: a refusal is a status, never an exception.
         var op = callers[2].Token!;
-        Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.StartTrainingRunAsync(op, TrainingTestKit.Run(projectId, stamp), None)).Status);
+        Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.StartTrainingRunAsync(op, TrainingTestKit.Run(projectId, stamp), new byte[32], None)).Status);
         Assert.Equal(DatasetDbStatus.Unauthorized, await Repo.FinishTrainingRunAsync(expired, runId, TrainingRunDbState.Cancelled, null, 1, None));
         Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.CompleteTrainingRunAsync(disabled, TrainingTestKit.Completed(runId, TrainingTestKit.TrainableCounts), None)).Status);
         Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.ListTrainingRunsAsync(op, projectId, None)).Status);
@@ -649,8 +649,8 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         // Every procedure, with the success path and the refused paths.
         var projectId = (await kit.OpenProjectAsync(admin)).ProjectId;
         var stamp = await kit.StampAsync(admin, projectId);
-        Assert.Equal(DatasetDbStatus.Conflict, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, RandomNumberGenerator.GetBytes(32)), None)).Status);
-        Assert.Equal(DatasetDbStatus.InvalidInput, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp) with { Seed = -1 }, None)).Status);
+        Assert.Equal(DatasetDbStatus.Conflict, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, RandomNumberGenerator.GetBytes(32)), new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp) with { Seed = -1 }, new byte[32], None)).Status);
         var (_, champion) = await kit.TrainAsync(admin, projectId);
         var (_, challenger) = await kit.TrainAsync(admin, projectId);
         var failed = await kit.StartAsync(admin, projectId);
@@ -664,7 +664,7 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.Equal(DatasetDbStatus.Done, (await repo.SetChampionAsync(admin, challenger.ModelId!.Value, None)).Status);
         var running = await kit.StartAsync(admin, projectId);
         Assert.Equal(DatasetDbStatus.Done, await kit.Dataset.Repository.SetProjectArchivedAsync(admin, projectId, true, None));
-        Assert.Equal(DatasetDbStatus.Archived, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp), None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp), new byte[32], None)).Status);
         Assert.Equal(DatasetDbStatus.Archived, await repo.FinishTrainingRunAsync(admin, running.TrainingRunId!.Value, TrainingRunDbState.Cancelled, null, 1, None));
         Assert.Equal(DatasetDbStatus.Archived, (await repo.CompleteTrainingRunAsync(admin, TrainingTestKit.Completed(running.TrainingRunId!.Value, running.Counts!), None)).Status);
         Assert.Equal(DatasetDbStatus.Archived, (await repo.SetChampionAsync(admin, champion.ModelId!.Value, None)).Status);

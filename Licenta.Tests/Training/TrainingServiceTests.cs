@@ -467,7 +467,7 @@ public sealed class TrainingServiceTests : IDisposable
         _ml.JobGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancellation = new CancellationTokenSource();
 
-        var training = _service.TrainAsync(ProjectId, Settings, null, cancellation.Token);
+        var training = _service.TrainAsync(ProjectId, Settings, null, null, cancellation.Token);
         await WaitUntilAsync(() => _ml.Calls.Count > 0);
         await cancellation.CancelAsync();
         var result = await training;
@@ -490,7 +490,7 @@ public sealed class TrainingServiceTests : IDisposable
             }
         };
 
-        var result = await _service.TrainAsync(ProjectId, Settings, null, cancellation.Token);
+        var result = await _service.TrainAsync(ProjectId, Settings, null, null, cancellation.Token);
 
         Assert.Equal(TrainingStatus.Cancelled, result.Status);
         AssertNotStarted();

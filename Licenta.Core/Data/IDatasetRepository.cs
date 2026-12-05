@@ -19,6 +19,9 @@ internal enum DatasetDbStatus : byte
 
     /// <summary>The project is archived: nothing in it can be changed.</summary>
     Archived = 6,
+
+    /// <summary>Only <c>app.usp_TrainingRuns_Start</c>: the project is being trained by an application that is alive.</summary>
+    InUse = 7,
 }
 
 /// <summary>Result of <c>app.usp_Projects_List</c>. Projects is empty unless Status is Done.</summary>

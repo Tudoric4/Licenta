@@ -18,6 +18,8 @@ internal sealed class FakeSessionGuard : ISessionGuard
         return Task.CompletedTask;
     }
 
+    public Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     public IDisposable KeepSessionAlive()
     {
         KeepAliveRequests++;

@@ -47,7 +47,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
 
         var stamp = await Kit.StampAsync(token, id);
         var key = Guid.NewGuid();
-        var started = await Repo.StartTrainingRunAsync(token, new NewTrainingRun(id, stamp, key, 1234, 15), None);
+        var started = await Repo.StartTrainingRunAsync(token, new NewTrainingRun(id, stamp, key, 1234, 15), new byte[32], None);
 
         Assert.Equal(DatasetDbStatus.Done, started.Status);
         Assert.True(started.TrainingRunId > 0);
@@ -151,11 +151,11 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
             Assert.NotEqual(stamp, await Kit.StampAsync(token, id));
 
             var before = await Kit.SnapshotAsync();
-            var refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), None);
+            var refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None);
             Assert.True(refused.Status == DatasetDbStatus.Conflict, $"{name}: {refused.Status} with the old stamp");
 
             // The current stamp is not enough either: the evaluation is outdated.
-            refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, await Kit.StampAsync(token, id)), None);
+            refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, await Kit.StampAsync(token, id)), new byte[32], None);
             Assert.True(refused.Status == DatasetDbStatus.Conflict, $"{name}: {refused.Status} with the current stamp");
             Assert.Null(refused.TrainingRunId);
             Assert.Empty(refused.AbandonedModelKeys);
@@ -182,7 +182,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var before = await Kit.SnapshotAsync();
         foreach (var stamp in new[] { stale, await Kit.StampAsync(token, other), RandomNumberGenerator.GetBytes(32), new byte[32] })
         {
-            Assert.Equal(DatasetDbStatus.Conflict, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), None)).Status);
+            Assert.Equal(DatasetDbStatus.Conflict, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None)).Status);
         }
 
         Assert.Equal(before, await Kit.SnapshotAsync());
@@ -198,20 +198,20 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var invalid = TrainingTestKit.Run(id, stamp) with { Seed = -1 };
 
         // 4: a project that does not exist (2 first when the input is invalid too).
-        Assert.Equal(DatasetDbStatus.NotFound, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(int.MaxValue, stamp), None)).Status);
-        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid with { ProjectId = int.MaxValue }, None)).Status);
+        Assert.Equal(DatasetDbStatus.NotFound, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(int.MaxValue, stamp), new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid with { ProjectId = int.MaxValue }, new byte[32], None)).Status);
 
         // 6 before 5: archived, with an open gate and with a stale stamp alike.
         Assert.Equal(DatasetDbStatus.Done, await Dataset.SetProjectArchivedAsync(token, id, true, None));
         var before = await Kit.SnapshotAsync();
-        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), None)).Status);
-        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, RandomNumberGenerator.GetBytes(32)), None)).Status);
-        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid, None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, RandomNumberGenerator.GetBytes(32)), new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid, new byte[32], None)).Status);
         Assert.Equal(before, await Kit.SnapshotAsync());
 
         // Unarchived, it starts.
         Assert.Equal(DatasetDbStatus.Done, await Dataset.SetProjectArchivedAsync(token, id, false, None));
-        Assert.Equal(DatasetDbStatus.Done, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None)).Status);
     }
 
     [SqlFact]
@@ -246,7 +246,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var failures = new List<string>();
         foreach (var c in cases)
         {
-            var result = await Repo.StartTrainingRunAsync(token, c.Run, None);
+            var result = await Repo.StartTrainingRunAsync(token, c.Run, new byte[32], None);
             if (result != new StartTrainingRecord(DatasetDbStatus.InvalidInput, null, null, null, result.AbandonedModelKeys) || result.AbandonedModelKeys.Count != 0)
             {
                 failures.Add($"{c.Label}: {result.Status}");
@@ -276,7 +276,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         // The limits are accepted.
         foreach (var run in new[] { good with { Seed = 0, MaxMissRatePermille = 0 }, good with { Seed = int.MaxValue, MaxMissRatePermille = 200 } })
         {
-            var started = await Repo.StartTrainingRunAsync(token, run with { ModelKey = Guid.NewGuid() }, None);
+            var started = await Repo.StartTrainingRunAsync(token, run with { ModelKey = Guid.NewGuid() }, new byte[32], None);
             Assert.Equal(DatasetDbStatus.Done, started.Status);
         }
 
@@ -294,11 +294,11 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var stamp = await Kit.StampAsync(token, id);
 
         var firstKey = Guid.NewGuid();
-        var first = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp, firstKey), None);
+        var first = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp, firstKey), new byte[32], None);
         Assert.Equal(DatasetDbStatus.Done, first.Status);
         Assert.Empty(first.AbandonedModelKeys);
 
-        var second = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), None);
+        var second = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None);
         Assert.Equal(DatasetDbStatus.Done, second.Status);
         Assert.Equal([firstKey], second.AbandonedModelKeys);
 
@@ -918,7 +918,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var completed = await kit.Repository.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(started.TrainingRunId!.Value, started.Counts!), CancellationToken.None);
         Assert.Equal((DatasetDbStatus.Done, 1, ModelDbState.Champion), (completed.Status, completed.Version, completed.State));
         Assert.Equal(2, Assert.Single((await kit.Repository.ListTrainingRunsAsync(token, project.ProjectId, CancellationToken.None)).Runs).EvaluationWarningCount);
-        Assert.Equal(DatasetDbStatus.Archived, (await kit.Repository.StartTrainingRunAsync(token, TrainingTestKit.Run(archived, await kit.StampAsync(token, archived)), CancellationToken.None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await kit.Repository.StartTrainingRunAsync(token, TrainingTestKit.Run(archived, await kit.StampAsync(token, archived)), new byte[32], CancellationToken.None)).Status);
 
         // The application reports the database as ready.
         using (var app = database.CreateApp())
@@ -1064,7 +1064,7 @@ internal sealed class TrainingTestKit
     /// <summary>Starts a run with the current stamp; it must be accepted.</summary>
     internal async Task<StartTrainingRecord> StartAsync(byte[] token, int projectId)
     {
-        var started = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), CancellationToken.None);
+        var started = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), new byte[32], CancellationToken.None);
         Assert.Equal(DatasetDbStatus.Done, started.Status);
         return started;
     }
@@ -1105,7 +1105,7 @@ internal sealed class TrainingTestKit
     public async Task AssertGateClosedAsync(byte[] token, int projectId)
     {
         var before = await SnapshotAsync();
-        var refused = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), CancellationToken.None);
+        var refused = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), new byte[32], CancellationToken.None);
         Assert.Equal(DatasetDbStatus.Conflict, refused.Status);
         Assert.Null(refused.TrainingRunId);
         Assert.Null(refused.EvaluationVerdict);

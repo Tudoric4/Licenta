@@ -326,6 +326,9 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         _navigator.ShowLogin(LoginNotice.SessionEnded);
     }
 
+    // CONTRACT STUB: see ISessionGuard.RenewSessionAsync.
+    public Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     public void Dispose() => _localizer.LanguageChanged -= OnLanguageChanged;
 
     private bool CanLock() => !IsLocked && !_leaving;
