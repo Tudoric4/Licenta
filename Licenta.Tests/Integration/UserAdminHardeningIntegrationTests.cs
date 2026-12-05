@@ -73,6 +73,13 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         "app.usp_Inspections_Add",
         "app.usp_Inspections_List",
         InspectionTestKit.AutoRecordSet,
+        FeedbackTestKit.Add,
+        FeedbackTestKit.QueueList,
+        FeedbackTestKit.SetThreshold,
+        FeedbackTestKit.Begin,
+        FeedbackTestKit.Finish,
+        FeedbackTestKit.Complete,
+        FeedbackTestKit.List,
     };
 
     // ----- Lock order -----
@@ -332,6 +339,9 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
 
             // Migration 007: any session; a project that does not exist.
             _ when InspectionTestKit.Procedures.Contains(procedure) => InspectionTestKit.WellFormedParameters(procedure, token),
+
+            // Migration 009: ids that do not exist.
+            _ when FeedbackTestKit.Procedures.Contains(procedure) => FeedbackTestKit.WellFormedParameters(procedure, token),
             _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
         };
     }

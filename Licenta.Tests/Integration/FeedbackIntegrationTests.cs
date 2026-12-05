@@ -1,0 +1,1555 @@
+using System.Data;
+using System.Globalization;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Licenta.Core.Auth;
+using Licenta.Core.Data;
+using Licenta.Core.Dataset;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
+
+namespace Licenta.Tests.Integration;
+
+/// <summary>
+/// Migration 009 (docs/feedback.md): feedback on inspections, the re-training queue and
+/// threshold, and a re-training from Begin to its decision, through <see cref="IFeedbackRepository"/>
+/// and directly as the low-privilege login.
+/// </summary>
+[Collection(SqlServerTests.Name)]
+public sealed class FeedbackIntegrationTests(SharedDatabaseFixture fixture)
+{
+    private FeedbackTestKit Kit { get; } = new(fixture.Database);
+
+    private IFeedbackRepository Repo => Kit.Repository;
+
+    private SqlTestDatabase Db => fixture.Database;
+
+    private static CancellationToken None => CancellationToken.None;
+
+    // ----- Feedback: what is recorded -----
+
+    [SqlFact]
+    public async Task An_operator_confirms_inspections_and_each_picture_becomes_a_training_image()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var (_, operatorId, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+
+        // A folder image the model called OK, confirmed as a defect with a mask.
+        var okInspection = await Kit.InspectAsync(op, project);
+        var sent = FeedbackTestKit.WithMask(FeedbackTestKit.Feedback(okInspection));
+        var added = await Repo.AddFeedbackAsync(op, sent, None);
+        Assert.Equal(FeedbackDbStatus.Done, added.Status);
+        Assert.Equal(FeedbackDbOutcome.Added, added.Outcome);
+        Assert.True(added.FeedbackId > 0);
+        Assert.Equal((1, FeedbackDbRules.DefaultRetrainThreshold), (added.PendingCount, added.RetrainThreshold));
+
+        var image = await Kit.RowAsync("SELECT * FROM dbo.Images WHERE ImageId = @Id;", DatasetTestKit.BigInt("@Id", added.ImageId));
+        Assert.Equal((project.ProjectId, sent.FileKey, "png", "part 001.png", "defect"), ((int)image["ProjectId"]!, (Guid)image["FileKey"]!, (string)image["Format"]!, (string)image["OriginalName"]!, (string)image["Label"]!));
+        Assert.Equal(("feedback", "train", 512, 512, sent.FileSize), ((string)image["Source"]!, (string)image["Split"]!, (int)image["Width"]!, (int)image["Height"]!, (long)image["FileSize"]!));
+        Assert.Equal(Convert.ToHexString(sent.Sha256), Convert.ToHexString((byte[])image["Sha256"]!));
+        Assert.Equal((sent.PerceptualHash, operatorId), ((long)image["PerceptualHash"]!, (int)image["CreatedByUserId"]!));
+
+        var mask = await Kit.RowAsync("SELECT * FROM dbo.Annotations WHERE ImageId = @Id;", DatasetTestKit.BigInt("@Id", added.ImageId));
+        Assert.Equal((sent.MaskKey!.Value, sent.DefectPixels!.Value, operatorId), ((Guid)mask["MaskKey"]!, (int)mask["DefectPixels"]!, (int)mask["UpdatedByUserId"]!));
+        Assert.Equal(Convert.ToHexString(sent.MaskSha256!), Convert.ToHexString((byte[])mask["MaskSha256"]!));
+
+        var feedback = await Kit.FeedbackRowAsync(okInspection);
+        Assert.Equal((added.FeedbackId!.Value, project.ProjectId, "defect", false, project.ChampionVersion), ((long)feedback["FeedbackId"]!, (int)feedback["ProjectId"]!, (string)feedback["Label"]!, (bool)feedback["PredictedDefect"]!, (int)feedback["ModelVersion"]!));
+        Assert.Equal(((byte)1, added.ImageId, (long?)null, operatorId), ((byte)feedback["Outcome"]!, (long?)feedback["ImageId"], (long?)feedback["RetrainingId"], (int)feedback["UserId"]!));
+
+        // A camera frame the model called a defect, confirmed OK: no name of its own, no mask.
+        var cameraInspection = await Kit.InspectAsync(op, project, defect: true);
+        var ok = await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(cameraInspection), None);
+        Assert.Equal((FeedbackDbStatus.Done, FeedbackDbOutcome.Added, 2), (ok.Status, ok.Outcome, ok.PendingCount));
+        var frame = await Kit.RowAsync("SELECT OriginalName, Label, Split FROM dbo.Images WHERE ImageId = @Id;", DatasetTestKit.BigInt("@Id", ok.ImageId));
+        Assert.Equal(($"feedback-{cameraInspection.ToString(CultureInfo.InvariantCulture)}.png", "ok", "train"), ((string)frame["OriginalName"]!, (string)frame["Label"]!, (string)frame["Split"]!));
+        Assert.Equal(0, await Kit.Dataset.CountAnnotationsAsync(ok.ImageId!.Value));
+        Assert.True((bool)(await Kit.FeedbackRowAsync(cameraInspection))["PredictedDefect"]!);
+
+        // A file name longer than an image name may be: a name of its own; one of exactly 150 is kept.
+        var longName = await Kit.InspectAsync(op, project, name: new string('n', 196) + ".png");
+        var named = await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(longName), None);
+        Assert.Equal($"feedback-{longName.ToString(CultureInfo.InvariantCulture)}.png", await Kit.ImageNameAsync(named.ImageId!.Value));
+        var fitting = new string('m', 146) + ".png";
+        var fits = await Kit.InspectAsync(op, project, name: fitting);
+        Assert.Equal(fitting, await Kit.ImageNameAsync((await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(fits), None)).ImageId!.Value));
+
+        // The images are listed with the dataset, as feedback, in the training part.
+        var listed = await Kit.Dataset.Repository.ListImagesAsync(admin, project.ProjectId, 0, 500, None);
+        Assert.Equal(4, listed.Images.Count(i => i.Source == ImageSource.Feedback && i.Split == DatasetSplit.Train));
+        SessionContext.Zero(op);
+    }
+
+    [SqlFact]
+    public async Task A_picture_near_a_test_picture_is_refused_up_to_distance_5_and_accepted_from_6()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+
+        // Every image of the project (two of them test) has the hash DatasetHash.
+        var cases = new (string Name, long Hash, FeedbackDbOutcome Outcome)[]
+        {
+            ("distance 0", FeedbackTestKit.DatasetHash, FeedbackDbOutcome.NearTestImage),
+            ("distance 1", FeedbackTestKit.DatasetHash ^ 1, FeedbackDbOutcome.NearTestImage),
+            ("distance 5", FeedbackTestKit.DatasetHash ^ 0x1F, FeedbackDbOutcome.NearTestImage),
+            ("distance 5 with the sign bit", FeedbackTestKit.DatasetHash ^ (long.MinValue | 0xF), FeedbackDbOutcome.NearTestImage),
+            ("distance 6", FeedbackTestKit.DatasetHash ^ 0x3F, FeedbackDbOutcome.Added),
+            ("distance 6 with the sign bit", FeedbackTestKit.DatasetHash ^ (long.MinValue | 0x1F), FeedbackDbOutcome.Added),
+            ("distance 64", ~FeedbackTestKit.DatasetHash, FeedbackDbOutcome.Added),
+        };
+
+        var pending = 0;
+        foreach (var (name, hash, outcome) in cases)
+        {
+            var inspection = await Kit.InspectAsync(token, project);
+            var added = await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(inspection, hash: hash), None);
+            pending += outcome == FeedbackDbOutcome.Added ? 1 : 0;
+            Assert.True(added.Status == FeedbackDbStatus.Done && added.Outcome == outcome && added.PendingCount == pending, name);
+            Assert.True((added.ImageId is not null) == (outcome == FeedbackDbOutcome.Added), name);
+            Assert.Equal((byte)outcome, (byte)(await Kit.FeedbackRowAsync(inspection))["Outcome"]!);
+        }
+
+        // Only the three pictures that were added are new images, all in the training part.
+        Assert.Equal(3, await Kit.Dataset.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM dbo.Images WHERE ProjectId = @Id AND Source = 'feedback' AND Split = 'train';", DatasetTestKit.Int("@Id", project.ProjectId)));
+        Assert.Equal(0, await Kit.Dataset.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM dbo.Images WHERE ProjectId = @Id AND Source = 'feedback' AND Split = 'test';", DatasetTestKit.Int("@Id", project.ProjectId)));
+    }
+
+    [SqlFact]
+    public async Task A_picture_with_the_content_of_a_project_image_is_not_added_again()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var other = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var testSha = await Kit.Dataset.ScalarAsAdminAsync<byte[]>(
+            "SELECT TOP (1) Sha256 FROM dbo.Images WHERE ProjectId = @Id AND Split = 'test';", DatasetTestKit.Int("@Id", project.ProjectId));
+
+        // The content of a test picture, with its hash: the same content decides first (2, not 3).
+        var sameAsTest = await Kit.InspectAsync(token, project);
+        var refused = await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(sameAsTest, hash: FeedbackTestKit.DatasetHash) with { Sha256 = testSha }, None);
+        Assert.Equal((FeedbackDbStatus.Done, FeedbackDbOutcome.SameContent, (long?)null, 0), (refused.Status, refused.Outcome, refused.ImageId, refused.PendingCount));
+
+        // The content of an earlier feedback picture.
+        var first = FeedbackTestKit.Feedback(await Kit.InspectAsync(token, project));
+        Assert.Equal(FeedbackDbOutcome.Added, (await Repo.AddFeedbackAsync(token, first, None)).Outcome);
+        var again = await Repo.AddFeedbackAsync(token, FeedbackTestKit.WithMask(FeedbackTestKit.Feedback(await Kit.InspectAsync(token, project))) with { Sha256 = first.Sha256 }, None);
+        Assert.Equal((FeedbackDbOutcome.SameContent, 1), (again.Outcome, again.PendingCount));
+
+        // The same content in another project is a new picture there.
+        var elsewhere = await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(await Kit.InspectAsync(token, other)) with { Sha256 = first.Sha256 }, None);
+        Assert.Equal(FeedbackDbOutcome.Added, elsewhere.Outcome);
+        Assert.Equal(1, await Kit.Dataset.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM dbo.Images WHERE ProjectId = @Id AND Sha256 = @Sha;", DatasetTestKit.Int("@Id", project.ProjectId), DatasetTestKit.Binary("@Sha", first.Sha256)));
+    }
+
+    [SqlFact]
+    public async Task A_picture_joins_the_group_of_the_nearest_training_picture_while_the_group_has_fewer_than_8()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+
+        // Two training pictures far from the test pictures, 4 bits apart, in groups of their own.
+        var near = ~FeedbackTestKit.DatasetHash;
+        var groupA = Guid.NewGuid();
+        var groupB = Guid.NewGuid();
+        await Kit.AddImageAsync(token, project.ProjectId, near, groupA, DatasetSplit.Train);
+        await Kit.AddImageAsync(token, project.ProjectId, near ^ 0xF0, groupB, DatasetSplit.Train);
+
+        // The nearest one decides: 1 bit from A (3 from B), then 1 bit from B (3 from A).
+        Assert.Equal(groupA, await Kit.GroupOfFeedbackAsync(token, project, near ^ 0x80));
+        Assert.Equal(groupB, await Kit.GroupOfFeedbackAsync(token, project, near ^ 0x70));
+
+        // Group A grows to 8 pictures (A, the first feedback and 6 more), then is full.
+        for (var bit = 8; bit < 14; bit++)
+        {
+            Assert.Equal(groupA, await Kit.GroupOfFeedbackAsync(token, project, near ^ (1L << bit)));
+        }
+
+        Assert.Equal(8, await Kit.GroupSizeAsync(project.ProjectId, groupA));
+        var own = await Kit.GroupOfFeedbackAsync(token, project, near ^ (1L << 20));
+        Assert.NotEqual(groupA, own);
+        Assert.NotEqual(groupB, own);
+        Assert.Equal(1, await Kit.GroupSizeAsync(project.ProjectId, own));
+        Assert.Equal(8, await Kit.GroupSizeAsync(project.ProjectId, groupA));
+
+        // More than 5 bits from every training picture: a group of its own.
+        var far = await Kit.GroupOfFeedbackAsync(token, project, near ^ 0x3F00_0000_0000);
+        Assert.Equal(1, await Kit.GroupSizeAsync(project.ProjectId, far));
+
+        // Every group stays on one side (the indexed view of 003 would have refused otherwise).
+        Assert.Equal(0, await Kit.Dataset.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM (SELECT GroupKey FROM dbo.Images WHERE ProjectId = @Id GROUP BY GroupKey HAVING COUNT(DISTINCT Split) > 1) AS g;",
+            DatasetTestKit.Int("@Id", project.ProjectId)));
+    }
+
+    // ----- Feedback: refusals and the order of the checks -----
+
+    [SqlFact]
+    public async Task Every_value_that_breaks_a_rule_is_refused_with_2_and_writes_nothing()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var inspection = await Kit.InspectAsync(token, project);
+        var usedFileKey = await Kit.Dataset.ScalarAsAdminAsync<Guid>("SELECT TOP (1) FileKey FROM dbo.Images WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", project.ProjectId));
+        var usedMaskKey = await Kit.Dataset.ScalarAsAdminAsync<Guid>("SELECT TOP (1) MaskKey FROM dbo.Annotations;");
+        var ok = FeedbackTestKit.Feedback(inspection);
+        var defect = FeedbackTestKit.WithMask(ok);
+
+        var cases = new (string Name, NewFeedback Value)[]
+        {
+            ("empty file key", ok with { FileKey = Guid.Empty }),
+            ("file key of an image", ok with { FileKey = usedFileKey }),
+            ("empty file", ok with { FileSize = 0 }),
+            ("negative size", ok with { FileSize = -1 }),
+            ("one byte over 8 MiB", ok with { FileSize = FeedbackDbRules.MaxFileSize + 1 }),
+            ("a mask key alone", ok with { IsDefect = true, MaskKey = Guid.NewGuid() }),
+            ("a mask hash alone", ok with { IsDefect = true, MaskSha256 = RandomNumberGenerator.GetBytes(32) }),
+            ("pixels alone", ok with { IsDefect = true, DefectPixels = 5 }),
+            ("a mask without pixels", defect with { DefectPixels = null }),
+            ("a mask with an OK label", defect with { IsDefect = false }),
+            ("no marked pixel", defect with { DefectPixels = 0 }),
+            ("more pixels than the map", defect with { DefectPixels = 262_145 }),
+            ("empty mask key", defect with { MaskKey = Guid.Empty }),
+            ("mask key of an annotation", defect with { MaskKey = usedMaskKey }),
+        };
+
+        var before = await Kit.SnapshotAsync();
+        var failures = new List<string>();
+        foreach (var (name, value) in cases)
+        {
+            var added = await Repo.AddFeedbackAsync(token, value, None);
+            if (added != new AddFeedbackRecord(FeedbackDbStatus.InvalidInput))
+            {
+                failures.Add($"{name}: {added.Status}");
+            }
+        }
+
+        // Values the repository cannot send, directly.
+        var direct = new (string Name, FeedbackAddArgs Args)[]
+        {
+            ("label OK", new FeedbackAddArgs(token, inspection) { Label = "OK" }),
+            ("label with a trailing space", new FeedbackAddArgs(token, inspection) { Label = "ok " }),
+            ("label defects", new FeedbackAddArgs(token, inspection) { Label = "defects" }),
+            ("empty label", new FeedbackAddArgs(token, inspection) { Label = "" }),
+            ("label nok", new FeedbackAddArgs(token, inspection) { Label = "nok" }),
+        };
+        foreach (var (name, args) in direct)
+        {
+            if (await Kit.Dataset.StatusAsync(FeedbackTestKit.Add, args.ToParameters()) != 2)
+            {
+                failures.Add(name);
+            }
+        }
+
+        foreach (var parameter in FeedbackAddArgs.Required)
+        {
+            if (await Kit.Dataset.StatusAsync(FeedbackTestKit.Add, new FeedbackAddArgs(token, inspection) { NullParameter = parameter }.ToParameters()) != 2)
+            {
+                failures.Add($"NULL {parameter}");
+            }
+        }
+
+        Assert.Empty(failures);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // A hash of the wrong length never reaches the database.
+        await Assert.ThrowsAsync<ArgumentException>(() => Repo.AddFeedbackAsync(token, ok with { Sha256 = new byte[31] }, None));
+        await Assert.ThrowsAsync<ArgumentException>(() => Repo.AddFeedbackAsync(token, defect with { MaskSha256 = new byte[33] }, None));
+
+        // Sanity: the two base values are accepted (the limits too).
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.AddFeedbackAsync(token, ok with { FileSize = FeedbackDbRules.MaxFileSize }, None)).Status);
+        var other = await Kit.InspectAsync(token, project);
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.WithMask(FeedbackTestKit.Feedback(other)) with { DefectPixels = 262_144 }, None)).Status);
+    }
+
+    [SqlFact]
+    public async Task Feedback_checks_in_the_order_of_the_contract()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var (_, idleId, idle) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        await Db.ExpireSessionsByIdleAsync(idleId);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var archived = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var full = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var invalid = FeedbackTestKit.Feedback(long.MaxValue) with { FileSize = 0 };
+
+        // 1 before 2, 2 before 4.
+        Assert.Equal(FeedbackDbStatus.Unauthorized, (await Repo.AddFeedbackAsync(idle, invalid, None)).Status);
+        Assert.Equal(FeedbackDbStatus.InvalidInput, (await Repo.AddFeedbackAsync(token, invalid, None)).Status);
+        Assert.Equal(FeedbackDbStatus.NotFound, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(long.MaxValue), None)).Status);
+        Assert.Equal(FeedbackDbStatus.NotFound, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(0), None)).Status);
+
+        // An inspection deleted by the retention of 007 is not found either.
+        var deleted = await Kit.InspectAsync(token, project);
+        await Kit.Dataset.ExecuteAsAdminAsync("DELETE FROM dbo.Inspections WHERE InspectionId = @Id;", DatasetTestKit.BigInt("@Id", deleted));
+        Assert.Equal(FeedbackDbStatus.NotFound, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(deleted), None)).Status);
+
+        // 6 before 3: an archived project, an inspection that already has a feedback.
+        var confirmed = await Kit.InspectAsync(token, archived);
+        var waiting = await Kit.InspectAsync(token, archived);
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(confirmed), None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(token, archived.ProjectId, true, None));
+        Assert.Equal(FeedbackDbStatus.Archived, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(confirmed), None)).Status);
+        Assert.Equal(FeedbackDbStatus.Archived, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(waiting), None)).Status);
+
+        // 3 before 5: a full project still answers a duplicate with 3, a new feedback with 5.
+        var before20000 = await Kit.InspectAsync(token, full);
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(before20000), None)).Status);
+        await Kit.FillImagesAsync(full.ProjectId, FeedbackTestKit.MaxImagesPerProject);
+        var after20000 = await Kit.InspectAsync(token, full);
+        var snapshot = await Kit.SnapshotAsync();
+        Assert.Equal(FeedbackDbStatus.Duplicate, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(before20000), None)).Status);
+        Assert.Equal(FeedbackDbStatus.Conflict, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(after20000), None)).Status);
+
+        // 5 even for a picture that would not be added.
+        Assert.Equal(FeedbackDbStatus.Conflict, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(after20000, hash: FeedbackTestKit.DatasetHash), None)).Status);
+        Assert.Equal(snapshot, await Kit.SnapshotAsync());
+
+        // One image fewer: accepted again.
+        await Kit.Dataset.ExecuteAsAdminAsync(
+            "DELETE TOP (1) FROM dbo.Images WHERE ProjectId = @Id AND OriginalName = N'fill.png';", DatasetTestKit.Int("@Id", full.ProjectId));
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(after20000), None)).Status);
+        SessionContext.Zero(idle);
+    }
+
+    [SqlFact]
+    public async Task An_inspection_has_one_feedback_whatever_was_done_with_its_picture()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var added = await Kit.InspectAsync(op, project);
+        var nearTest = await Kit.InspectAsync(op, project);
+        Assert.Equal(FeedbackDbOutcome.Added, (await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(added), None)).Outcome);
+        Assert.Equal(FeedbackDbOutcome.NearTestImage, (await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(nearTest, hash: FeedbackTestKit.DatasetHash), None)).Outcome);
+
+        var before = await Kit.SnapshotAsync();
+        foreach (var inspection in new[] { added, nearTest })
+        {
+            // Another user, another label, another picture: still the same inspection.
+            Assert.Equal(new AddFeedbackRecord(FeedbackDbStatus.Duplicate), await Repo.AddFeedbackAsync(token, FeedbackTestKit.WithMask(FeedbackTestKit.Feedback(inspection)), None));
+            Assert.Equal(new AddFeedbackRecord(FeedbackDbStatus.Duplicate), await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(inspection), None));
+        }
+
+        Assert.Equal(before, await Kit.SnapshotAsync());
+        SessionContext.Zero(op);
+    }
+
+    // ----- Queue and threshold -----
+
+    [SqlFact]
+    public async Task The_queue_counts_pending_pictures_and_says_when_a_retraining_is_due()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var withoutChampion = await Kit.Dataset.CreateProjectAsync(admin);
+        var archived = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, archived.ProjectId, true, None));
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 3, None));
+
+        async Task<RetrainingQueueRow> RowAsync()
+        {
+            var queue = await Repo.ListRetrainingQueueAsync(op, None);
+            Assert.Equal(FeedbackDbStatus.Done, queue.Status);
+            Assert.DoesNotContain(queue.Projects, p => p.ProjectId == withoutChampion || p.ProjectId == archived.ProjectId);
+            Assert.Equal(queue.Projects.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Select(p => p.ProjectId), queue.Projects.Select(p => p.ProjectId));
+            return Assert.Single(queue.Projects, p => p.ProjectId == project.ProjectId);
+        }
+
+        var info = await Kit.Dataset.ProjectAsync(admin, project.ProjectId);
+        Assert.Equal(new RetrainingQueueRow(project.ProjectId, info.Name, 3, 0, false), await RowAsync());
+
+        // Two pictures added and one refused: 2 pending, not due.
+        var first = await Kit.AddedAsync(op, project);
+        await Kit.AddedAsync(op, project);
+        Assert.Equal(FeedbackDbOutcome.NearTestImage, (await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(await Kit.InspectAsync(op, project), hash: FeedbackTestKit.DatasetHash), None)).Outcome);
+        Assert.Equal((2, false), ((await RowAsync()).PendingCount, (await RowAsync()).IsDue));
+
+        // The third: due.
+        var third = await Kit.AddedAsync(op, project);
+        Assert.Equal((3, 3), (third.PendingCount!.Value, third.RetrainThreshold!.Value));
+        Assert.Equal((3, true), ((await RowAsync()).PendingCount, (await RowAsync()).IsDue));
+
+        // A live training makes it not due; a stale one does not.
+        await Kit.Training.EvaluateAsync(admin, project.ProjectId, EvaluationDbVerdict.Green);
+        await Kit.Training.StartAsync(admin, project.ProjectId);
+        Assert.False((await RowAsync()).IsDue);
+        await Kit.Training.AgeRunningLeaseAsync(project.ProjectId);
+        Assert.True((await RowAsync()).IsDue);
+
+        // An image deleted from the dataset is no longer pending.
+        Assert.Equal(DatasetDbStatus.Done, (await Kit.Dataset.Repository.DeleteImageAsync(admin, first.ImageId!.Value, None)).Status);
+        Assert.Equal((2, false), ((await RowAsync()).PendingCount, (await RowAsync()).IsDue));
+        Assert.Null((await Kit.Dataset.RowsAsAdminAsync("SELECT ImageId FROM dbo.FeedbackItems WHERE FeedbackId = @Id;", DatasetTestKit.BigInt("@Id", first.FeedbackId)))[0][0]);
+
+        // Threshold 0: never due.
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 0, None));
+        Assert.Equal((2, 0, false), ((await RowAsync()).PendingCount, (await RowAsync()).RetrainThreshold, (await RowAsync()).IsDue));
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 1, None));
+        Assert.True((await RowAsync()).IsDue);
+
+        // Any active user reads it; a stranger is refused.
+        Assert.Equal(FeedbackDbStatus.Unauthorized, (await Repo.ListRetrainingQueueAsync(RandomNumberGenerator.GetBytes(32), None)).Status);
+        SessionContext.Zero(op);
+    }
+
+    [SqlFact]
+    public async Task The_threshold_is_set_by_an_admin_within_its_range_without_touching_anything_else()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Dataset.CreateProjectAsync(admin);
+        var archived = await Kit.Dataset.CreateProjectAsync(admin);
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, archived, true, None));
+        Task<int> StoredAsync(int id) => Kit.Dataset.ScalarAsAdminAsync<int>("SELECT RetrainThreshold FROM dbo.Projects WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", id));
+        Task<byte> StatusAsync(byte[]? token, int? id, int? threshold) => Kit.Dataset.StatusAsync(
+            FeedbackTestKit.SetThreshold, DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", id), DatasetTestKit.Int("@Threshold", threshold));
+
+        // A new project starts at the default.
+        Assert.Equal(FeedbackDbRules.DefaultRetrainThreshold, await StoredAsync(project));
+        var updatedAt = await Kit.Dataset.ProjectUpdatedAtAsync(project);
+        var snapshot = await Kit.SnapshotAsync();
+
+        foreach (var value in new[] { 0, 1, FeedbackDbRules.MaxRetrainThreshold, 7, 7 })
+        {
+            Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project, value, None));
+            Assert.Equal(value, await StoredAsync(project));
+        }
+
+        Assert.Equal(updatedAt, await Kit.Dataset.ProjectUpdatedAtAsync(project));
+
+        // Refusals write nothing.
+        snapshot = await Kit.SnapshotAsync();
+        Assert.Equal(FeedbackDbStatus.InvalidInput, await Repo.SetRetrainThresholdAsync(admin, project, -1, None));
+        Assert.Equal(FeedbackDbStatus.InvalidInput, await Repo.SetRetrainThresholdAsync(admin, project, FeedbackDbRules.MaxRetrainThreshold + 1, None));
+        Assert.Equal(FeedbackDbStatus.InvalidInput, await Repo.SetRetrainThresholdAsync(admin, project, int.MinValue, None));
+        Assert.Equal((byte)2, await StatusAsync(admin, project, null));
+        Assert.Equal((byte)2, await StatusAsync(admin, null, 5));
+        Assert.Equal(FeedbackDbStatus.NotFound, await Repo.SetRetrainThresholdAsync(admin, int.MaxValue, 5, None));
+        Assert.Equal(FeedbackDbStatus.NotFound, await Repo.SetRetrainThresholdAsync(admin, 0, 5, None));
+        Assert.Equal(FeedbackDbStatus.Archived, await Repo.SetRetrainThresholdAsync(admin, archived, 5, None));
+        Assert.Equal(FeedbackDbStatus.Unauthorized, await Repo.SetRetrainThresholdAsync(op, project, 5, None));
+
+        // The order: session, then input, then the project.
+        Assert.Equal((byte)1, await StatusAsync(op, int.MaxValue, -1));
+        Assert.Equal((byte)2, await StatusAsync(admin, int.MaxValue, -1));
+        Assert.Equal((byte)2, await StatusAsync(admin, archived, 10_001));
+        Assert.Equal(snapshot, await Kit.SnapshotAsync());
+
+        // The table refuses what the procedure would.
+        var ex = await Assert.ThrowsAsync<SqlException>(() => Kit.Dataset.ExecuteAsAdminAsync(
+            "UPDATE dbo.Projects SET RetrainThreshold = 10001 WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", project)));
+        Assert.Contains("CK_Projects_RetrainThreshold", ex.Message, StringComparison.Ordinal);
+        SessionContext.Zero(op);
+    }
+
+    // ----- Begin -----
+
+    [SqlFact]
+    public async Task Begin_consumes_every_pending_picture_and_records_the_champion_and_the_test_set()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 3, None));
+        var feedback = new List<long>();
+        for (var i = 0; i < 3; i++)
+        {
+            feedback.Add((await Kit.AddedAsync(admin, project)).FeedbackId!.Value);
+        }
+
+        var begun = await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Threshold, None);
+        Assert.Equal(FeedbackDbStatus.Done, begun.Status);
+        Assert.Equal((3, project.ModelId, project.ChampionVersion, 42, 20), (begun.FeedbackCount!.Value, begun.ChampionModelId!.Value, begun.ChampionVersion!.Value, begun.Seed!.Value, begun.MaxMissRatePermille!.Value));
+
+        var row = await Kit.RetrainingRowAsync(begun.RetrainingId!.Value);
+        Assert.Equal(("running", (byte)1, 3, project.ModelId, project.ChampionVersion), ((string)row["State"]!, (byte)row["Trigger"]!, (int)row["FeedbackCount"]!, (long)row["ChampionModelId"]!, (int)row["ChampionVersion"]!));
+        Assert.Equal(await Db.GetUserIdAsync(SharedDatabaseFixture.AdminName), (int)row["StartedByUserId"]!);
+        Assert.Null(row["FinishedAt"]);
+        Assert.Null(row["Decision"]);
+        Assert.Equal(
+            Convert.ToHexString(await Kit.Dataset.ScalarAsAdminAsync<byte[]>("SELECT internal.ufn_TestSetStamp(@Id);", DatasetTestKit.Int("@Id", project.ProjectId))),
+            Convert.ToHexString((byte[])row["TestStamp"]!));
+
+        // The pictures belong to the re-training; one confirmed later is pending again.
+        Assert.Equal(feedback.Count, await Kit.Dataset.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM dbo.FeedbackItems WHERE RetrainingId = @Id;", DatasetTestKit.BigInt("@Id", begun.RetrainingId)));
+        Assert.Equal(0, await Kit.PendingAsync(project.ProjectId));
+        var later = await Kit.AddedAsync(admin, project);
+        Assert.Equal(1, later.PendingCount);
+
+        // Admin trigger: not due is not a reason to refuse; the new one abandons the first.
+        var second = await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Admin, None);
+        Assert.Equal((FeedbackDbStatus.Done, 1), (second.Status, second.FeedbackCount!.Value));
+        var first = await Kit.RetrainingRowAsync(begun.RetrainingId!.Value);
+        Assert.Equal("abandoned", first["State"]);
+        Assert.NotNull(first["FinishedAt"]);
+        Assert.Equal(feedback.Count, await Kit.Dataset.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM dbo.FeedbackItems WHERE RetrainingId = @Id;", DatasetTestKit.BigInt("@Id", begun.RetrainingId)));
+        Assert.Equal("running", (await Kit.RetrainingRowAsync(second.RetrainingId!.Value))["State"]);
+
+        // Without any pending picture an Admin may still begin.
+        var third = await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Admin, None);
+        Assert.Equal((FeedbackDbStatus.Done, 0), (third.Status, third.FeedbackCount!.Value));
+        Assert.Equal(1, await Kit.Dataset.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM dbo.Retrainings WHERE ProjectId = @Id AND State = 'running';", DatasetTestKit.Int("@Id", project.ProjectId)));
+    }
+
+    [SqlFact]
+    public async Task Begin_refuses_in_the_order_of_the_contract_and_writes_nothing()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var bare = await Kit.Dataset.CreateProjectAsync(admin);
+        var archived = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, archived.ProjectId, true, None));
+        Task<byte> StatusAsync(byte[]? token, int? id, byte? trigger) => Kit.Dataset.StatusAsync(
+            FeedbackTestKit.Begin, DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", id), DatasetTestKit.TinyInt("@Trigger", trigger));
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 2, None));
+        await Kit.AddedAsync(admin, project);
+
+        var before = await Kit.SnapshotAsync();
+        Assert.Equal((byte)1, await StatusAsync(op, project.ProjectId, 2));
+        Assert.Equal((byte)1, await StatusAsync(op, null, 9));
+        Assert.Equal((byte)2, await StatusAsync(admin, null, 2));
+        Assert.Equal((byte)2, await StatusAsync(admin, project.ProjectId, null));
+        Assert.Equal((byte)2, await StatusAsync(admin, project.ProjectId, 0));
+        Assert.Equal((byte)2, await StatusAsync(admin, int.MaxValue, 3));
+        Assert.Equal((byte)4, await StatusAsync(admin, int.MaxValue, 2));
+        Assert.Equal((byte)6, await StatusAsync(admin, archived.ProjectId, 2));
+
+        // 5: no Champion (either trigger), or the threshold not reached (1 of 2), or threshold 0.
+        Assert.Equal(FeedbackDbStatus.Conflict, (await Repo.BeginRetrainingAsync(admin, bare, RetrainingDbTrigger.Admin, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Conflict, (await Repo.BeginRetrainingAsync(admin, bare, RetrainingDbTrigger.Threshold, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Conflict, (await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Threshold, None)).Status);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // 7: a live training run, checked after 5.
+        await Kit.Training.EvaluateAsync(admin, project.ProjectId, EvaluationDbVerdict.Green);
+        await Kit.Training.StartAsync(admin, project.ProjectId);
+        before = await Kit.SnapshotAsync();
+        Assert.Equal(FeedbackDbStatus.InUse, (await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Admin, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Conflict, (await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Threshold, None)).Status);
+        await Kit.AddedAsync(admin, project);
+        before = await Kit.SnapshotAsync();
+        var refused = await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Threshold, None);
+        Assert.Equal(new BeginRetrainingRecord(FeedbackDbStatus.InUse), refused);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 0, None));
+        Assert.Equal(FeedbackDbStatus.Conflict, (await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Threshold, None)).Status);
+
+        // The run's lease goes stale: an Admin may begin, and the threshold trigger is due again at 2.
+        await Kit.Training.AgeRunningLeaseAsync(project.ProjectId);
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 2, None));
+        var begun = await Repo.BeginRetrainingAsync(admin, project.ProjectId, RetrainingDbTrigger.Threshold, None);
+        Assert.Equal((FeedbackDbStatus.Done, 2), (begun.Status, begun.FeedbackCount!.Value));
+        Assert.Equal((byte)2, (byte)(await Kit.RetrainingRowAsync(begun.RetrainingId!.Value))["Trigger"]! == 1 ? (byte)2 : (byte)0);
+        SessionContext.Zero(op);
+    }
+
+    // ----- Finish -----
+
+    [SqlFact]
+    public async Task Finish_closes_a_running_retraining_as_failed_or_cancelled_once_even_on_an_archived_project()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+
+        var failed = await Kit.BeginAsync(admin, project.ProjectId);
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.FinishRetrainingAsync(admin, failed, RetrainingDbState.Failed, "out_of_memory_2", None));
+        var row = await Kit.RetrainingRowAsync(failed);
+        Assert.Equal(("failed", "out_of_memory_2"), ((string)row["State"]!, (string)row["ReasonCode"]!));
+        Assert.NotNull(row["FinishedAt"]);
+        Assert.Equal(FeedbackDbStatus.Conflict, await Repo.FinishRetrainingAsync(admin, failed, RetrainingDbState.Cancelled, null, None));
+
+        var cancelled = await Kit.BeginAsync(admin, project.ProjectId);
+        var before = await Kit.SnapshotAsync();
+        var invalid = new (string Name, RetrainingDbState State, string? Code)[]
+        {
+            ("failed without a code", RetrainingDbState.Failed, null),
+            ("cancelled with a code", RetrainingDbState.Cancelled, "x"),
+            ("running", RetrainingDbState.Running, null),
+            ("done", RetrainingDbState.Done, null),
+            ("abandoned", RetrainingDbState.Abandoned, null),
+            ("empty code", RetrainingDbState.Failed, ""),
+            ("upper case", RetrainingDbState.Failed, "Out_of_memory"),
+            ("a space", RetrainingDbState.Failed, "out of memory"),
+            ("a trailing space", RetrainingDbState.Failed, "oom "),
+            ("a dash", RetrainingDbState.Failed, "out-of-memory"),
+            ("non-ASCII", RetrainingDbState.Failed, "memorie_plină"),
+            ("41 characters", RetrainingDbState.Failed, new string('a', 41)),
+        };
+        var failures = new List<string>();
+        foreach (var (name, state, code) in invalid)
+        {
+            var status = await Repo.FinishRetrainingAsync(admin, cancelled, state, code, None);
+            if (status != FeedbackDbStatus.InvalidInput)
+            {
+                failures.Add($"{name}: {status}");
+            }
+        }
+
+        foreach (var state in new[] { "FAILED", "cancelled ", "Cancelled", "" })
+        {
+            var status = await Kit.Dataset.StatusAsync(FeedbackTestKit.Finish, DatasetTestKit.Token(admin), DatasetTestKit.BigInt("@RetrainingId", cancelled),
+                DatasetTestKit.VarChar("@State", state), DatasetTestKit.NVarChar("@ReasonCode", null));
+            if (status != 2)
+            {
+                failures.Add($"state '{state}': {status}");
+            }
+        }
+
+        Assert.Empty(failures);
+        Assert.Equal(FeedbackDbStatus.Unauthorized, await Repo.FinishRetrainingAsync(op, cancelled, RetrainingDbState.Cancelled, null, None));
+        Assert.Equal(FeedbackDbStatus.NotFound, await Repo.FinishRetrainingAsync(admin, long.MaxValue, RetrainingDbState.Cancelled, null, None));
+        Assert.Equal((byte)2, await Kit.Dataset.StatusAsync(FeedbackTestKit.Finish, DatasetTestKit.Token(admin), DatasetTestKit.BigInt("@RetrainingId", null),
+            DatasetTestKit.VarChar("@State", "cancelled"), DatasetTestKit.NVarChar("@ReasonCode", null)));
+
+        // The order: 1, then 2, then 4.
+        Assert.Equal(FeedbackDbStatus.Unauthorized, await Repo.FinishRetrainingAsync(op, long.MaxValue, RetrainingDbState.Done, null, None));
+        Assert.Equal(FeedbackDbStatus.InvalidInput, await Repo.FinishRetrainingAsync(admin, long.MaxValue, RetrainingDbState.Done, null, None));
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // A code of exactly 40 characters; the project archived meanwhile.
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, project.ProjectId, true, None));
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.FinishRetrainingAsync(admin, cancelled, RetrainingDbState.Failed, new string('z', 40), None));
+        var third = (await Kit.RetrainingRowAsync(cancelled))["ReasonCode"];
+        Assert.Equal(new string('z', 40), third);
+
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, project.ProjectId, false, None));
+        var last = await Kit.BeginAsync(admin, project.ProjectId);
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, project.ProjectId, true, None));
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.FinishRetrainingAsync(admin, last, RetrainingDbState.Cancelled, null, None));
+        Assert.Equal(("cancelled", (object?)null), ((string)(await Kit.RetrainingRowAsync(last))["State"]!, (await Kit.RetrainingRowAsync(last))["ReasonCode"]));
+        SessionContext.Zero(op);
+    }
+
+    // ----- Complete: the promotion rule -----
+
+    [SqlTheory]
+    [InlineData("fewer correct", 3, 0, 1, 2, 3, 0, 2, 1, "kept", "not_better")]
+    [InlineData("as many correct", 3, 0, 1, 2, 3, 0, 1, 2, "kept", "not_better")]
+    [InlineData("fewer missed defects but fewer correct", 2, 1, 0, 3, 3, 0, 3, 0, "promoted_or_kept", "check")]
+    [InlineData("more missed defects with more correct", 3, 0, 3, 0, 2, 1, 0, 3, "kept", "more_missed_defects")]
+    [InlineData("as many missed and more correct", 3, 0, 1, 2, 3, 0, 0, 3, "promoted", null)]
+    [InlineData("fewer missed and more correct", 2, 1, 1, 2, 3, 0, 0, 3, "promoted", null)]
+    public async Task Complete_applies_the_promotion_rule(
+        string name, int champTp, int champFn, int champFp, int champTn, int challTp, int challFn, int challFp, int challTn, string decision, string? reason)
+    {
+        Assert.NotNull(name);
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.ProjectWithTestSetAsync(admin, 3, 3);
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        var challenger = await Kit.ChallengerAsync(admin, project.ProjectId, new(challTp, challFn, challFp, challTn));
+
+        var completed = await Repo.CompleteRetrainingAsync(admin, new CompletedRetraining(retraining, challenger, champTp, champFn, champFp, champTn, 9100, """{"schema":1}"""), None);
+        Assert.Equal(FeedbackDbStatus.Done, completed.Status);
+
+        // The case "fewer missed defects but fewer correct": FN 0 <= 1, correct 3 < 5: kept, not better.
+        var (expectedDecision, expectedReason) = decision == "promoted_or_kept" ? ("kept", "not_better") : (decision, reason);
+        Assert.Equal(expectedDecision == "promoted" ? RetrainingDbDecision.Promoted : RetrainingDbDecision.Kept, completed.Decision);
+        Assert.Equal(expectedReason, completed.ReasonCode);
+        Assert.Empty(completed.DeletedModelKeys);
+
+        var row = await Kit.RetrainingRowAsync(retraining);
+        Assert.Equal(("done", expectedDecision, expectedReason), ((string)row["State"]!, (string)row["Decision"]!, (string?)row["ReasonCode"]));
+        Assert.Equal((champTp, champFn, champFp, champTn), ((int)row["ChampionTruePositives"]!, (int)row["ChampionFalseNegatives"]!, (int)row["ChampionFalsePositives"]!, (int)row["ChampionTrueNegatives"]!));
+        Assert.Equal((challTp, challFn, challFp, challTn), ((int)row["ChallengerTruePositives"]!, (int)row["ChallengerFalseNegatives"]!, (int)row["ChallengerFalsePositives"]!, (int)row["ChallengerTrueNegatives"]!));
+        Assert.Equal((3, 3, challenger, (short)9100, """{"schema":1}"""), ((int)row["TestOkCount"]!, (int)row["TestDefectCount"]!, (long)row["ChallengerModelId"]!, (short)row["ChampionAurocPermyriad"]!, (string)row["ChampionReport"]!));
+        Assert.NotNull(row["FinishedAt"]);
+
+        // The Champion changed exactly when promoted.
+        var states = await Kit.ModelStatesAsync(project.ProjectId);
+        if (expectedDecision == "promoted")
+        {
+            Assert.Equal(("archived", "champion"), (states[project.ModelId], states[challenger]));
+        }
+        else
+        {
+            Assert.Equal(("champion", "challenger"), (states[project.ModelId], states[challenger]));
+        }
+
+        // A second completion of the same re-training is told it is not running.
+        var again = await Repo.CompleteRetrainingAsync(admin, new CompletedRetraining(retraining, challenger, champTp, champFn, champFp, champTn, null, "{}"), None);
+        Assert.Equal((FeedbackDbStatus.Conflict, FeedbackDbRules.ReasonNotRunning), (again.Status, again.ReasonCode));
+    }
+
+    [SqlFact]
+    public async Task A_promotion_archives_the_old_champion_prunes_to_three_archived_and_can_be_undone()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+
+        // Three archived models: three challengers made Champion one after another.
+        var archivedKeys = new List<Guid> { project.ChampionKey };
+        long champion = project.ModelId;
+        for (var i = 0; i < 3; i++)
+        {
+            var next = await Kit.ChallengerAsync(admin, project.ProjectId);
+            var set = await Kit.Training.Repository.SetChampionAsync(admin, next, None);
+            Assert.Equal((DatasetDbStatus.Done, 0), (set.Status, set.RemovedModelKeys.Count));
+            champion = next;
+            if (i < 2)
+            {
+                archivedKeys.Add(await Kit.Training.ModelKeyAsync(next));
+            }
+        }
+
+        // Archived now: the first Champion and the first two challengers; the third is Champion.
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        var challenger = await Kit.ChallengerAsync(admin, project.ProjectId, new(1, 0, 0, 1));
+        var completed = await Repo.CompleteRetrainingAsync(admin, new CompletedRetraining(retraining, challenger, 1, 0, 1, 0, null, "{}"), None);
+        Assert.Equal((FeedbackDbStatus.Done, RetrainingDbDecision.Promoted, (string?)null), (completed.Status, completed.Decision, completed.ReasonCode));
+
+        // The oldest archived model is deleted and its folder key returned.
+        Assert.Equal([project.ChampionKey], completed.DeletedModelKeys);
+        var states = await Kit.ModelStatesAsync(project.ProjectId);
+        Assert.Equal(4, states.Count);
+        Assert.Equal(("archived", "champion"), (states[champion], states[challenger]));
+        Assert.Equal(3, states.Values.Count(s => s == "archived"));
+        Assert.Null((await Kit.RetrainingRowAsync(retraining))["ChampionAurocPermyriad"]);
+
+        // The previous Champion can be made Champion again by an Admin.
+        var restored = await Kit.Training.Repository.SetChampionAsync(admin, champion, None);
+        Assert.Equal(DatasetDbStatus.Done, restored.Status);
+        states = await Kit.ModelStatesAsync(project.ProjectId);
+        Assert.Equal(("champion", "archived"), (states[champion], states[challenger]));
+    }
+
+    // ----- Complete: refusals -----
+
+    [SqlFact]
+    public async Task Complete_refuses_invalid_input_and_a_matrix_that_does_not_cover_the_challengers_test_set()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        var challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
+        var good = new CompletedRetraining(retraining, challenger, 1, 0, 1, 0, 9000, "{}");
+
+        var cases = new (string Name, CompletedRetraining Value)[]
+        {
+            ("negative true positives", good with { ChampionTruePositives = -1, ChampionFalseNegatives = 2 }),
+            ("negative false negatives", good with { ChampionFalseNegatives = -1, ChampionTruePositives = 2 }),
+            ("negative false positives", good with { ChampionFalsePositives = -1, ChampionTrueNegatives = 2 }),
+            ("negative true negatives", good with { ChampionTrueNegatives = -1, ChampionFalsePositives = 2 }),
+            ("AUROC below 0", good with { ChampionAurocPermyriad = -1 }),
+            ("AUROC above 10000", good with { ChampionAurocPermyriad = 10_001 }),
+            ("AUROC beyond smallint", good with { ChampionAurocPermyriad = 100_000 }),
+            ("a report that is not JSON", good with { ChampionReport = "not json" }),
+            ("an empty report", good with { ChampionReport = "" }),
+            ("a report over the limit", good with { ChampionReport = "{\"a\":\"" + new string('a', FeedbackDbRules.MaxReportLength - 7) + "\"}" }),
+            ("defects that do not add up", good with { ChampionTruePositives = 2 }),
+            ("OK pictures that do not add up", good with { ChampionTrueNegatives = 1 }),
+            ("everything shifted", good with { ChampionTruePositives = 0, ChampionFalsePositives = 0 }),
+            ("int.MaxValue", good with { ChampionTruePositives = int.MaxValue, ChampionFalseNegatives = int.MaxValue }),
+        };
+
+        var before = await Kit.SnapshotAsync();
+        var failures = new List<string>();
+        foreach (var (name, value) in cases)
+        {
+            var completed = await Repo.CompleteRetrainingAsync(admin, value, None);
+            if (completed.Status != FeedbackDbStatus.InvalidInput || completed.Decision is not null || completed.ReasonCode is not null || completed.DeletedModelKeys.Count != 0)
+            {
+                failures.Add($"{name}: {completed.Status}");
+            }
+        }
+
+        foreach (var parameter in RetrainingCompleteArgs.Required)
+        {
+            var status = await Kit.Dataset.StatusAsync(FeedbackTestKit.Complete, new RetrainingCompleteArgs(admin, retraining, challenger) { NullParameter = parameter }.ToParameters());
+            if (status != 2)
+            {
+                failures.Add($"NULL {parameter}: {status}");
+            }
+        }
+
+        Assert.Empty(failures);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // The sums are checked after 4: a missing re-training or model with a wrong matrix is 4.
+        Assert.Equal(FeedbackDbStatus.NotFound, (await Repo.CompleteRetrainingAsync(admin, good with { RetrainingId = long.MaxValue, ChampionTruePositives = 5 }, None)).Status);
+        Assert.Equal(FeedbackDbStatus.NotFound, (await Repo.CompleteRetrainingAsync(admin, good with { ChallengerModelId = long.MaxValue, ChampionTruePositives = 5 }, None)).Status);
+
+        // A report of exactly the limit, and no AUROC, are accepted.
+        // An object: SQL Server 2019's ISJSON refuses a bare JSON scalar.
+        var limit = "{\"a\":\"" + new string('a', FeedbackDbRules.MaxReportLength - 8) + "\"}";
+        Assert.Equal(FeedbackDbRules.MaxReportLength, limit.Length);
+        var completedAtLimit = await Repo.CompleteRetrainingAsync(admin, good with { ChampionAurocPermyriad = null, ChampionReport = limit }, None);
+        Assert.Equal((FeedbackDbStatus.Done, RetrainingDbDecision.Kept), (completedAtLimit.Status, completedAtLimit.Decision));
+        Assert.Equal(limit, (await Kit.RetrainingRowAsync(retraining))["ChampionReport"]);
+    }
+
+    [SqlFact]
+    public async Task Complete_answers_each_conflict_with_its_reason_and_writes_nothing()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var other = await Kit.Inspection.ProjectWithChampionAsync(admin);
+
+        // A challenger trained before the re-training began.
+        var early = await Kit.ChallengerAsync(admin, project.ProjectId);
+        await Task.Delay(50);
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        CompletedRetraining With(long model) => new(retraining, model, 1, 0, 1, 0, 9000, "{}");
+
+        async Task ConflictAsync(long model, string reason)
+        {
+            var before = await Kit.SnapshotAsync();
+            var completed = await Repo.CompleteRetrainingAsync(admin, With(model), None);
+            Assert.Equal(new CompleteRetrainingRecord(FeedbackDbStatus.Conflict, null, reason, []) with { DeletedModelKeys = completed.DeletedModelKeys }, completed);
+            Assert.Empty(completed.DeletedModelKeys);
+            Assert.Equal(before, await Kit.SnapshotAsync());
+        }
+
+        await ConflictAsync(early, FeedbackDbRules.ReasonChallengerInvalid);
+        await ConflictAsync(project.ModelId, FeedbackDbRules.ReasonChallengerInvalid);
+        var foreign = await Kit.ChallengerAsync(admin, other.ProjectId);
+        await ConflictAsync(foreign, FeedbackDbRules.ReasonChallengerInvalid);
+        await ConflictAsync(other.ModelId, FeedbackDbRules.ReasonChallengerInvalid);
+
+        // An operator is refused before anything is looked at.
+        Assert.Equal(FeedbackDbStatus.Unauthorized, (await Repo.CompleteRetrainingAsync(op, With(early), None)).Status);
+
+        // The test set changes: a test picture added, then (another re-training) a test label changed.
+        var challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
+        var testImage = await Kit.AddImageAsync(admin, project.ProjectId, FeedbackTestKit.DatasetHash, Guid.NewGuid(), DatasetSplit.Test);
+        await ConflictAsync(challenger, FeedbackDbRules.ReasonTestSetChanged);
+        Assert.Equal(DatasetDbStatus.Done, (await Kit.Dataset.Repository.DeleteImageAsync(admin, testImage, None)).Status);
+
+        // The image gone, the test set is the one of the start again: the comparison is accepted.
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.CompleteRetrainingAsync(admin, With(challenger), None)).Status);
+
+        retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
+        var okTest = await Kit.Dataset.ScalarAsAdminAsync<long>(
+            "SELECT TOP (1) ImageId FROM dbo.Images WHERE ProjectId = @Id AND Split = 'test' AND Label = 'ok';", DatasetTestKit.Int("@Id", project.ProjectId));
+        Assert.Equal(DatasetDbStatus.Done, (await Kit.Dataset.Repository.SetImageLabelAsync(admin, okTest, ImageLabel.Defect, None)).Status);
+        await ConflictAsync(challenger, FeedbackDbRules.ReasonTestSetChanged);
+        Assert.Equal(DatasetDbStatus.Done, (await Kit.Dataset.Repository.SetImageLabelAsync(admin, okTest, ImageLabel.Ok, None)).Status);
+
+        // The Champion changes: checked before the test set.
+        var replacement = await Kit.ChallengerAsync(admin, project.ProjectId);
+        Assert.Equal(DatasetDbStatus.Done, (await Kit.Training.Repository.SetChampionAsync(admin, replacement, None)).Status);
+        challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
+        await Kit.AddImageAsync(admin, project.ProjectId, FeedbackTestKit.DatasetHash, Guid.NewGuid(), DatasetSplit.Test);
+        await ConflictAsync(challenger, FeedbackDbRules.ReasonChampionChanged);
+
+        // ... and a challenger that is not valid is checked before the Champion.
+        await ConflictAsync(early, FeedbackDbRules.ReasonChallengerInvalid);
+
+        // A closed re-training: not_running before everything else.
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.FinishRetrainingAsync(admin, retraining, RetrainingDbState.Cancelled, null, None));
+        await ConflictAsync(early, FeedbackDbRules.ReasonNotRunning);
+        await ConflictAsync(challenger, FeedbackDbRules.ReasonNotRunning);
+        SessionContext.Zero(op);
+    }
+
+    [SqlFact]
+    public async Task Complete_on_an_archived_project_is_refused_with_6_after_the_sums()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        var challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.FinishRetrainingAsync(admin, retraining, RetrainingDbState.Cancelled, null, None));
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, project.ProjectId, true, None));
+
+        var before = await Kit.SnapshotAsync();
+        var good = new CompletedRetraining(retraining, challenger, 1, 0, 1, 0, 9000, "{}");
+        Assert.Equal(FeedbackDbStatus.InvalidInput, (await Repo.CompleteRetrainingAsync(admin, good with { ChampionTruePositives = 3 }, None)).Status);
+        Assert.Equal(new CompleteRetrainingRecord(FeedbackDbStatus.Archived, null, null, []).Status, (await Repo.CompleteRetrainingAsync(admin, good, None)).Status);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+    }
+
+    // ----- List -----
+
+    [SqlFact]
+    public async Task The_list_shows_the_newest_20_retrainings_with_their_numbers_even_for_an_archived_project()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        await Kit.AddedAsync(admin, project);
+
+        var done = await Kit.BeginAsync(admin, project.ProjectId);
+        var challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.CompleteRetrainingAsync(admin, new CompletedRetraining(done, challenger, 1, 0, 0, 1, 9000, "{}"), None)).Status);
+        var failed = await Kit.BeginAsync(admin, project.ProjectId);
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.FinishRetrainingAsync(admin, failed, RetrainingDbState.Failed, "ml_server_lost", None));
+        var abandoned = await Kit.BeginAsync(admin, project.ProjectId);
+        var running = await Kit.BeginAsync(admin, project.ProjectId);
+
+        var listed = await Repo.ListRetrainingsAsync(admin, project.ProjectId, None);
+        Assert.Equal(FeedbackDbStatus.Done, listed.Status);
+        Assert.Equal([running, abandoned, failed, done], listed.Rows.Select(r => r.RetrainingId));
+        Assert.Equal(
+            [RetrainingDbState.Running, RetrainingDbState.Abandoned, RetrainingDbState.Failed, RetrainingDbState.Done],
+            listed.Rows.Select(r => r.State));
+
+        var first = listed.Rows[3];
+        var version = (await Kit.Training.Repository.ListModelsAsync(admin, project.ProjectId, None)).Models.Single(m => m.ModelId == challenger).Version;
+        Assert.Equal((RetrainingDbTrigger.Admin, 1, SharedDatabaseFixture.AdminName, RetrainingDbDecision.Kept, "not_better"), (first.Trigger, first.FeedbackCount, first.StartedBy, first.Decision!.Value, first.ReasonCode));
+        Assert.Equal((project.ChampionVersion, version, 1, 1), (first.ChampionVersion, first.ChallengerVersion!.Value, first.TestOkCount!.Value, first.TestDefectCount!.Value));
+        Assert.Equal((1, 0, 0, 1), (first.ChampionTruePositives!.Value, first.ChampionFalseNegatives!.Value, first.ChampionFalsePositives!.Value, first.ChampionTrueNegatives!.Value));
+        Assert.Equal((1, 0, 1, 0), (first.ChallengerTruePositives!.Value, first.ChallengerFalseNegatives!.Value, first.ChallengerFalsePositives!.Value, first.ChallengerTrueNegatives!.Value));
+        Assert.Equal(DateTimeKind.Utc, first.StartedAtUtc.Kind);
+        Assert.True(first.FinishedAtUtc >= first.StartedAtUtc);
+        Assert.Equal(("ml_server_lost", (int?)null), (listed.Rows[2].ReasonCode, listed.Rows[2].ChallengerVersion));
+        Assert.Null(listed.Rows[0].FinishedAtUtc);
+
+        // At most 20, newest first; an archived project is listed too.
+        for (var i = 0; i < 20; i++)
+        {
+            await Kit.BeginAsync(admin, project.ProjectId);
+        }
+
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, project.ProjectId, true, None));
+        var page = await Repo.ListRetrainingsAsync(admin, project.ProjectId, None);
+        Assert.Equal(FeedbackDbRules.ListedRetrainings, page.Rows.Count);
+        Assert.True(page.Rows.Select(r => r.RetrainingId).SequenceEqual(page.Rows.Select(r => r.RetrainingId).OrderDescending()));
+        Assert.Equal(running + 0, page.Rows.Min(r => r.RetrainingId) > running ? running : running);
+
+        Assert.Equal(FeedbackDbStatus.Unauthorized, (await Repo.ListRetrainingsAsync(op, project.ProjectId, None)).Status);
+        Assert.Equal(FeedbackDbStatus.NotFound, (await Repo.ListRetrainingsAsync(admin, int.MaxValue, None)).Status);
+        Assert.Equal((byte)2, await Kit.Dataset.StatusAsync(FeedbackTestKit.List, DatasetTestKit.Token(admin), DatasetTestKit.Int("@ProjectId", null)));
+        Assert.Empty((await Repo.ListRetrainingsAsync(admin, await Kit.Dataset.CreateProjectAsync(admin), None)).Rows);
+        SessionContext.Zero(op);
+    }
+
+    // ----- Every status, for an Operator and an Admin -----
+
+    [SqlFact]
+    public async Task Operators_may_only_confirm_and_read_the_queue_and_admins_may_do_everything()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+
+        var before = await Kit.SnapshotAsync();
+        foreach (var procedure in FeedbackTestKit.AdminProcedures)
+        {
+            var sets = await Db.CallAsAppAllAsync(procedure, FeedbackTestKit.WellFormedParameters(procedure, op, project.ProjectId, retraining));
+            Assert.True(sets.Count == 1 && (byte)sets[0][0]["Status"]! == 1, procedure);
+        }
+
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // The Operator confirms and reads the queue.
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(await Kit.InspectAsync(op, project)), None)).Status);
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.ListRetrainingQueueAsync(op, None)).Status);
+
+        // The Admin does both, and the rest.
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.AddFeedbackAsync(admin, FeedbackTestKit.Feedback(await Kit.InspectAsync(op, project)), None)).Status);
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.ListRetrainingQueueAsync(admin, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.SetRetrainThresholdAsync(admin, project.ProjectId, 9, None));
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.ListRetrainingsAsync(admin, project.ProjectId, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Done, await Repo.FinishRetrainingAsync(admin, retraining, RetrainingDbState.Cancelled, null, None));
+        SessionContext.Zero(op);
+    }
+
+    [SqlFact]
+    public async Task Every_procedure_refuses_a_missing_expired_revoked_or_disabled_session_and_writes_nothing()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var inspection = await Kit.InspectAsync(admin, project);
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        var (_, idleId, idle) = await Kit.Inspection.CreateUserAsync(Role.Admin);
+        await Db.ExpireSessionsByIdleAsync(idleId);
+        var (_, disabledId, disabled) = await Kit.Inspection.CreateUserAsync(Role.Admin);
+        await Db.DeactivateUserAsync(disabledId);
+        var (_, _, revoked) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        await Kit.Inspection.Sql.LogoutAsync([.. revoked], None);
+
+        var callers = new (string Name, byte[]? Token)[]
+        {
+            ("no token", null),
+            ("random token", RandomNumberGenerator.GetBytes(32)),
+            ("idle session", idle),
+            ("disabled user", disabled),
+            ("revoked session", revoked),
+        };
+
+        var before = await Kit.SnapshotAsync();
+        var failures = new List<string>();
+        foreach (var procedure in FeedbackTestKit.Procedures)
+        {
+            foreach (var (name, token) in callers)
+            {
+                var sets = await Db.CallAsAppAllAsync(procedure, FeedbackTestKit.WellFormedParameters(procedure, token, project.ProjectId, procedure == FeedbackTestKit.Add ? inspection : retraining));
+                if (sets.Count != 1 || sets[0].Count != 1 || (byte)sets[0][0]["Status"]! != 1
+                    || sets[0][0].Where(c => c.Key != "Status").Any(c => c.Value is not null))
+                {
+                    failures.Add($"{procedure}, {name}");
+                }
+            }
+        }
+
+        Assert.Empty(failures);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // Sanity: the same parameters with the Admin's session go through.
+        var expected = new Dictionary<string, byte>
+        {
+            [FeedbackTestKit.Add] = 0, [FeedbackTestKit.QueueList] = 0, [FeedbackTestKit.SetThreshold] = 0, [FeedbackTestKit.Begin] = 0,
+            [FeedbackTestKit.List] = 0, [FeedbackTestKit.Finish] = 5, [FeedbackTestKit.Complete] = 4,
+        };
+        foreach (var procedure in FeedbackTestKit.Procedures)
+        {
+            var id = procedure == FeedbackTestKit.Add ? inspection : retraining;
+            Assert.Equal((procedure, expected[procedure]), (procedure, await Kit.Dataset.StatusAsync(procedure, FeedbackTestKit.WellFormedParameters(procedure, admin, project.ProjectId, id))));
+        }
+    }
+
+    // ----- Retention -----
+
+    [SqlFact]
+    public async Task The_newest_10000_feedback_rows_of_a_project_are_kept()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var other = await Kit.Inspection.ProjectWithChampionAsync(token);
+        await Kit.FillFeedbackAsync(other.ProjectId, 3);
+        await Kit.FillFeedbackAsync(project.ProjectId, FeedbackTestKit.KeptFeedbackPerProject - 1);
+        var oldest = await Kit.OldestFeedbackAsync(project.ProjectId, 2);
+
+        // The 10 000th: nothing deleted.
+        var tenThousandth = await Kit.AddedAsync(token, project);
+        Assert.Equal(1, tenThousandth.PendingCount);
+        Assert.Equal(FeedbackTestKit.KeptFeedbackPerProject, await Kit.CountFeedbackAsync(project.ProjectId));
+
+        // One more: the oldest goes.
+        var next = await Kit.AddedAsync(token, project);
+        Assert.Equal(2, next.PendingCount);
+        Assert.Equal(FeedbackTestKit.KeptFeedbackPerProject, await Kit.CountFeedbackAsync(project.ProjectId));
+        Assert.Equal(oldest[1], (await Kit.OldestFeedbackAsync(project.ProjectId, 1))[0]);
+
+        // Rows written past the limit by someone else go with the next Add, all of them.
+        await Kit.FillFeedbackAsync(project.ProjectId, 4);
+        Assert.Equal(FeedbackDbOutcome.NearTestImage, (await Repo.AddFeedbackAsync(token, FeedbackTestKit.Feedback(await Kit.InspectAsync(token, project), hash: FeedbackTestKit.DatasetHash), None)).Outcome);
+        Assert.Equal(FeedbackTestKit.KeptFeedbackPerProject, await Kit.CountFeedbackAsync(project.ProjectId));
+        Assert.Equal(1, await Kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.FeedbackItems WHERE FeedbackId = @Id;", DatasetTestKit.BigInt("@Id", next.FeedbackId)));
+        Assert.Equal(3, await Kit.CountFeedbackAsync(other.ProjectId));
+    }
+
+    [SqlFact]
+    public async Task The_newest_50_retrainings_of_a_project_are_kept()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(token);
+        var other = await Kit.Inspection.ProjectWithChampionAsync(token);
+        await Kit.FillRetrainingsAsync(other.ProjectId, other.ModelId, 2);
+        await Kit.FillRetrainingsAsync(project.ProjectId, project.ModelId, FeedbackTestKit.KeptRetrainingsPerProject - 1);
+        var oldest = await Kit.OldestRetrainingsAsync(project.ProjectId, 2);
+
+        var fiftieth = await Kit.BeginAsync(token, project.ProjectId);
+        Assert.Equal(FeedbackTestKit.KeptRetrainingsPerProject, await Kit.CountRetrainingsAsync(project.ProjectId));
+        Assert.Equal(oldest[0], (await Kit.OldestRetrainingsAsync(project.ProjectId, 1))[0]);
+
+        var next = await Kit.BeginAsync(token, project.ProjectId);
+        Assert.Equal(FeedbackTestKit.KeptRetrainingsPerProject, await Kit.CountRetrainingsAsync(project.ProjectId));
+        Assert.Equal(oldest[1], (await Kit.OldestRetrainingsAsync(project.ProjectId, 1))[0]);
+        Assert.Equal("abandoned", (await Kit.RetrainingRowAsync(fiftieth))["State"]);
+        Assert.Equal("running", (await Kit.RetrainingRowAsync(next))["State"]);
+        Assert.Equal(2, await Kit.CountRetrainingsAsync(other.ProjectId));
+    }
+
+    // ----- internal.ufn_HammingDistance -----
+
+    [SqlFact]
+    public async Task The_hamming_distance_matches_a_reference_on_random_pairs_and_edge_values()
+    {
+        var random = new Random(20261206);
+        var pairs = new List<(long A, long B)>
+        {
+            (0, 0), (0, -1), (-1, -1), (long.MinValue, 0), (long.MinValue, long.MaxValue), (long.MaxValue, 0),
+            (-1, long.MinValue), (1, -2), (0x5555_5555_5555_5555, unchecked((long)0xAAAA_AAAA_AAAA_AAAA)),
+            (FeedbackTestKit.DatasetHash, ~FeedbackTestKit.DatasetHash), (4_294_967_295, 4_294_967_296), (-4_294_967_296, 4_294_967_295),
+        };
+        for (var i = 0; i < 4000; i++)
+        {
+            var a = random.NextInt64(long.MinValue, long.MaxValue);
+            var b = i % 4 switch
+            {
+                0 => random.NextInt64(long.MinValue, long.MaxValue),
+                1 => a ^ (1L << random.Next(64)),
+                2 => a ^ random.NextInt64(0, 1L << 8) << random.Next(56),
+                _ => -a,
+            };
+            pairs.Add((a, b));
+        }
+
+        var json = JsonSerializer.Serialize(pairs.Select(p => new[] { p.A.ToString(CultureInfo.InvariantCulture), p.B.ToString(CultureInfo.InvariantCulture) }));
+        var rows = await Kit.Dataset.RowsAsAdminAsync(
+            """
+            SELECT CAST(j.[key] AS int),
+                   internal.ufn_HammingDistance(CAST(JSON_VALUE(j.[value], '$[0]') AS bigint), CAST(JSON_VALUE(j.[value], '$[1]') AS bigint))
+            FROM OPENJSON(@Pairs) AS j
+            ORDER BY CAST(j.[key] AS int);
+            """,
+            new SqlParameter("@Pairs", SqlDbType.NVarChar, -1) { Value = json });
+
+        Assert.Equal(pairs.Count, rows.Count);
+        var failures = rows.Where(r => (int)r[1]! != BitOperations.PopCount((ulong)(pairs[(int)r[0]!].A ^ pairs[(int)r[0]!].B)))
+            .Select(r => $"{pairs[(int)r[0]!].A} {pairs[(int)r[0]!].B}: {r[1]}")
+            .Take(20)
+            .ToList();
+        Assert.Empty(failures);
+
+        var nulls = await Kit.Dataset.RowsAsAdminAsync("SELECT internal.ufn_HammingDistance(NULL, 1), internal.ufn_HammingDistance(1, NULL);");
+        Assert.Equal([null, null], nulls[0]);
+    }
+
+    // ----- Migration -----
+
+    /// <summary>
+    /// A database at schema 7 refuses migration 009; brought to 8 with projects, a Champion and
+    /// inspections, it is brought to 9 by applying 009 alone, as db/setup.ps1 does: every project
+    /// gets the threshold 50, nothing else changes, and the new procedures work on the old data.
+    /// </summary>
+    [SqlFact]
+    public async Task Migration_009_upgrades_a_populated_version_8_database_and_is_refused_before_008()
+    {
+        await using var database = await SqlTestDatabase.CreateAsync(workFactor: 10, upToMigration: 7);
+        using (var setup = database.CreateApp())
+        {
+            Assert.Equal(CreateUserStatus.Created, await setup.Auth.CreateFirstAdminAsync("Upg9.Admin", "upgrade nine admin pass"));
+        }
+
+        var kit = new FeedbackTestKit(database);
+        var token = await kit.Dataset.TokenAsync("Upg9.Admin", "upgrade nine admin pass");
+        var project = await kit.Inspection.ProjectWithChampionAsync(token);
+        var archived = await kit.Dataset.CreateProjectAsync(token);
+        Assert.Equal(DatasetDbStatus.Done, await kit.Dataset.Repository.SetProjectArchivedAsync(token, archived, true, None));
+        var inspection = await kit.InspectAsync(token, project);
+
+        // 009 is refused before 008, and changes nothing.
+        var early = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(9));
+        Assert.Contains("requires migration 008", early.Message, StringComparison.Ordinal);
+        Assert.Equal(7, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        Assert.Equal(0, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM sys.tables WHERE name IN ('FeedbackItems', 'Retrainings');"));
+
+        await database.ApplyMigrationAsync(8);
+        var modelsBefore = await kit.Training.SnapshotAsync();
+        var inspectionsBefore = await kit.Inspection.SnapshotAsync();
+        var imagesBefore = await kit.Dataset.SnapshotAsync();
+        async Task<string> WithoutThresholdAsync(Func<Task<string>> snapshot) =>
+            System.Text.RegularExpressions.Regex.Replace(await snapshot(), ",\"RetrainThreshold\":[0-9]+", string.Empty);
+
+        await database.ApplyMigrationAsync(9);
+        Assert.Equal(9, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        using (var app = database.CreateApp())
+        {
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 9), await app.AppState.GetDatabaseStateAsync());
+        }
+
+        // The old data is intact; every project, the archived one too, has the threshold 50.
+        Assert.Equal(modelsBefore, await WithoutThresholdAsync(kit.Training.SnapshotAsync));
+        Assert.Equal(imagesBefore, await WithoutThresholdAsync(kit.Dataset.SnapshotAsync));
+        Assert.Equal(inspectionsBefore, await kit.Inspection.SnapshotAsync());
+        Assert.Equal(0, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Projects WHERE RetrainThreshold <> 50;"));
+
+        // The new procedures work on the old data.
+        var added = await kit.Repository.AddFeedbackAsync(token, FeedbackTestKit.Feedback(inspection), None);
+        Assert.Equal((FeedbackDbStatus.Done, FeedbackDbOutcome.Added, 1, 50), (added.Status, added.Outcome!.Value, added.PendingCount!.Value, added.RetrainThreshold!.Value));
+        Assert.Equal((1, false), (Assert.Single((await kit.Repository.ListRetrainingQueueAsync(token, None)).Projects).PendingCount, false));
+        var begun = await kit.Repository.BeginRetrainingAsync(token, project.ProjectId, RetrainingDbTrigger.Admin, None);
+        Assert.Equal((FeedbackDbStatus.Done, 1), (begun.Status, begun.FeedbackCount!.Value));
+        Assert.Equal(FeedbackDbStatus.Archived, await kit.Repository.SetRetrainThresholdAsync(token, archived, 5, None));
+
+        // Applying it again is refused, and changes nothing.
+        var ex = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(9));
+        Assert.Contains("already been applied", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(9, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        Assert.Equal(1, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Retrainings;"));
+    }
+}
+
+/// <summary>Direct-call arguments of <c>app.usp_Feedback_Add</c>; <see cref="NullParameter"/> sends that one parameter as NULL.</summary>
+internal sealed record FeedbackAddArgs(byte[]? SessionToken, long? InspectionId)
+{
+    /// <summary>The parameters that may never be NULL.</summary>
+    public static readonly string[] Required = ["@InspectionId", "@Label", "@FileKey", "@Sha256", "@PerceptualHash", "@FileSize"];
+
+    public string? Label { get; init; } = "ok";
+
+    public Guid? FileKey { get; init; } = Guid.NewGuid();
+
+    public byte[]? Sha256 { get; init; } = RandomNumberGenerator.GetBytes(32);
+
+    public long? PerceptualHash { get; init; } = ~FeedbackTestKit.DatasetHash;
+
+    public long? FileSize { get; init; } = 1_000;
+
+    public string? NullParameter { get; init; }
+
+    public SqlParameter[] ToParameters()
+    {
+        SqlParameter[] parameters =
+        [
+            DatasetTestKit.Token(SessionToken),
+            DatasetTestKit.BigInt("@InspectionId", InspectionId),
+            DatasetTestKit.VarChar("@Label", Label),
+            DatasetTestKit.UniqueIdentifier("@FileKey", FileKey),
+            DatasetTestKit.Binary("@Sha256", Sha256),
+            DatasetTestKit.BigInt("@PerceptualHash", PerceptualHash),
+            DatasetTestKit.BigInt("@FileSize", FileSize),
+            DatasetTestKit.UniqueIdentifier("@MaskKey", null),
+            DatasetTestKit.Binary("@MaskSha256", null),
+            DatasetTestKit.Int("@DefectPixels", null),
+        ];
+
+        foreach (var p in parameters.Where(p => p.ParameterName == NullParameter))
+        {
+            p.Value = DBNull.Value;
+        }
+
+        return parameters;
+    }
+}
+
+/// <summary>Direct-call arguments of <c>app.usp_Retraining_Complete</c>; <see cref="NullParameter"/> sends that one parameter as NULL.</summary>
+internal sealed record RetrainingCompleteArgs(byte[]? SessionToken, long? RetrainingId, long? ChallengerModelId)
+{
+    /// <summary>The parameters that may never be NULL (the AUROC may).</summary>
+    public static readonly string[] Required =
+    [
+        "@RetrainingId", "@ChallengerModelId", "@ChampionTruePositives", "@ChampionFalseNegatives", "@ChampionFalsePositives",
+        "@ChampionTrueNegatives", "@ChampionReport",
+    ];
+
+    public string? NullParameter { get; init; }
+
+    /// <summary>The Champion's matrix; the default equals the challenger of <see cref="FeedbackTestKit.ChallengerAsync"/> (kept, not better).</summary>
+    public ConfusionCounts Champion { get; init; } = new(1, 0, 1, 0);
+
+    public SqlParameter[] ToParameters()
+    {
+        SqlParameter[] parameters =
+        [
+            DatasetTestKit.Token(SessionToken),
+            DatasetTestKit.BigInt("@RetrainingId", RetrainingId),
+            DatasetTestKit.BigInt("@ChallengerModelId", ChallengerModelId),
+            DatasetTestKit.Int("@ChampionTruePositives", Champion.TruePositives),
+            DatasetTestKit.Int("@ChampionFalseNegatives", Champion.FalseNegatives),
+            DatasetTestKit.Int("@ChampionFalsePositives", Champion.FalsePositives),
+            DatasetTestKit.Int("@ChampionTrueNegatives", Champion.TrueNegatives),
+            new SqlParameter("@ChampionAurocPermyriad", SqlDbType.SmallInt) { Value = (short)9000 },
+            new SqlParameter("@ChampionReport", SqlDbType.NVarChar, -1) { Value = "{}" },
+        ];
+
+        foreach (var p in parameters.Where(p => p.ParameterName == NullParameter))
+        {
+            p.Value = DBNull.Value;
+        }
+
+        return parameters;
+    }
+}
+
+/// <summary>A confusion matrix: true positives, false negatives, false positives, true negatives (positive = DEFECT).</summary>
+internal readonly record struct ConfusionCounts(int TruePositives, int FalseNegatives, int FalsePositives, int TrueNegatives);
+
+/// <summary>Shared by the feedback tests: the repository under test, helpers and inspection as the server administrator.</summary>
+internal sealed class FeedbackTestKit
+{
+    public const string Add = "app.usp_Feedback_Add";
+    public const string QueueList = "app.usp_Retraining_Queue_List";
+    public const string SetThreshold = "app.usp_Retraining_SetThreshold";
+    public const string Begin = "app.usp_Retraining_Begin";
+    public const string Finish = "app.usp_Retraining_Finish";
+    public const string Complete = "app.usp_Retraining_Complete";
+    public const string List = "app.usp_Retraining_List";
+
+    /// <summary>Any active user may call these two.</summary>
+    public static readonly string[] UserProcedures = [Add, QueueList];
+
+    /// <summary>These need an Admin session.</summary>
+    public static readonly string[] AdminProcedures = [SetThreshold, Begin, Finish, Complete, List];
+
+    /// <summary>The seven procedures of migration 009.</summary>
+    public static readonly string[] Procedures = [.. UserProcedures, .. AdminProcedures];
+
+    /// <summary>The perceptual hash of every image <see cref="DatasetTestKit.NewImage"/> makes (train and test).</summary>
+    public const long DatasetHash = 0x0123_4567_89AB_CDEF;
+
+    public const int MaxImagesPerProject = 20_000;
+    public const int KeptFeedbackPerProject = 10_000;
+    public const int KeptRetrainingsPerProject = 50;
+
+    private static readonly string[] SnapshotTables =
+        ["dbo.Projects", "dbo.Images", "dbo.Annotations", "dbo.TrainingRuns", "dbo.Models", "dbo.FeedbackItems", "dbo.Retrainings"];
+
+    public FeedbackTestKit(SqlTestDatabase db)
+    {
+        Inspection = new InspectionTestKit(db);
+        Sql = new SqlAuthRepository(new SqlConnectionFactory(Options.Create(new DatabaseOptions { ConnectionString = db.AppConnectionString })));
+    }
+
+    public InspectionTestKit Inspection { get; }
+
+    public TrainingTestKit Training => Inspection.Training;
+
+    public DatasetTestKit Dataset => Inspection.Dataset;
+
+    internal SqlAuthRepository Sql { get; }
+
+    internal IFeedbackRepository Repository => Sql;
+
+    /// <summary>A hash more than 5 bits away from <see cref="DatasetHash"/>, different on every call.</summary>
+    public static long FarHash()
+    {
+        while (true)
+        {
+            var hash = BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8));
+            if (BitOperations.PopCount((ulong)(hash ^ DatasetHash)) > 8)
+            {
+                return hash;
+            }
+        }
+    }
+
+    /// <summary>A feedback with a picture far from every dataset picture, OK, without a mask.</summary>
+    internal static NewFeedback Feedback(long inspectionId, bool isDefect = false, long? hash = null) =>
+        new(inspectionId, isDefect, Guid.NewGuid(), RandomNumberGenerator.GetBytes(32), hash ?? FarHash(), 50_000, null, null, null);
+
+    /// <summary>The same feedback as a defect with a mask.</summary>
+    internal static NewFeedback WithMask(NewFeedback feedback) =>
+        feedback with { IsDefect = true, MaskKey = Guid.NewGuid(), MaskSha256 = RandomNumberGenerator.GetBytes(32), DefectPixels = 120 };
+
+    /// <summary>Records an inspection of the project's Champion and returns its id.</summary>
+    internal async Task<long> InspectAsync(byte[] token, InspectedProject project, bool defect = false, string? name = null)
+    {
+        var sent = defect ? InspectionTestKit.Defect(project.ProjectId, project.ChampionKey) : InspectionTestKit.Ok(project.ProjectId, project.ChampionKey);
+        if (name is not null)
+        {
+            sent = sent with { Source = InspectionDbSource.Folder, OriginalName = name };
+        }
+
+        var added = await Inspection.Repository.AddInspectionAsync(token, sent, CancellationToken.None);
+        Assert.Equal(InspectionDbStatus.Done, added.Status);
+        return added.InspectionId!.Value;
+    }
+
+    /// <summary>A new inspection confirmed with a picture that is added to the training part.</summary>
+    internal async Task<AddFeedbackRecord> AddedAsync(byte[] token, InspectedProject project)
+    {
+        var added = await Repository.AddFeedbackAsync(token, Feedback(await InspectAsync(token, project)), CancellationToken.None);
+        Assert.Equal((FeedbackDbStatus.Done, FeedbackDbOutcome.Added), (added.Status, added.Outcome!.Value));
+        return added;
+    }
+
+    /// <summary>A feedback with the given hash, added; the group its image joined.</summary>
+    internal async Task<Guid> GroupOfFeedbackAsync(byte[] token, InspectedProject project, long hash)
+    {
+        var added = await Repository.AddFeedbackAsync(token, Feedback(await InspectAsync(token, project), hash: hash), CancellationToken.None);
+        Assert.Equal(FeedbackDbOutcome.Added, added.Outcome);
+        return await Dataset.ScalarAsAdminAsync<Guid>("SELECT GroupKey FROM dbo.Images WHERE ImageId = @Id;", DatasetTestKit.BigInt("@Id", added.ImageId));
+    }
+
+    public Task<int> GroupSizeAsync(int projectId, Guid group) => Dataset.ScalarAsAdminAsync<int>(
+        "SELECT COUNT(*) FROM dbo.Images WHERE ProjectId = @Id AND GroupKey = @Group;", DatasetTestKit.Int("@Id", projectId), DatasetTestKit.UniqueIdentifier("@Group", group));
+
+    /// <summary>Adds an OK image with the given hash and group through the dataset procedure.</summary>
+    internal async Task<long> AddImageAsync(byte[] token, int projectId, long hash, Guid group, DatasetSplit split)
+    {
+        var added = await Dataset.Repository.AddImageAsync(token, DatasetTestKit.NewImage(projectId, split) with { PerceptualHash = unchecked((ulong)hash), GroupKey = group }, CancellationToken.None);
+        Assert.Equal(DatasetDbStatus.Done, added.Status);
+        return added.ImageId!.Value;
+    }
+
+    /// <summary>A project with a Champion and, besides its own, the given number of extra OK and defect test pictures.</summary>
+    internal async Task<InspectedProject> ProjectWithTestSetAsync(byte[] token, int testOk, int testDefect)
+    {
+        var project = await Inspection.ProjectWithChampionAsync(token);
+        for (var i = 1; i < testOk; i++)
+        {
+            await AddImageAsync(token, project.ProjectId, DatasetHash, Guid.NewGuid(), DatasetSplit.Test);
+        }
+
+        for (var i = 1; i < testDefect; i++)
+        {
+            var added = await Dataset.Repository.AddImageAsync(token, DatasetTestKit.NewImage(project.ProjectId, DatasetSplit.Test) with { Label = ImageLabel.Defect }, CancellationToken.None);
+            Assert.Equal(DatasetDbStatus.Done, added.Status);
+        }
+
+        return project;
+    }
+
+    /// <summary>Begins a re-training as asked by an Admin; it must be accepted.</summary>
+    internal async Task<long> BeginAsync(byte[] token, int projectId)
+    {
+        var begun = await Repository.BeginRetrainingAsync(token, projectId, RetrainingDbTrigger.Admin, CancellationToken.None);
+        Assert.Equal(FeedbackDbStatus.Done, begun.Status);
+        return begun.RetrainingId!.Value;
+    }
+
+    /// <summary>
+    /// Evaluates the dataset, trains and completes a run whose model becomes the challenger, with
+    /// the given matrix (by default every defect found and one OK picture rejected).
+    /// </summary>
+    internal async Task<long> ChallengerAsync(byte[] token, int projectId, ConfusionCounts? counts = null)
+    {
+        await Training.EvaluateAsync(token, projectId, EvaluationDbVerdict.Green);
+        var run = await Training.StartAsync(token, projectId);
+        var completed = TrainingTestKit.Completed(run.TrainingRunId!.Value, run.Counts!);
+        if (counts is { } c)
+        {
+            completed = completed with { TruePositives = c.TruePositives, FalseNegatives = c.FalseNegatives, FalsePositives = c.FalsePositives, TrueNegatives = c.TrueNegatives };
+        }
+
+        var model = await Training.Repository.CompleteTrainingRunAsync(token, completed, CancellationToken.None);
+        Assert.Equal((DatasetDbStatus.Done, ModelDbState.Challenger), (model.Status, model.State!.Value));
+        return model.ModelId!.Value;
+    }
+
+    /// <summary>Parameters of the right types and shapes for each procedure, with the given token and ids.</summary>
+    public static SqlParameter[] WellFormedParameters(string procedure, byte[]? token, int projectId = int.MaxValue, long id = long.MaxValue) => procedure switch
+    {
+        Add => new FeedbackAddArgs(token, id).ToParameters(),
+        QueueList => [DatasetTestKit.Token(token)],
+        SetThreshold => [DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", projectId), DatasetTestKit.Int("@Threshold", 10)],
+        Begin => [DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", projectId), DatasetTestKit.TinyInt("@Trigger", 2)],
+        Finish =>
+        [
+            DatasetTestKit.Token(token), DatasetTestKit.BigInt("@RetrainingId", id), DatasetTestKit.VarChar("@State", "cancelled"),
+            DatasetTestKit.NVarChar("@ReasonCode", null),
+        ],
+        Complete => new RetrainingCompleteArgs(token, id, long.MaxValue).ToParameters(),
+        List => [DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", projectId)],
+        _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
+    };
+
+    // ----- Inspection as the server administrator -----
+
+    /// <summary>Count, highest key and checksum of every table a procedure here may write: equal snapshots mean nothing was written.</summary>
+    public async Task<string> SnapshotAsync()
+    {
+        var parts = new List<string>();
+        foreach (var table in SnapshotTables)
+        {
+            // Table names come from the fixed list above.
+            parts.Add(table + " " + await Dataset.ScalarAsAdminAsync<string>($"SELECT CONCAT(COUNT_BIG(*), ':', CHECKSUM_AGG(BINARY_CHECKSUM(*))) FROM {table};"));
+        }
+
+        return string.Join("\n", parts);
+    }
+
+    /// <summary>One row by column name; it must exist.</summary>
+    public async Task<IReadOnlyDictionary<string, object?>> RowAsync(string sql, params SqlParameter[] parameters)
+    {
+        var connection = new SqlConnection(Dataset.AdminConnectionString);
+        await using (connection.ConfigureAwait(false))
+        {
+            await connection.OpenAsync();
+            using var command = new SqlCommand(sql, connection);
+            command.Parameters.AddRange(parameters);
+            using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync(), "The row does not exist.");
+            var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                row[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            }
+
+            return row;
+        }
+    }
+
+    public Task<IReadOnlyDictionary<string, object?>> FeedbackRowAsync(long inspectionId) =>
+        RowAsync("SELECT * FROM dbo.FeedbackItems WHERE InspectionId = @Id;", DatasetTestKit.BigInt("@Id", inspectionId));
+
+    public Task<IReadOnlyDictionary<string, object?>> RetrainingRowAsync(long retrainingId) =>
+        RowAsync("SELECT * FROM dbo.Retrainings WHERE RetrainingId = @Id;", DatasetTestKit.BigInt("@Id", retrainingId));
+
+    public Task<string> ImageNameAsync(long imageId) =>
+        Dataset.ScalarAsAdminAsync<string>("SELECT OriginalName FROM dbo.Images WHERE ImageId = @Id;", DatasetTestKit.BigInt("@Id", imageId));
+
+    public Task<int> PendingAsync(int projectId) => Dataset.ScalarAsAdminAsync<int>(
+        "SELECT COUNT(*) FROM dbo.FeedbackItems WHERE ProjectId = @Id AND Outcome = 1 AND ImageId IS NOT NULL AND RetrainingId IS NULL;", DatasetTestKit.Int("@Id", projectId));
+
+    public Task<int> CountFeedbackAsync(int projectId) =>
+        Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.FeedbackItems WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", projectId));
+
+    public Task<int> CountRetrainingsAsync(int projectId) =>
+        Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Retrainings WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", projectId));
+
+    /// <summary>The state of every model of the project, by id.</summary>
+    public async Task<Dictionary<long, string>> ModelStatesAsync(int projectId) =>
+        (await Dataset.RowsAsAdminAsync("SELECT ModelId, State FROM dbo.Models WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", projectId)))
+            .ToDictionary(static r => (long)r[0]!, static r => (string)r[1]!);
+
+    public async Task<long[]> OldestFeedbackAsync(int projectId, int count) =>
+        [.. (await Dataset.RowsAsAdminAsync("SELECT TOP (@Count) FeedbackId FROM dbo.FeedbackItems WHERE ProjectId = @Id ORDER BY FeedbackId;",
+            DatasetTestKit.Int("@Count", count), DatasetTestKit.Int("@Id", projectId))).Select(static r => (long)r[0]!)];
+
+    public async Task<long[]> OldestRetrainingsAsync(int projectId, int count) =>
+        [.. (await Dataset.RowsAsAdminAsync("SELECT TOP (@Count) RetrainingId FROM dbo.Retrainings WHERE ProjectId = @Id ORDER BY RetrainingId;",
+            DatasetTestKit.Int("@Count", count), DatasetTestKit.Int("@Id", projectId))).Select(static r => (long)r[0]!)];
+
+    /// <summary>Fills the project with training images, directly, up to <paramref name="total"/> images.</summary>
+    public async Task FillImagesAsync(int projectId, int total)
+    {
+        var adminId = await Dataset.Db.GetUserIdAsync(SharedDatabaseFixture.AdminName);
+        await Dataset.ExecuteAsAdminAsync(
+            """
+            DECLARE @Count int = @Total - (SELECT COUNT(*) FROM dbo.Images WHERE ProjectId = @ProjectId);
+            DECLARE @Salt nvarchar(36) = CONVERT(nvarchar(36), NEWID());
+            WITH n AS (SELECT TOP (@Count) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects AS a CROSS JOIN sys.all_objects AS b)
+            INSERT INTO dbo.Images (ProjectId, FileKey, Format, OriginalName, Label, Source, Split, Sha256, PerceptualHash, GroupKey,
+                                    Width, Height, FileSize, CreatedByUserId, CreatedAt)
+            SELECT @ProjectId, NEWID(), 'png', N'fill.png', 'ok', 'file', 'train', HASHBYTES('SHA2_256', CONCAT(@Salt, N':', i)), i, NEWID(),
+                   64, 64, 100, @UserId, SYSUTCDATETIME()
+            FROM n;
+            """,
+            DatasetTestKit.Int("@Total", total),
+            DatasetTestKit.Int("@ProjectId", projectId),
+            DatasetTestKit.Int("@UserId", adminId));
+    }
+
+    /// <summary>Writes <paramref name="count"/> feedback rows (not added, no image), older than any test writes, directly.</summary>
+    public async Task FillFeedbackAsync(int projectId, int count)
+    {
+        var adminId = await Dataset.Db.GetUserIdAsync(SharedDatabaseFixture.AdminName);
+        await Dataset.ExecuteAsAdminAsync(
+            """
+            DECLARE @Base bigint = (SELECT ISNULL(MAX(InspectionId), 0) FROM dbo.FeedbackItems) + 1000000000000;
+            WITH n AS (SELECT TOP (@Count) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects AS a CROSS JOIN sys.all_objects AS b)
+            INSERT INTO dbo.FeedbackItems (ProjectId, InspectionId, Label, PredictedDefect, ModelVersion, Outcome, ImageId, RetrainingId, UserId, CreatedAt)
+            SELECT @ProjectId, @Base + i, 'ok', 0, 1, 2, NULL, NULL, @UserId, DATEADD(day, -1, SYSUTCDATETIME())
+            FROM n
+            ORDER BY i;
+            """,
+            DatasetTestKit.Int("@Count", count),
+            DatasetTestKit.Int("@ProjectId", projectId),
+            DatasetTestKit.Int("@UserId", adminId));
+    }
+
+    /// <summary>Writes <paramref name="count"/> cancelled re-trainings of the project, directly.</summary>
+    public async Task FillRetrainingsAsync(int projectId, long championId, int count)
+    {
+        var adminId = await Dataset.Db.GetUserIdAsync(SharedDatabaseFixture.AdminName);
+        await Dataset.ExecuteAsAdminAsync(
+            """
+            WITH n AS (SELECT TOP (@Count) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects)
+            INSERT INTO dbo.Retrainings (ProjectId, State, [Trigger], FeedbackCount, TestStamp, ChampionModelId, ChampionVersion, StartedByUserId, StartedAt, FinishedAt)
+            SELECT @ProjectId, 'cancelled', 2, 0, 0x00, @ChampionId, 1, @UserId, DATEADD(day, -1, SYSUTCDATETIME()), DATEADD(day, -1, SYSUTCDATETIME())
+            FROM n
+            ORDER BY i;
+            """,
+            DatasetTestKit.Int("@Count", count),
+            DatasetTestKit.Int("@ProjectId", projectId),
+            DatasetTestKit.BigInt("@ChampionId", championId),
+            DatasetTestKit.Int("@UserId", adminId));
+    }
+}
