@@ -1537,7 +1537,7 @@
     <value>Înregistrare automată (s)</value>
   </data>
   <data name="Inspection_AutoRecordHint" xml:space="preserve">
-    <value>Câte secunde trec între două rezultate pe care camera live le înregistrează singură în istoric. 0: un rezultat se înregistrează doar cu butonul.</value>
+    <value>Câte secunde trec între două rezultate pe care camera live le înregistrează singură în istoric. 0: un rezultat se înregistrează doar cu butonul. Valoarea se păstrează pe proiect, pentru toți utilizatorii, la pornirea unei inspecții cu camera.</value>
   </data>
   <data name="Inspection_Record" xml:space="preserve">
     <value>Înregistrează rezultatul</value>

@@ -49,6 +49,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `migrations/005_training.sql` | Antrenări și modele: `TrainingRuns`, `Models`, poarta antrenării, Champion / Challenger (contract: `docs/antrenare.md`) |
 | `migrations/006_training_lease.sql` | Lease-ul unei rulări: coloanele `LeaseHash` și `HeartbeatAt`, `usp_TrainingRuns_Heartbeat` (fără sesiune; doar cât contul pornitor este Admin activ), `_Start` refuză cu 7 cât o rulare este vie, `_List` în două instrucțiuni, cu `IsLive` |
 | `migrations/007_inspections.sql` | Inspecții: tabelul `Inspections`, `internal.usp_Session_RequireUser` (orice utilizator activ, nu doar Admin), `usp_Inspection_Projects_List`, `usp_Inspection_Champion_Get`, `usp_Inspections_Add` (doar pentru Champion; păstrează cele mai noi 10 000 pe proiect și întoarce rândurile șterse), `usp_Inspections_List`; re-creează `usp_Projects_SetRoi` (contract: `docs/inspectie.md`) |
+| `migrations/008_inspection_auto_record.sql` | Intervalul de înregistrare automată al camerei, păstrat pe proiect: coloana `Projects.AutoRecordSeconds` (0–3600), `usp_Inspection_AutoRecord_Set` (orice utilizator activ); rescrie `usp_Inspection_Projects_List`, care întoarce și coloana |
 | `setup.ps1` | Creează baza, aplică migrările lipsă; `-Reset` o șterge întâi |
 | `tools/unlock-user.sql` | Scoate un nume din pauză; rulat manual de administratorul bazei |
 | `README.md` | Cum se folosesc scripturile |
@@ -77,6 +78,7 @@ procedurile din `app`: `usp_Projects_List / _Create / _Update / _SetArchived / _
 `usp_DefectTypes_List / _Add / _Update`, `usp_Images_List / _Add / _SetLabel / _Delete`,
 `usp_Annotations_Save / _Delete`. Toate cer o sesiune de Admin. **Textul curent al
 `usp_Projects_SetRoi` este în `007_inspections.sql`** (refuză și când proiectul are un model).
+**Textul curent al `usp_Inspection_Projects_List` este în `008_inspection_auto_record.sql`.**
 
 În `004_dataset_evaluation.sql`: coloanele `MinOkImages`, `MinImagesPerDefectType`,
 `TargetAccuracyPermille` în `Projects`, tabelul `DatasetEvaluations`, funcția
@@ -373,6 +375,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Ce face o inspecție pas cu pas (ordinea fișiere – bază, reîncercări, ce oprește un lot) | `Licenta.Core/Inspection/InspectionService.cs`; întâi `docs/inspectie.md` |
 | Ce se înregistrează în istoric, cine are voie, câte inspecții se păstrează | `db/migrations/007_inspections.sql` (migrare nouă), `InspectionDbRules` din `Data/IInspectionRepository.cs`; `docs/inspectie.md` |
 | Cum se comportă camera la inspecție (previzualizare, „Record”, înregistrarea automată la interval, cadre proaste) | `ViewModels/InspectionViewModel.cs` (`RunCameraAsync`, `AutoRecordSeconds`); `InspectionRules.MaxUnusableFrames`, `MaxAutoRecordSeconds` |
+| Unde se păstrează intervalul de înregistrare automată, cine îl poate schimba, limitele lui | `db/migrations/008_inspection_auto_record.sql` (migrare nouă), `InspectionDbRules.MaxAutoRecordSeconds`; scrierea: `InspectionService.SetAutoRecordAsync`, apelată din `InspectionViewModel.SaveAutoRecordAsync` la pornirea camerei; afișarea la alegerea proiectului: `OnSelectedProjectChanged` |
 | O singură copie a aplicației pe calculator | `Licenta.Core/Ui/SingleInstance.cs`, folosit în `Licenta/App.xaml.cs` (`Configure`); `Ui:AllowMultipleInstances` în `Ui/UiOptions.cs` (doar pentru probe) |
 | Ce se întâmplă când se cere o antrenare cât rulează o inspecție | `Licenta.Core/Inspection/InspectionActivity.cs` (marcat de `InspectionService.OpenAsync`), întrebat în `Training/TrainingService.cs` (`InspectionHoldsTheCard`) |
 | Sesiunea de inspecție de pe server (încărcare, încălzire, limita de timp, ce întoarce o predicție) | `ml/licenta_ml/inference/engine.py`; endpoint-urile în `ml/licenta_ml/server/app.py`; întâi `docs/api.md`, „Inferența (Pasul 7)” |

@@ -43,6 +43,7 @@ public sealed class InspectionProjectItemViewModel : ObservableObject
     {
         Project = project ?? throw new ArgumentNullException(nameof(project));
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
+        AutoRecordSeconds = project.AutoRecordSeconds;
     }
 
     public InspectionProject Project { get; }
@@ -52,6 +53,9 @@ public sealed class InspectionProjectItemViewModel : ObservableObject
     public string Name => Project.Name;
 
     public bool HasChampion => Project.HasChampion;
+
+    /// <summary>The automatic recording interval stored with the project, as this page last read or wrote it.</summary>
+    public int AutoRecordSeconds { get; set; }
 
     public string DisplayText => Project.ChampionVersion is { } version
         ? _localizer.Format(TextKeys.InspectionProjectChampion, Project.Name, version)
@@ -192,6 +196,10 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     public bool HasProject => SelectedProject is not null;
 
+    // The interval belongs to the project: choosing another project shows that project's own.
+    partial void OnSelectedProjectChanged(InspectionProjectItemViewModel? value) =>
+        AutoRecordSeconds = value?.AutoRecordSeconds ?? 0;
+
     public bool HasProjects => Projects.Count > 0;
 
     /// <summary>False while an inspection runs: it belongs to the project and the source it started with.</summary>
@@ -223,7 +231,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     /// <summary>
     /// Seconds between two results that a camera run records in the history by itself; 0 (the
-    /// default) records only when the user asks. Read when the run starts.
+    /// default) records only when the user asks. It is the selected project's stored value until
+    /// the user changes it; a camera run reads it when it starts and stores it with the project first.
     /// </summary>
     [ObservableProperty]
     public partial int AutoRecordSeconds { get; set; }
@@ -407,6 +416,18 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         IInspectionSession? session = null;
         try
         {
+            // A camera run records at the interval it has just stored, never at another one.
+            var recordEvery = 0;
+            if (_runIsCamera)
+            {
+                if (await SaveAutoRecordAsync(item, cancellation.Token) is not { } stored)
+                {
+                    return;
+                }
+
+                recordEvery = stored;
+            }
+
             var open = await _service.OpenAsync(item.Project, cancellation.Token);
             if (open.Session is null)
             {
@@ -418,7 +439,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             _session = session;
             if (_runIsCamera)
             {
-                await RunCameraAsync(session, cancellation.Token);
+                await RunCameraAsync(session, recordEvery, cancellation.Token);
             }
             else
             {
@@ -588,9 +609,31 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         OnPropertyChanged(nameof(ProgressText));
     }
 
+    /// <summary>
+    /// Stores the interval on the page with the project and returns it. Always, also when it is the
+    /// value the list came with: another computer may have stored a different one since, and the
+    /// run must use what the project holds. Null: it could not be stored and the reason is on the page.
+    /// </summary>
+    private async Task<int?> SaveAutoRecordAsync(InspectionProjectItemViewModel item, CancellationToken token)
+    {
+        var seconds = Math.Clamp(AutoRecordSeconds, 0, InspectionRules.MaxAutoRecordSeconds);
+        var status = await _service.SetAutoRecordAsync(item.Project, seconds, token);
+        if (status != InspectionStatus.Done)
+        {
+            await ShowStatusAsync(status);
+            return null;
+        }
+
+        item.AutoRecordSeconds = seconds;
+        return seconds;
+    }
+
     private async Task ReloadProjectsAsync(CancellationToken token)
     {
         var previous = SelectedProject?.ProjectId;
+
+        // An interval typed but not stored yet (no camera run started since) outlives the reload.
+        int? typed = SelectedProject is { } shown && AutoRecordSeconds != shown.AutoRecordSeconds ? AutoRecordSeconds : null;
         var list = await _service.ListProjectsAsync(token);
         if (list.Status != InspectionStatus.Done)
         {
@@ -608,6 +651,10 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         SelectedProject = Projects.FirstOrDefault(p => p.ProjectId == previous)
             ?? Projects.FirstOrDefault(p => p.HasChampion)
             ?? Projects.FirstOrDefault();
+        if (typed is { } seconds && SelectedProject?.ProjectId == previous)
+        {
+            AutoRecordSeconds = seconds;
+        }
     }
 
     private async Task RunFolderAsync(IInspectionSession session, string folder, CancellationToken token)
@@ -632,7 +679,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             batch.Skipped);
     }
 
-    private async Task RunCameraAsync(IInspectionSession session, CancellationToken token)
+    private async Task RunCameraAsync(IInspectionSession session, int autoRecordSeconds, CancellationToken token)
     {
         var camera = await _camera.OpenAsync(Math.Clamp(CameraIndex, 0, 9), token);
         if (camera is null)
@@ -650,7 +697,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         {
             signal.Writer.TryWrite(true);
             var unusable = 0;
-            var recordEvery = TimeSpan.FromSeconds(Math.Clamp(AutoRecordSeconds, 0, InspectionRules.MaxAutoRecordSeconds));
+            var recordEvery = TimeSpan.FromSeconds(autoRecordSeconds);
             _lastRecord = _time.GetTimestamp();
             while (true)
             {

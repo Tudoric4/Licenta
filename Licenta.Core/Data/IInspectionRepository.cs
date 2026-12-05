@@ -43,6 +43,9 @@ internal static class InspectionDbRules
     /// <summary>The newest inspections kept per project; older ones are deleted by the next Add.</summary>
     public const int KeptPerProject = 10_000;
 
+    /// <summary>The longest automatic recording interval of a project, in seconds (CK_Projects_AutoRecordSeconds).</summary>
+    public const int MaxAutoRecordSeconds = 3600;
+
     /// <summary>The largest page of <c>usp_Inspections_List</c>.</summary>
     public const int MaxTake = 500;
 
@@ -66,7 +69,11 @@ internal sealed record InspectionProjectRow(
     bool IsArchived,
     RegionOfInterest? Roi,
     int? ChampionVersion,
-    DateTime? ChampionCreatedAtUtc);
+    DateTime? ChampionCreatedAtUtc)
+{
+    /// <summary>Seconds between two results a camera run records by itself; 0 means never (migration 008).</summary>
+    public int AutoRecordSeconds { get; init; }
+}
 
 /// <summary>Result of <c>usp_Inspection_Projects_List</c>: by name; empty unless Status is Done.</summary>
 internal sealed record InspectionProjectListRecord(InspectionDbStatus Status, IReadOnlyList<InspectionProjectRow> Projects);
@@ -177,6 +184,12 @@ internal sealed record InspectionListRecord(InspectionDbStatus Status, IReadOnly
 internal interface IInspectionRepository
 {
     Task<InspectionProjectListRecord> ListInspectionProjectsAsync(byte[] sessionToken, bool includeArchived, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores the automatic recording interval of a project (migration 008). InvalidInput: outside
+    /// 0..<see cref="InspectionDbRules.MaxAutoRecordSeconds"/>. ProjectUnavailable: no such project, or it is archived.
+    /// </summary>
+    Task<InspectionDbStatus> SetAutoRecordAsync(byte[] sessionToken, int projectId, int seconds, CancellationToken cancellationToken);
 
     /// <summary>ProjectUnavailable: no such project, or it is archived. NoChampion: it has no Champion.</summary>
     Task<ChampionRecord> GetChampionAsync(byte[] sessionToken, int projectId, CancellationToken cancellationToken);

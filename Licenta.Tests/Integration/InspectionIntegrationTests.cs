@@ -686,11 +686,151 @@ public sealed class InspectionIntegrationTests(SharedDatabaseFixture fixture)
         SessionContext.Zero(op);
     }
 
+    // ----- The automatic recording interval (migration 008) -----
+
+    [SqlFact]
+    public async Task The_recording_interval_is_stored_with_the_project_by_any_user_and_listed_with_it()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.CreateUserAsync(Role.Operator);
+        var project = await Kit.Dataset.CreateProjectAsync(admin);
+        var other = await Kit.Dataset.CreateProjectAsync(admin);
+        Task<int> StoredAsync(int id) => Kit.Dataset.ScalarAsAdminAsync<int>("SELECT AutoRecordSeconds FROM dbo.Projects WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", id));
+        Task<DateTime> UpdatedAtAsync() => Kit.Dataset.ScalarAsAdminAsync<DateTime>("SELECT UpdatedAt FROM dbo.Projects WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", project));
+        async Task<int> ListedAsync(byte[] token, int id) => Assert.Single((await Repo.ListInspectionProjectsAsync(token, true, None)).Projects, p => p.ProjectId == id).AutoRecordSeconds;
+
+        // A new project records nothing by itself.
+        Assert.Equal(0, await ListedAsync(op, project));
+        var updatedAt = await UpdatedAtAsync();
+        var inspections = await Kit.SnapshotAsync();
+
+        // An operator stores it; the administrator and the operator read the same value.
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(op, project, 45, None));
+        Assert.Equal(45, await StoredAsync(project));
+        Assert.Equal(45, await ListedAsync(admin, project));
+        Assert.Equal(45, await ListedAsync(op, project));
+        Assert.Equal(0, await ListedAsync(op, other));
+
+        // The limits are part of the range; the same value again is done, not an error.
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(admin, project, InspectionDbRules.MaxAutoRecordSeconds, None));
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(admin, project, InspectionDbRules.MaxAutoRecordSeconds, None));
+        Assert.Equal(InspectionDbRules.MaxAutoRecordSeconds, await StoredAsync(project));
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(op, project, 0, None));
+        Assert.Equal(0, await StoredAsync(project));
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(op, project, 7, None));
+
+        // Nothing else of the project changes, and no inspection is written.
+        Assert.Equal(updatedAt, await UpdatedAtAsync());
+        Assert.Equal(inspections, await Kit.SnapshotAsync());
+        Assert.Equal(0, await StoredAsync(other));
+        SessionContext.Zero(op);
+    }
+
+    [SqlFact]
+    public async Task A_recording_interval_is_refused_out_of_range_and_for_a_missing_or_archived_project()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.CreateUserAsync(Role.Operator);
+        var project = await Kit.Dataset.CreateProjectAsync(admin);
+        var archived = await Kit.Dataset.CreateProjectAsync(admin);
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(op, project, 7, None));
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(op, archived, 9, None));
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, archived, true, None));
+        const string snapshot = "SELECT CONCAT(COUNT(*), ':', CHECKSUM_AGG(BINARY_CHECKSUM(ProjectId, AutoRecordSeconds, UpdatedAt))) FROM dbo.Projects WHERE ProjectId IN (@A, @B);";
+        Task<string> SnapshotAsync() => Kit.Dataset.ScalarAsAdminAsync<string>(snapshot, DatasetTestKit.Int("@A", project), DatasetTestKit.Int("@B", archived));
+        Task<byte> StatusAsync(byte[]? token, int? id, int? seconds) => Kit.Dataset.StatusAsync(
+            InspectionTestKit.AutoRecordSet, DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", id), DatasetTestKit.Int("@Seconds", seconds));
+        var before = await SnapshotAsync();
+
+        // 2: outside 0..3600, or a missing value.
+        foreach (var seconds in new[] { -1, InspectionDbRules.MaxAutoRecordSeconds + 1, int.MinValue, int.MaxValue })
+        {
+            Assert.Equal(InspectionDbStatus.InvalidInput, await Repo.SetAutoRecordAsync(op, project, seconds, None));
+        }
+
+        Assert.Equal((byte)2, await StatusAsync(op, project, null));
+        Assert.Equal((byte)2, await StatusAsync(op, null, 5));
+
+        // 3: no such project, or an archived one (whoever asks).
+        foreach (var id in new[] { int.MaxValue, 0, -1 })
+        {
+            Assert.Equal(InspectionDbStatus.ProjectUnavailable, await Repo.SetAutoRecordAsync(op, id, 5, None));
+        }
+
+        Assert.Equal(InspectionDbStatus.ProjectUnavailable, await Repo.SetAutoRecordAsync(op, archived, 5, None));
+        Assert.Equal(InspectionDbStatus.ProjectUnavailable, await Repo.SetAutoRecordAsync(admin, archived, 5, None));
+
+        // The order: the session, then the range, then the project.
+        var stranger = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        Assert.Equal((byte)1, await StatusAsync(stranger, project, -1));
+        Assert.Equal((byte)1, await StatusAsync(null, project, 5));
+        Assert.Equal((byte)2, await StatusAsync(op, int.MaxValue, -1));
+        Assert.Equal(before, await SnapshotAsync());
+
+        // The table refuses what the procedure would: the rule does not live in the procedure alone.
+        var ex = await Assert.ThrowsAsync<SqlException>(() => Kit.Dataset.ExecuteAsAdminAsync(
+            "UPDATE dbo.Projects SET AutoRecordSeconds = 3601 WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", project)));
+        Assert.Contains("CK_Projects_AutoRecordSeconds", ex.Message, StringComparison.Ordinal);
+
+        // Restored, the project keeps the interval it had and takes a new one.
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectArchivedAsync(admin, archived, false, None));
+        Assert.Equal(9, Assert.Single((await Repo.ListInspectionProjectsAsync(op, false, None)).Projects, p => p.ProjectId == archived).AutoRecordSeconds);
+        Assert.Equal(InspectionDbStatus.Done, await Repo.SetAutoRecordAsync(op, archived, 5, None));
+        SessionContext.Zero(op);
+    }
+
+    /// <summary>
+    /// The application's own service on the real database, with the session of a real login: what
+    /// one user stores, the next user (another window, another computer) reads with the project.
+    /// The disk and the ML server, which these two calls do not use, are stand-ins.
+    /// </summary>
+    [SqlFact]
+    public async Task The_interval_an_operator_stores_through_the_service_is_what_the_next_user_reads()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var projectId = await Kit.Dataset.CreateProjectAsync(admin);
+        var (operatorName, _, op) = await Kit.CreateUserAsync(Role.Operator);
+        SessionContext.Zero(op);
+        Core.Inspection.InspectionService ServiceOf(TestApp app) => new(
+            Kit.Repository,
+            new Fakes.FakeProjectStore(),
+            new Fakes.FakeMlClient(),
+            new Fakes.FakeMlServerHost(),
+            new Core.Inspection.InspectionActivity(),
+            app.SessionInternal,
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Core.Inspection.InspectionService>.Instance);
+
+        using (var first = Db.CreateApp())
+        {
+            Assert.Equal(LoginStatus.Success, (await first.Auth.LoginAsync(operatorName, InspectionTestKit.UserPassword)).Status);
+            var inspection = ServiceOf(first);
+            var listed = await inspection.ListProjectsAsync();
+            Assert.Equal(Core.Inspection.InspectionStatus.Done, listed.Status);
+            var project = Assert.Single(listed.Projects, p => p.ProjectId == projectId);
+            Assert.Equal(0, project.AutoRecordSeconds);
+
+            Assert.Equal(Core.Inspection.InspectionStatus.Done, await inspection.SetAutoRecordAsync(project, 25));
+            Assert.Equal(Core.Inspection.InspectionStatus.InvalidInput, await inspection.SetAutoRecordAsync(project, 3601));
+            Assert.Equal(Core.Inspection.InspectionStatus.ProjectUnavailable, await inspection.SetAutoRecordAsync(project with { ProjectId = int.MaxValue }, 25));
+
+            // Signed out, nothing is stored.
+            await first.Auth.LogoutAsync();
+            Assert.Equal(Core.Inspection.InspectionStatus.NotAuthorized, await inspection.SetAutoRecordAsync(project, 40));
+        }
+
+        using var second = Db.CreateApp();
+        Assert.Equal(LoginStatus.Success, (await second.Auth.LoginAsync(SharedDatabaseFixture.AdminName, SharedDatabaseFixture.AdminPassword)).Status);
+        var again = Assert.Single((await ServiceOf(second).ListProjectsAsync()).Projects, p => p.ProjectId == projectId);
+        Assert.Equal(25, again.AutoRecordSeconds);
+    }
+
     // ----- Migration -----
 
     /// <summary>
     /// A database at schema 6 with projects, a Champion and a challenger is brought to 7 by
     /// applying migration 007 alone, as db/setup.ps1 does; the new procedures work on the old data.
+    /// The projects list is read directly: the application reads the column migration 008 adds.
     /// </summary>
     [SqlFact]
     public async Task Migration_007_upgrades_a_populated_version_6_database()
@@ -710,19 +850,27 @@ public sealed class InspectionIntegrationTests(SharedDatabaseFixture fixture)
         var modelsBefore = await kit.Training.SnapshotAsync();
 
         Assert.Equal(6, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+
+        // Migration 008 is refused before 007, and changes nothing.
+        var early = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(8));
+        Assert.Contains("requires migration 007", early.Message, StringComparison.Ordinal);
+        Assert.Equal(6, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        Assert.Equal(0, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Projects') AND name = 'AutoRecordSeconds';"));
+
         await database.ApplyMigrationAsync(7);
         Assert.Equal(7, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
         using (var app = database.CreateApp())
         {
-            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 7), await app.AppState.GetDatabaseStateAsync());
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 7), await app.AppState.GetDatabaseStateAsync());
         }
 
         // The old data is intact and the new procedures work on it.
         Assert.Equal(modelsBefore, await kit.Training.SnapshotAsync());
         Assert.Equal(1, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM sys.key_constraints WHERE name = 'UQ_DefectTypes_Id_Project';"));
-        var projects = await kit.Repository.ListInspectionProjectsAsync(token, true, None);
-        Assert.Equal(2, projects.Projects.Count);
-        Assert.Equal(project.ChampionVersion, Assert.Single(projects.Projects, p => p.ProjectId == project.ProjectId).ChampionVersion);
+        var projects = await database.CallAsAppAllAsync(InspectionTestKit.ProjectsList, DatasetTestKit.Token(token), DatasetTestKit.Bit("@IncludeArchived", true));
+        Assert.Equal((byte)0, projects[0][0]["Status"]);
+        Assert.Equal(2, projects[1].Count);
+        Assert.Equal(project.ChampionVersion, Assert.Single(projects[1], p => (int)p["ProjectId"]! == project.ProjectId)["ChampionVersion"]);
         Assert.Equal(project.ChampionKey, (await kit.Repository.GetChampionAsync(token, project.ProjectId, None)).Model!.ModelKey);
         Assert.Equal(InspectionDbStatus.Done, (await kit.Repository.AddInspectionAsync(token, InspectionTestKit.Defect(project.ProjectId, project.ChampionKey), None)).Status);
         Assert.Equal(InspectionDbStatus.ProjectUnavailable, (await kit.Repository.AddInspectionAsync(token, InspectionTestKit.Ok(archived, project.ChampionKey), None)).Status);
@@ -736,6 +884,69 @@ public sealed class InspectionIntegrationTests(SharedDatabaseFixture fixture)
         var ex = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(7));
         Assert.Contains("already been applied", ex.Message, StringComparison.Ordinal);
         Assert.Equal(7, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+    }
+
+    /// <summary>
+    /// A database at schema 7 with projects, a Champion and recorded inspections is brought to 8
+    /// by applying migration 008 alone, as db/setup.ps1 does: every project gets the interval 0,
+    /// nothing else changes, and the interval can then be stored.
+    /// </summary>
+    [SqlFact]
+    public async Task Migration_008_upgrades_a_populated_version_7_database()
+    {
+        await using var database = await SqlTestDatabase.CreateAsync(workFactor: 10, upToMigration: 7);
+        using (var setup = database.CreateApp())
+        {
+            Assert.Equal(CreateUserStatus.Created, await setup.Auth.CreateFirstAdminAsync("Upg8.Admin", "upgrade eight admin pass"));
+        }
+
+        var kit = new InspectionTestKit(database);
+        var token = await kit.Dataset.TokenAsync("Upg8.Admin", "upgrade eight admin pass");
+        var project = await kit.ProjectWithChampionAsync(token);
+        var archived = await kit.Dataset.CreateProjectAsync(token);
+        Assert.Equal(DatasetDbStatus.Done, await kit.Dataset.Repository.SetProjectArchivedAsync(token, archived, true, None));
+        Assert.Equal(InspectionDbStatus.Done, (await kit.Repository.AddInspectionAsync(token, InspectionTestKit.Defect(project.ProjectId, project.ChampionKey), None)).Status);
+        Assert.Equal(InspectionDbStatus.Done, (await kit.Repository.AddInspectionAsync(token, InspectionTestKit.Ok(project.ProjectId, project.ChampionKey), None)).Status);
+
+        // The snapshot shows every column of dbo.Projects, the new one too: without it, it must stay what it was.
+        async Task<string> SnapshotWithoutIntervalAsync() => System.Text.RegularExpressions.Regex.Replace(
+            await kit.Training.SnapshotAsync(), ",\"AutoRecordSeconds\":[0-9]+", string.Empty);
+        var modelsBefore = await kit.Training.SnapshotAsync();
+        Assert.Equal(modelsBefore, await SnapshotWithoutIntervalAsync());
+        var inspectionsBefore = await kit.SnapshotAsync();
+
+        // Applied alone, on top of the data.
+        Assert.Equal(7, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        await database.ApplyMigrationAsync(8);
+        Assert.Equal(8, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        using (var app = database.CreateApp())
+        {
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 8), await app.AppState.GetDatabaseStateAsync());
+        }
+
+        // The old data is intact; every project, the archived one too, has the interval 0.
+        Assert.NotEqual(modelsBefore, await kit.Training.SnapshotAsync());
+        Assert.Equal(modelsBefore, await SnapshotWithoutIntervalAsync());
+        Assert.Equal(inspectionsBefore, await kit.SnapshotAsync());
+        Assert.Equal(0, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Projects WHERE AutoRecordSeconds <> 0;"));
+        var listed = await kit.Repository.ListInspectionProjectsAsync(token, true, None);
+        Assert.Equal(2, listed.Projects.Count);
+        Assert.All(listed.Projects, p => Assert.Equal(0, p.AutoRecordSeconds));
+        Assert.Equal(project.ChampionVersion, Assert.Single(listed.Projects, p => p.ProjectId == project.ProjectId).ChampionVersion);
+
+        // The new procedure works on the old project, and the inspection procedures still do.
+        Assert.Equal(InspectionDbStatus.Done, await kit.Repository.SetAutoRecordAsync(token, project.ProjectId, 20, None));
+        Assert.Equal(20, Assert.Single((await kit.Repository.ListInspectionProjectsAsync(token, false, None)).Projects).AutoRecordSeconds);
+        Assert.Equal(InspectionDbStatus.ProjectUnavailable, await kit.Repository.SetAutoRecordAsync(token, archived, 20, None));
+        Assert.Equal(InspectionDbStatus.Done, (await kit.Repository.AddInspectionAsync(token, InspectionTestKit.Ok(project.ProjectId, project.ChampionKey), None)).Status);
+        Assert.Equal(3, (await kit.Repository.ListInspectionsAsync(token, InspectionTestKit.Page(null), None)).Rows.Count);
+        Assert.Equal(modelsBefore, await SnapshotWithoutIntervalAsync());
+
+        // Applying it again is refused, and changes nothing.
+        var ex = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(8));
+        Assert.Contains("already been applied", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(8, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        Assert.Equal(20, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT AutoRecordSeconds FROM dbo.Projects WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", project.ProjectId)));
     }
 }
 
@@ -814,9 +1025,10 @@ internal sealed class InspectionTestKit
     public const string ChampionGet = "app.usp_Inspection_Champion_Get";
     public const string Add = "app.usp_Inspections_Add";
     public const string List = "app.usp_Inspections_List";
+    public const string AutoRecordSet = "app.usp_Inspection_AutoRecord_Set";
 
-    /// <summary>The four procedures of migration 007; any active user may call them.</summary>
-    public static readonly string[] Procedures = [ProjectsList, ChampionGet, Add, List];
+    /// <summary>The four procedures of migration 007 and the one of 008; any active user may call them.</summary>
+    public static readonly string[] Procedures = [ProjectsList, ChampionGet, Add, List, AutoRecordSet];
 
     public const string UserPassword = "inspection user pass 1";
 
@@ -895,6 +1107,7 @@ internal sealed class InspectionTestKit
         ChampionGet => [DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", projectId)],
         Add => new InspectionAddArgs(token, projectId, modelKey ?? Guid.NewGuid()).ToParameters(),
         List => ListArgs(token, projectId),
+        AutoRecordSet => [DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", projectId), DatasetTestKit.Int("@Seconds", 0)],
         _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
     };
 

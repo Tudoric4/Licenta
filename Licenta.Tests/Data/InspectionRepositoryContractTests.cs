@@ -150,6 +150,11 @@ public sealed class InspectionRepositoryContractTests
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.CheckInspectionProjects([Project(1) with { ChampionVersion = null }], includeArchived: true));
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.CheckInspectionProjects([Project(1) with { ChampionVersion = 0 }], includeArchived: true));
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.CheckInspectionProjects([Project(1) with { Roi = new RegionOfInterest(0, 0, 10, 10) }], includeArchived: true));
+
+        // The automatic recording interval: 0..3600 seconds.
+        SqlAuthRepository.CheckInspectionProjects([Project(1) with { AutoRecordSeconds = 0 }, Project(2) with { AutoRecordSeconds = InspectionDbRules.MaxAutoRecordSeconds }], includeArchived: true);
+        Assert.Throws<InvalidDataException>(() => SqlAuthRepository.CheckInspectionProjects([Project(1) with { AutoRecordSeconds = -1 }], includeArchived: true));
+        Assert.Throws<InvalidDataException>(() => SqlAuthRepository.CheckInspectionProjects([Project(1) with { AutoRecordSeconds = InspectionDbRules.MaxAutoRecordSeconds + 1 }], includeArchived: true));
     }
 
     [Fact]
@@ -193,11 +198,15 @@ public sealed class InspectionRepositoryContractTests
         Assert.Equal(InspectionDbStatus.NotChampion, SqlAuthRepository.MapInspectionStatus(4, SqlAuthRepository.AddStatuses));
         Assert.Equal(InspectionDbStatus.AlreadyRecorded, SqlAuthRepository.MapInspectionStatus(5, SqlAuthRepository.AddStatuses));
         Assert.Equal(InspectionDbStatus.InvalidInput, SqlAuthRepository.MapInspectionStatus(2, SqlAuthRepository.ListStatuses));
+        Assert.Equal(InspectionDbStatus.Unauthorized, SqlAuthRepository.MapInspectionStatus(1, SqlAuthRepository.AutoRecordSetStatuses));
+        Assert.Equal(InspectionDbStatus.InvalidInput, SqlAuthRepository.MapInspectionStatus(2, SqlAuthRepository.AutoRecordSetStatuses));
+        Assert.Equal(InspectionDbStatus.ProjectUnavailable, SqlAuthRepository.MapInspectionStatus(3, SqlAuthRepository.AutoRecordSetStatuses));
 
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapInspectionStatus(3, SqlAuthRepository.ProjectsListStatuses));
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapInspectionStatus(4, SqlAuthRepository.ChampionGetStatuses));
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapInspectionStatus(6, SqlAuthRepository.AddStatuses));
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapInspectionStatus(3, SqlAuthRepository.ListStatuses));
+        Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapInspectionStatus(4, SqlAuthRepository.AutoRecordSetStatuses));
         Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapInspectionStatus(255, SqlAuthRepository.AddStatuses));
     }
 

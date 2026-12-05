@@ -54,6 +54,46 @@ internal sealed class FakeInspectionService : IInspectionService
     public Task<InspectionProjectListResult> ListProjectsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(new InspectionProjectListResult(ListStatus, ListStatus == InspectionStatus.Done ? [.. Projects] : []));
 
+    public InspectionStatus AutoRecordStatus { get; set; } = InspectionStatus.Done;
+
+    public Exception? AutoRecordFailure { get; set; }
+
+    /// <summary>The intervals stored, in order. A stored one is what the next list answers for its project.</summary>
+    public List<(int ProjectId, int Seconds)> AutoRecordCalls { get; } = [];
+
+    /// <summary>The number of <see cref="OpenAsync"/> calls when each interval was stored.</summary>
+    public List<int> OpenCallsAtAutoRecord { get; } = [];
+
+    /// <summary>When set, <see cref="SetAutoRecordAsync"/> waits for it (and for the caller's token).</summary>
+    public TaskCompletionSource? AutoRecordGate { get; set; }
+
+    public async Task<InspectionStatus> SetAutoRecordAsync(InspectionProject project, int seconds, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        AutoRecordCalls.Add((project.ProjectId, seconds));
+        OpenCallsAtAutoRecord.Add(OpenCalls);
+        if (AutoRecordGate is { } gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        if (AutoRecordFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        if (AutoRecordStatus == InspectionStatus.Done)
+        {
+            var index = Projects.FindIndex(p => p.ProjectId == project.ProjectId);
+            if (index >= 0)
+            {
+                Projects[index] = Projects[index] with { AutoRecordSeconds = seconds };
+            }
+        }
+
+        return AutoRecordStatus;
+    }
+
     public async Task<InspectionOpenResult> OpenAsync(InspectionProject project, CancellationToken cancellationToken = default)
     {
         OpenCalls++;

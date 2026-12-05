@@ -134,6 +134,70 @@ public sealed class InspectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_interval_is_stored_with_the_project_and_listed_with_it()
+    {
+        Assert.Equal(0, (await _service.ListProjectsAsync()).Projects[0].AutoRecordSeconds);
+
+        Assert.Equal(InspectionStatus.Done, await _service.SetAutoRecordAsync(Info(), 45));
+
+        Assert.Equal(45, _project.AutoRecordSeconds);
+        Assert.Equal(45, (await _service.ListProjectsAsync()).Projects[0].AutoRecordSeconds);
+        Assert.Equal(InspectionStatus.Done, await _service.SetAutoRecordAsync(Info(), 0));
+        Assert.Equal(InspectionStatus.Done, await _service.SetAutoRecordAsync(Info(), InspectionRules.MaxAutoRecordSeconds));
+        Assert.Equal(InspectionRules.MaxAutoRecordSeconds, _project.AutoRecordSeconds);
+        AssertTokensZeroed();
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(InspectionRules.MaxAutoRecordSeconds + 1)]
+    [InlineData(int.MaxValue)]
+    public async Task An_interval_outside_its_limits_is_refused_without_a_database_call(int seconds)
+    {
+        Assert.Equal(InspectionStatus.InvalidInput, await _service.SetAutoRecordAsync(Info(), seconds));
+
+        Assert.Empty(_repo.Calls);
+        Assert.Equal(0, _project.AutoRecordSeconds);
+    }
+
+    [Fact]
+    public async Task Storing_the_interval_of_an_archived_or_missing_project_is_unavailable()
+    {
+        _project.IsArchived = true;
+        Assert.Equal(InspectionStatus.ProjectUnavailable, await _service.SetAutoRecordAsync(Info(), 10));
+        Assert.Equal(InspectionStatus.ProjectUnavailable, await _service.SetAutoRecordAsync(Info() with { ProjectId = 999 }, 10));
+
+        Assert.Equal(0, _project.AutoRecordSeconds);
+        AssertTokensZeroed();
+    }
+
+    [Fact]
+    public async Task Storing_the_interval_needs_a_session_the_database_accepts()
+    {
+        // The database refuses a session that ended: the status is passed on and the token is zeroed.
+        _repo.EndSession(_session.CopyToken()!);
+        Assert.Equal(InspectionStatus.NotAuthorized, await _service.SetAutoRecordAsync(Info(), 10));
+        Assert.Equal([nameof(IInspectionRepository.SetAutoRecordAsync)], _repo.Calls);
+        AssertTokensZeroed();
+
+        // Signed out: nothing is sent at all.
+        _session.SignOut();
+        Assert.Equal(InspectionStatus.NotAuthorized, await _service.SetAutoRecordAsync(Info(), 10));
+        Assert.Single(_repo.Calls);
+        Assert.Equal(0, _project.AutoRecordSeconds);
+    }
+
+    [Fact]
+    public async Task A_database_failure_while_the_interval_is_stored_is_passed_on_and_the_token_is_zeroed()
+    {
+        _repo.Exception = new DataAccessException("down", new InvalidOperationException("detail"));
+
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.SetAutoRecordAsync(Info(), 10));
+
+        AssertTokensZeroed();
+    }
+
+    [Fact]
     public async Task Listing_projects_without_a_session_is_not_authorized()
     {
         _session.SignOut();

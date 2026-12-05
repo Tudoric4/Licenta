@@ -1537,7 +1537,7 @@
     <value>Automatic recording (s)</value>
   </data>
   <data name="Inspection_AutoRecordHint" xml:space="preserve">
-    <value>Seconds between two results that the live camera records in the history by itself. 0: a result is recorded only with the button.</value>
+    <value>Seconds between two results that the live camera records in the history by itself. 0: a result is recorded only with the button. The value is kept with the project, for every user, when a camera inspection starts.</value>
   </data>
   <data name="Inspection_Record" xml:space="preserve">
     <value>Record result</value>

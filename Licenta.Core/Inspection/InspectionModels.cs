@@ -25,7 +25,7 @@ public static class InspectionRules
     public const int MaxUnusableFrames = 30;
 
     /// <summary>The longest interval, in seconds, between two results a camera run records by itself.</summary>
-    public const int MaxAutoRecordSeconds = 3600;
+    public const int MaxAutoRecordSeconds = Data.InspectionDbRules.MaxAutoRecordSeconds;
 
     /// <summary>The working copy of an inspected image and its defect map are far smaller; anything larger is not ours.</summary>
     public const long MaxStoredFileBytes = 8L * 1024 * 1024;
@@ -84,6 +84,12 @@ public sealed record InspectionProject(
     DateTime? ChampionCreatedAtUtc)
 {
     public bool HasChampion => ChampionVersion is not null;
+
+    /// <summary>
+    /// Seconds between two results a camera run records in the history by itself, as stored with
+    /// the project when the list was read; 0 means only when the user asks.
+    /// </summary>
+    public int AutoRecordSeconds { get; init; }
 }
 
 /// <summary>A defect type of the project the model of the session may name.</summary>
@@ -237,6 +243,14 @@ public interface IInspectionService
     /// </summary>
     /// <exception cref="Ml.MlServerException">The server could not be used: busy (a training or an evaluation runs), the model cannot be loaded, out of memory, not available.</exception>
     Task<InspectionOpenResult> OpenAsync(InspectionProject project, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores with the project the seconds between two results a camera run records by itself
+    /// (0: never), for every user and every computer. Statuses: <see cref="InspectionStatus.InvalidInput"/>
+    /// (outside 0..<see cref="InspectionRules.MaxAutoRecordSeconds"/>; nothing is sent to the database),
+    /// <see cref="InspectionStatus.ProjectUnavailable"/>, <see cref="InspectionStatus.NotAuthorized"/>.
+    /// </summary>
+    Task<InspectionStatus> SetAutoRecordAsync(InspectionProject project, int seconds, CancellationToken cancellationToken = default);
 
     /// <summary>One page of the history, newest first; <paramref name="beforeId"/> is the id of the last row of the page before.</summary>
     Task<InspectionHistoryPage> ListHistoryAsync(InspectionHistoryFilter filter, long? beforeId, CancellationToken cancellationToken = default);

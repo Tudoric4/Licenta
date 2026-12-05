@@ -11,7 +11,7 @@ fișierele. Partea de server este în `docs/api.md`, „Inferența (Pasul 7)”.
 | **Aplicația** face copia de lucru 512×512 a fiecărei poze (`ImageProcessor.TryPrepare`, cu zona de interes a proiectului), exact ca la import; serverul primește doar copii de lucru PNG de 512×512 | Modelul trebuie să vadă aceeași geometrie ca la antrenare; o a doua implementare, în Python, a orientării EXIF, a decupării și a completării s-ar putea abate |
 | Copia de lucru, pentru o poză din folder ca și pentru un cadru de cameră, este trimisă serverului în cerere, din memorie (corp PNG); abia după predicție aplicația o scrie pe disc, pentru istoric (la folder imediat, la cameră doar la „Record”). Forma cu cale a endpoint-ului `predict` există în server, dar aplicația nu o folosește | Serverul nu citește nimic din folderele utilizatorului, iar cadrele de previzualizare nu se păstrează |
 | Zona de interes a unui proiect nu se mai poate schimba cât proiectul are imagini **sau modele** (`usp_Projects_SetRoi`, migrarea 007, starea 5) | Inspecția taie pozele cu zona curentă; un model antrenat cu altă zonă ar primi altă geometrie decât a învățat |
-| **Folder:** fiecare fișier este inspectat și înregistrat în istoric o singură dată pe rulare. **Cameră:** verdictul este calculat continuu pe cel mai nou cadru și doar afișat; în istoric ajunge un cadru la apăsarea butonului „Record” (cu rezultatul deja afișat, fără o a doua inferență) și, dacă utilizatorul a ales un interval în secunde (1–3600; 0, valoarea implicită, înseamnă doar cu butonul), câte un cadru de fiecare dată când intervalul a trecut (cerut de utilizator pe 2026-12-05) | Fără un semnal de la linie, înregistrarea fiecărui cadru ar scrie zeci de rânduri și de fișiere pe secundă pentru aceeași piesă |
+| **Folder:** fiecare fișier este inspectat și înregistrat în istoric o singură dată pe rulare. **Cameră:** verdictul este calculat continuu pe cel mai nou cadru și doar afișat; în istoric ajunge un cadru la apăsarea butonului „Record” (cu rezultatul deja afișat, fără o a doua inferență) și, dacă utilizatorul a ales un interval în secunde (1–3600; 0, valoarea implicită, înseamnă doar cu butonul), câte un cadru de fiecare dată când intervalul a trecut (cerut de utilizator pe 2026-12-05). Intervalul se păstrează pe proiect, în baza de date (migrarea 008, cerut de utilizator pe 2026-12-05) | Fără un semnal de la linie, înregistrarea fiecărui cadru ar scrie zeci de rânduri și de fișiere pe secundă pentru aceeași piesă |
 | Se păstrează cele mai noi **10 000** de inspecții pe proiect; cele mai vechi sunt șterse la înregistrarea uneia noi, iar aplicația le șterge fișierele | O copie de lucru are câteva sute de KB; fără limită discul s-ar umple. Pentru păstrare îndelungată există exportul CSV |
 | O sesiune de inspecție pe server și un job (antrenare, evaluare) nu există în același timp, în ambele sensuri (`409 gpu_busy`) | Un singur lucru pe placa video (8 GB) |
 | O antrenare cerută cât aplicația are o sesiune de inspecție deschisă (sau în curs de deschidere) este refuzată de aplicație înainte de a scrie ceva (`InspectionActivity`, `TrainingStatus.InspectionRunning`); refuzul serverului rămâne ca plasă de siguranță, pentru o inspecție deschisă exact între întrebare și pornirea jobului (atunci rularea rămâne înregistrată ca eșuată) (cerut de utilizator pe 2026-12-05) | Serverul refuză jobul abia după ce rularea a fost înregistrată în bază, deci rămânea o rulare eșuată în istoric |
@@ -40,9 +40,10 @@ Cheile sunt GUID-uri alese de aplicație, scrise cu 32 de cifre hexazecimale. Or
 întâi, apoi rândul; dacă rândul nu poate fi scris (orice stare în afară de 0), aplicația șterge
 fișierele. Baza păstrează chei, niciodată căi.
 
-## Baza de date (migrarea `007_inspections.sql`)
+## Baza de date (migrările `007_inspections.sql` și `008_inspection_auto_record.sql`)
 
-`SchemaInfo.ExpectedVersion` devine 7.
+`SchemaInfo.ExpectedVersion` este 8: migrarea 007 aduce tot ce este descris mai jos, iar 008
+adaugă doar intervalul de înregistrare automată al proiectului (secțiunea „Migrarea 008”).
 
 ### Tabelul `dbo.Inspections`
 
@@ -78,8 +79,9 @@ de 0 nu întoarce rânduri de date și nu schimbă nimic.
 
 **`usp_Inspection_Projects_List @Token, @IncludeArchived bit`** — proiectele, în ordinea
 numelui: `ProjectId`, `StorageKey`, `Name`, `IsArchived`, zona de interes (`RoiX`, `RoiY`,
-`RoiWidth`, `RoiHeight`), `ChampionVersion` (`NULL` fără Champion), `ChampionCreatedAt`.
-Starea 2 = `@IncludeArchived` este `NULL`.
+`RoiWidth`, `RoiHeight`), `AutoRecordSeconds` (din 008), `ChampionVersion` (`NULL` fără
+Champion), `ChampionCreatedAt`. Starea 2 = `@IncludeArchived` este `NULL`. Textul curent al
+procedurii este în `008_inspection_auto_record.sql`.
 
 **`usp_Inspection_Champion_Get @Token, @ProjectId`** — stări: 2 = proiect inexistent,
 arhivat sau `@ProjectId` `NULL`, 3 = proiectul nu are Champion. Primul set de rânduri (un rând): `ModelKey`,
@@ -126,6 +128,32 @@ Add în curs: un rând încă necomis (sau pe care curățenia îl șterge chiar
 pagină și apare la următoarea listă; `CreatedAt` crește cu `InspectionId` în același proiect.
 Prin urmare, o pagină de istoric sau un export CSV poate lipsi un rând care este scris chiar în
 acel moment; o listă sau un export nou îl include.
+
+### Migrarea 008: intervalul de înregistrare automată, pe proiect
+
+- `dbo.Projects.AutoRecordSeconds` (`int`, `NOT NULL`, implicit 0, `CK_Projects_AutoRecordSeconds`:
+  între 0 și 3600): câte secunde trec între două rezultate pe care o inspecție cu camera le
+  înregistrează singură; 0 = doar cu butonul. Proiectele existente primesc 0, adică exact
+  comportamentul de dinainte.
+- `usp_Inspection_Projects_List` întoarce și coloana (procedura este rescrisă integral).
+- **`usp_Inspection_AutoRecord_Set @Token, @ProjectId, @Seconds`** — stări: 1 = fără sesiune
+  validă, 2 = `@ProjectId` sau `@Seconds` `NULL` ori `@Seconds` în afara 0 – 3600, 3 = proiect
+  inexistent sau arhivat. Ordinea verificărilor: sesiunea, intervalul, proiectul. Aceeași
+  valoare scrisă din nou este 0, nu o eroare.
+
+Cine are voie: **orice utilizator activ, Admin sau Operator**, ca la celelalte proceduri de
+inspecție. Intervalul este o setare a inspecției, aleasă de cel care inspectează; este singura
+coloană din `dbo.Projects` pe care o poate schimba un Operator și doar prin această procedură,
+care verifică ea sesiunea și limitele. Procedura este o singură instrucțiune pe un singur rând,
+după cheia primară, deci nu ține niciun blocaj cât așteaptă altul. `UpdatedAt` nu se schimbă
+(el spune când s-au schimbat proiectul sau setările datasetului), iar ștampila datasetului nu
+depinde de această coloană: schimbarea intervalului nu cere o evaluare nouă și nu atinge
+modelele.
+
+De știut: nu se ține minte cine a schimbat ultima dată intervalul, iar valoarea aleasă de un
+utilizator devine valoarea proiectului pentru toți. Cu intervalul de 1 secundă o cameră scrie
+3 600 de inspecții pe oră, deci cele 10 000 păstrate pe proiect acoperă mai puțin de trei ore;
+creșterea tabelului rămâne limitată de aceeași regulă de păstrare.
 
 ## Aplicația (`Licenta.Core/Inspection`)
 
@@ -179,8 +207,18 @@ acel moment; o listă sau un export nou îl include.
 
 **Inspection** (Admin și Operator): proiectul (doar cele cu Champion pot porni), sursa (folder
 sau cameră), Start / Stop, „Record” (doar la cameră, doar cu un rezultat afișat), intervalul
-de înregistrare automată (doar la cameră; se alege înainte de pornire și rămâne cel ales cât
-utilizatorul este autentificat). Intervalul se numără de la ultimul rezultat înregistrat, de buton sau automat. O
+de înregistrare automată (doar la cameră; se alege înainte de pornire). **Intervalul se
+păstrează pe proiect:** la alegerea unui proiect câmpul arată valoarea păstrată a acelui
+proiect, iar la pornirea unei inspecții cu camera valoarea din câmp este întâi scrisă în
+baza de date (`IInspectionService.SetAutoRecordAsync`) și abia apoi se deschide sesiunea; dacă
+nu poate fi scrisă, inspecția nu pornește și pagina arată motivul. Se scrie de fiecare dată, și
+când valoarea este cea cu care a venit lista: între timp alt calculator ar fi putut păstra alta,
+iar inspecția trebuie să ruleze cu valoarea pe care o are proiectul (ultima pornire câștigă).
+Valoarea rămâne scrisă și dacă sesiunea nu se mai poate deschide după aceea (de exemplu placa
+grafică este ocupată de o antrenare). O inspecție pe folder nu scrie nimic. O valoare tastată și încă nescrisă rămâne în câmp cât proiectul rămâne ales, și
+după ce lista de proiecte este recitită; se pierde la schimbarea proiectului sau la ieșirea din
+cont. Valoarea păstrată este aceeași pentru toți utilizatorii și pe toate calculatoarele; o
+schimbare făcută de pe alt calculator se vede la următoarea deschidere a paginii. Intervalul se numără de la ultimul rezultat înregistrat, de buton sau automat. O
 înregistrare automată care eșuează din cauza discului sau a bazei oprește inspecția, cu mesajul
 ei, ca să nu se repete la fiecare interval; un rezultat pe care baza nu îl primește este doar
 semnalat. Pentru

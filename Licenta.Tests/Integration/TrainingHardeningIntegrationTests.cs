@@ -1344,7 +1344,8 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning TrainingRuns.");
         Assert.True(table.CachedPlans > 0, "The plan cache has no plan mentioning TrainingRuns.");
         Assert.True(procedureText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Start.");
-        var heartbeatText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Heartbeat", s => s.CachedSqlTexts > 0, () => CallOnlyAsync("app.usp_TrainingRuns_Heartbeat"));
+        var heartbeatText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Heartbeat", s => s.CachedSqlTexts > 0,
+            () => database.CallAsAppAllAsync(TrainingTestKit.Heartbeat, TrainingTestKit.HeartbeatArgs(running.TrainingRunId!.Value, wrongLease)));
         var leaseColumn = await database.SearchPlansPopulatedAsync("LeaseHash", s => s.QueryStorePlans > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
         output.WriteLine($"sanity (lease): {heartbeatText} / {leaseColumn}");
         Assert.True(heartbeatText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Heartbeat.");

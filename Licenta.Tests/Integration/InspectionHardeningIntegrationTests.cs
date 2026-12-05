@@ -306,6 +306,8 @@ public sealed class InspectionHardeningIntegrationTests(SharedDatabaseFixture fi
                 ("list project", async () => statuses.Add(("list", await Kit.Dataset.StatusAsync(InspectionTestKit.List, InspectionTestKit.ListArgs(token, switching.ProjectId, 50)), Guid.Empty))),
                 ("list all", async () => statuses.Add(("list", await Kit.Dataset.StatusAsync(InspectionTestKit.List, InspectionTestKit.ListArgs(token, null, 50)), Guid.Empty))),
                 ("projects", async () => statuses.Add(("list", await Kit.Dataset.StatusAsync(InspectionTestKit.ProjectsList, DatasetTestKit.Token(token), DatasetTestKit.Bit("@IncludeArchived", true)), Guid.Empty))),
+                ("interval", async () => statuses.Add(("list", await Kit.Dataset.StatusAsync(
+                    InspectionTestKit.AutoRecordSet, DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", switching.ProjectId), DatasetTestKit.Int("@Seconds", round + 1)), Guid.Empty))),
                 ("get champion", async () => statuses.Add(("list", await Kit.Dataset.StatusAsync(InspectionTestKit.ChampionGet, DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", switching.ProjectId)), Guid.Empty))),
             };
             racers.AddRange(Enumerable.Range(0, 4).Select<int, (string, Func<Task>)>(i => ($"add switching {i}", async () =>

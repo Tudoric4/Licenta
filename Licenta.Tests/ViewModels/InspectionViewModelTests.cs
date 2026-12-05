@@ -504,6 +504,7 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public async Task With_an_interval_a_live_camera_records_one_result_each_time_the_interval_has_passed()
     {
+        await OpenPageAsync();
         _vm.AutoRecordSeconds = 5;
         var running = await StartCameraAsync();
         var noneCounted = _vm.CountersText;
@@ -546,6 +547,7 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public async Task An_automatic_record_that_fails_ends_the_run_with_its_message()
     {
+        await OpenPageAsync();
         _vm.AutoRecordSeconds = 1;
         _service.Session.RecordAnswer = InspectionResult.Stop(InspectionSource.Camera, null, InspectionStatus.StorageFailed);
         var running = await StartCameraAsync();
@@ -573,6 +575,205 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.Equal(kept, _vm.AutoRecordSeconds);
     }
 
+    // ===== the interval is kept with the project =====
+
+    [Fact]
+    public async Task Each_project_shows_its_own_stored_interval()
+    {
+        _service.Projects[0] = _service.Projects[0] with { AutoRecordSeconds = 30 };
+        _service.Projects.Add(new InspectionProject(3, Guid.NewGuid(), "Line C", null, 1, DateTime.UtcNow) { AutoRecordSeconds = 7 });
+
+        await OpenPageAsync();
+        Assert.Equal(30, _vm.AutoRecordSeconds);
+
+        _vm.SelectedProject = _vm.Projects.Single(p => p.ProjectId == 3);
+        Assert.Equal(7, _vm.AutoRecordSeconds);
+
+        // A project that never had one, and no project at all, show 0.
+        _vm.SelectedProject = _vm.Projects.Single(p => p.ProjectId == 2);
+        Assert.Equal(0, _vm.AutoRecordSeconds);
+        _vm.SelectedProject = _vm.Projects.Single(p => p.ProjectId == 3);
+        _vm.SelectedProject = null;
+        Assert.Equal(0, _vm.AutoRecordSeconds);
+        Assert.Empty(_service.AutoRecordCalls);
+    }
+
+    [Fact]
+    public async Task A_camera_run_stores_the_interval_with_the_project_before_it_opens_the_session()
+    {
+        await OpenPageAsync();
+        _vm.AutoRecordSeconds = 12;
+        Assert.Empty(_service.AutoRecordCalls);
+
+        var running = await StartCameraAsync();
+
+        Assert.Equal([(1, 12)], _service.AutoRecordCalls);
+        Assert.Equal([0], _service.OpenCallsAtAutoRecord);
+        Assert.Equal(1, _service.OpenCalls);
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+
+        // The project's value is what a new list brings back and what the page keeps showing.
+        await _vm.OnNavigatedToAsync();
+        Assert.Equal(12, _vm.AutoRecordSeconds);
+        Assert.Null(_vm.ErrorMessage);
+    }
+
+    /// <summary>
+    /// The list may be old: another computer may have stored a different interval since. The run
+    /// stores the one on the page again, so what it uses is what the project holds.
+    /// </summary>
+    [Fact]
+    public async Task A_camera_run_stores_the_interval_even_when_it_is_the_one_the_list_came_with()
+    {
+        _service.Projects[0] = _service.Projects[0] with { AutoRecordSeconds = 30 };
+
+        var running = await StartCameraAsync();
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+
+        Assert.Equal([(1, 30)], _service.AutoRecordCalls);
+        Assert.Equal(30, _vm.AutoRecordSeconds);
+    }
+
+    [Fact]
+    public async Task The_run_records_at_the_interval_it_stored()
+    {
+        await OpenPageAsync();
+        _vm.AutoRecordSeconds = 5;
+        var running = await StartCameraAsync();
+        Assert.Equal([(1, 5)], _service.AutoRecordCalls);
+
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await NextFrameAsync();
+        await WaitUntilAsync(() => _vm.Results.Count == 1);
+
+        Assert.Equal(1, _service.Session.Records);
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task A_session_that_ended_is_found_out_when_the_interval_is_stored_and_nothing_opens()
+    {
+        _service.AutoRecordStatus = InspectionStatus.NotAuthorized;
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+
+        await Within(_vm.StartCommand.ExecuteAsync(null));
+
+        Assert.Equal(TextKeys.ErrorNotAuthorized, _vm.ErrorMessage);
+        Assert.Equal(0, _service.OpenCalls);
+        Assert.False(_vm.IsRunning);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+    }
+
+    [Fact]
+    public async Task Stopping_while_the_interval_is_being_stored_ends_the_run_without_opening_a_session()
+    {
+        _service.AutoRecordGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _service.AutoRecordCalls.Count == 1);
+        Assert.True(_vm.IsRunning);
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+
+        Assert.Equal(0, _service.OpenCalls);
+        Assert.False(_vm.IsRunning);
+        Assert.Null(_vm.ErrorMessage);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+    }
+
+    [Fact]
+    public async Task A_folder_run_does_not_store_the_interval()
+    {
+        await OpenPageAsync();
+        _vm.AutoRecordSeconds = 12;
+
+        await Within(await StartFolderAsync());
+
+        Assert.Empty(_service.AutoRecordCalls);
+        Assert.Equal(12, _vm.AutoRecordSeconds);
+    }
+
+    [Theory]
+    [InlineData(InspectionStatus.ProjectUnavailable, TextKeys.DatasetErrorNotFound)]
+    [InlineData(InspectionStatus.InvalidInput, TextKeys.ErrorGeneric)]
+    public async Task An_interval_that_cannot_be_stored_stops_the_run_before_the_session_opens(InspectionStatus status, string key)
+    {
+        _service.AutoRecordStatus = status;
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        _vm.AutoRecordSeconds = 12;
+
+        await Within(_vm.StartCommand.ExecuteAsync(null));
+
+        Assert.Equal(key, _vm.ErrorMessage);
+        Assert.Equal(0, _service.OpenCalls);
+        Assert.False(_vm.IsRunning);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+
+        // Nothing was stored, so the next start tries again.
+        _service.AutoRecordStatus = InspectionStatus.Done;
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _service.Session.Previews >= 1);
+        Assert.Equal([(1, 12), (1, 12)], _service.AutoRecordCalls);
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task A_database_failure_while_the_interval_is_stored_gives_the_generic_message()
+    {
+        _service.AutoRecordFailure = new DataAccessException("down", new InvalidOperationException("secret detail"));
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        _vm.AutoRecordSeconds = 12;
+
+        await Within(_vm.StartCommand.ExecuteAsync(null));
+
+        Assert.Equal(TextKeys.ErrorDatabase, _vm.ErrorMessage);
+        Assert.Equal(0, _service.OpenCalls);
+        Assert.False(_vm.IsRunning);
+    }
+
+    [Fact]
+    public async Task An_interval_typed_but_not_stored_yet_outlives_a_new_list_of_the_same_project()
+    {
+        _service.Projects[0] = _service.Projects[0] with { AutoRecordSeconds = 30 };
+        await OpenPageAsync();
+        _vm.AutoRecordSeconds = 45;
+
+        // As the page does: when the list is emptied, the project box of the view clears the
+        // selection before the new list is there.
+        _vm.Projects.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+            {
+                _vm.SelectedProject = null;
+            }
+        };
+
+        // Coming back to the page reads the list again.
+        await _vm.OnNavigatedToAsync();
+        Assert.Equal(1, _vm.SelectedProject!.ProjectId);
+        Assert.Equal(45, _vm.AutoRecordSeconds);
+
+        // Not when the project is gone: the next one shows its own.
+        _service.Projects.RemoveAt(0);
+        _service.Projects.Add(new InspectionProject(3, Guid.NewGuid(), "Line C", null, 1, DateTime.UtcNow) { AutoRecordSeconds = 7 });
+        await _vm.OnNavigatedToAsync();
+        Assert.Equal(3, _vm.SelectedProject!.ProjectId);
+        Assert.Equal(7, _vm.AutoRecordSeconds);
+        Assert.Empty(_service.AutoRecordCalls);
+    }
+
     /// <summary>
     /// Sends a frame and waits until the page has dealt with it completely, a recording included:
     /// the page takes the frames one at a time, so it has when the frame sent after it is taken.
@@ -589,6 +790,7 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public async Task A_result_recorded_with_the_button_starts_the_interval_again()
     {
+        await OpenPageAsync();
         _vm.AutoRecordSeconds = 5;
         var running = await StartCameraAsync();
 
@@ -613,6 +815,7 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public async Task A_result_the_database_does_not_accept_is_reported_and_the_run_goes_on()
     {
+        await OpenPageAsync();
         _vm.AutoRecordSeconds = 2;
         var running = await StartCameraAsync();
         var preview = _service.Session.DefaultPreview;

@@ -561,7 +561,8 @@ de server este în `docs/api.md`, „Inferența (Pasul 7)”.
   fișier a endpoint-ului există și este testată, dar aplicația nu o folosește: serverul nu
   citește nimic din folderele utilizatorului.
 - **Camera: verdict continuu pe cel mai nou cadru, doar afișat; în istoric ajunge un cadru la
-  „Record” și, dacă utilizatorul a ales un interval în secunde, câte unul la fiecare interval.**
+  „Record” și, dacă utilizatorul a ales un interval în secunde, câte unul la fiecare interval.
+  Intervalul se păstrează pe proiect (migrarea 008).**
   Planul nu spunea ce se înregistrează; fără un semnal de la linie, fiecare cadru ar fi însemnat
   zeci de rânduri pe secundă pentru aceeași piesă.
 - **Se păstrează cele mai noi 10 000 de inspecții pe proiect**; cele mai vechi sunt șterse de

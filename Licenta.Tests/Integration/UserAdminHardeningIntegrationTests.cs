@@ -72,6 +72,7 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         "app.usp_Inspection_Champion_Get",
         "app.usp_Inspections_Add",
         "app.usp_Inspections_List",
+        InspectionTestKit.AutoRecordSet,
     };
 
     // ----- Lock order -----

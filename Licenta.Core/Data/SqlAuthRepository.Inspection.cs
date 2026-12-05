@@ -5,7 +5,7 @@ using Microsoft.Data.SqlClient;
 
 namespace Licenta.Core.Data;
 
-/// <summary>Inspections: the Champion of a project and the inspection history (migration 007, docs/inspectie.md).</summary>
+/// <summary>Inspections: the Champion of a project and the inspection history (migrations 007 and 008, docs/inspectie.md).</summary>
 internal sealed partial class SqlAuthRepository : IInspectionRepository
 {
     // One character longer than the column (see SqlAuthRepository.Dataset): a longer name
@@ -16,6 +16,7 @@ internal sealed partial class SqlAuthRepository : IInspectionRepository
     private const string ChampionGetProcedure = "app.usp_Inspection_Champion_Get";
     private const string InspectionsAddProcedure = "app.usp_Inspections_Add";
     private const string InspectionsListProcedure = "app.usp_Inspections_List";
+    private const string AutoRecordSetProcedure = "app.usp_Inspection_AutoRecord_Set";
 
     // The status each procedure returns, by its number (docs/inspectie.md). A number outside
     // its table is a contract violation.
@@ -33,6 +34,9 @@ internal sealed partial class SqlAuthRepository : IInspectionRepository
 
     internal static readonly InspectionDbStatus[] ListStatuses =
         [InspectionDbStatus.Done, InspectionDbStatus.Unauthorized, InspectionDbStatus.InvalidInput];
+
+    internal static readonly InspectionDbStatus[] AutoRecordSetStatuses =
+        [InspectionDbStatus.Done, InspectionDbStatus.Unauthorized, InspectionDbStatus.InvalidInput, InspectionDbStatus.ProjectUnavailable];
 
     public Task<InspectionProjectListRecord> ListInspectionProjectsAsync(byte[] sessionToken, bool includeArchived, CancellationToken cancellationToken)
     {
@@ -61,6 +65,7 @@ internal sealed partial class SqlAuthRepository : IInspectionRepository
                 var roiY = reader.GetOrdinal("RoiY");
                 var roiWidth = reader.GetOrdinal("RoiWidth");
                 var roiHeight = reader.GetOrdinal("RoiHeight");
+                var autoRecord = reader.GetOrdinal("AutoRecordSeconds");
                 var version = reader.GetOrdinal("ChampionVersion");
                 var createdAt = reader.GetOrdinal("ChampionCreatedAt");
 
@@ -74,12 +79,30 @@ internal sealed partial class SqlAuthRepository : IInspectionRepository
                         reader.GetBoolean(isArchived),
                         ReadRoi(reader, roiX, roiY, roiWidth, roiHeight),
                         reader.IsDBNull(version) ? null : reader.GetInt32(version),
-                        reader.IsDBNull(createdAt) ? null : Utc(reader.GetDateTime(createdAt))));
+                        reader.IsDBNull(createdAt) ? null : Utc(reader.GetDateTime(createdAt)))
+                    {
+                        AutoRecordSeconds = reader.GetInt32(autoRecord),
+                    });
                 }
 
                 CheckInspectionProjects(projects, includeArchived);
                 return new InspectionProjectListRecord(status, projects);
             },
+            cancellationToken);
+    }
+
+    public Task<InspectionDbStatus> SetAutoRecordAsync(byte[] sessionToken, int projectId, int seconds, CancellationToken cancellationToken)
+    {
+        var tokenParameter = Token(sessionToken);
+        return RunReaderAsync(
+            AutoRecordSetProcedure,
+            p =>
+            {
+                p.Add(tokenParameter);
+                p.Add(Int("@ProjectId", projectId));
+                p.Add(Int("@Seconds", seconds));
+            },
+            static (reader, ct) => ReadInspectionStatusAsync(reader, AutoRecordSetStatuses, ct),
             cancellationToken);
     }
 
@@ -449,6 +472,11 @@ internal sealed partial class SqlAuthRepository : IInspectionRepository
             if (project.Roi is { } roi && !DatasetRules.IsValid(roi))
             {
                 throw new InvalidDataException("The region of interest is out of range.");
+            }
+
+            if (project.AutoRecordSeconds is < 0 or > InspectionDbRules.MaxAutoRecordSeconds)
+            {
+                throw new InvalidDataException("The automatic recording interval is out of range.");
             }
 
             if (project.ChampionVersion.HasValue != project.ChampionCreatedAtUtc.HasValue)

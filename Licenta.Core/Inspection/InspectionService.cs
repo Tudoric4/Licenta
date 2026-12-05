@@ -71,11 +71,43 @@ internal sealed class InspectionService : IInspectionService
             {
                 if (!row.IsArchived)
                 {
-                    projects.Add(new InspectionProject(row.ProjectId, row.StorageKey, row.Name, row.Roi, row.ChampionVersion, row.ChampionCreatedAtUtc));
+                    projects.Add(new InspectionProject(row.ProjectId, row.StorageKey, row.Name, row.Roi, row.ChampionVersion, row.ChampionCreatedAtUtc)
+                    {
+                        AutoRecordSeconds = row.AutoRecordSeconds,
+                    });
                 }
             }
 
             return new InspectionProjectListResult(InspectionStatus.Done, projects);
+        }
+        finally
+        {
+            SessionContext.Zero(current.Token);
+        }
+    }
+
+    public async Task<InspectionStatus> SetAutoRecordAsync(InspectionProject project, int seconds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        if (seconds is < 0 or > InspectionRules.MaxAutoRecordSeconds)
+        {
+            return InspectionStatus.InvalidInput;
+        }
+
+        if (CopyToken(nameof(SetAutoRecordAsync)) is not { } current)
+        {
+            return InspectionStatus.NotAuthorized;
+        }
+
+        try
+        {
+            var status = ToStatus(await _repository.SetAutoRecordAsync(current.Token, project.ProjectId, seconds, cancellationToken).ConfigureAwait(false));
+            if (status == InspectionStatus.NotAuthorized)
+            {
+                _logger.InspectionNotAuthorized(nameof(SetAutoRecordAsync), current.User.UserId);
+            }
+
+            return status;
         }
         finally
         {

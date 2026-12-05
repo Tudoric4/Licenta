@@ -22,9 +22,9 @@ este oprită de nicio limită de timp (dacă sesiunea se încheie, fereastra se 
 antrenarea continuă), iar un proiect nu poate fi antrenat din două ferestre deodată.
 Protocolul unui pas este în skill-ul `pas`, specificația în `docs/plan.md`.
 
-**Baza reală `LicentaDb` este la schema 6, iar aplicația cere acum schema 7.** Înainte de a
-porni aplicația, utilizatorul rulează `.\db\setup.ps1` (fără `-Reset`: aplică doar migrarea
-007, nu șterge nimic); sesiunea nu a atins `LicentaDb` la Pasul 7 (doar a citit versiunea).
+**Baza reală `LicentaDb` este la schema 6, iar aplicația cere acum schema 8.** Înainte de a
+porni aplicația, utilizatorul rulează `.\db\setup.ps1` (fără `-Reset`: aplică doar migrările
+007 și 008, nu șterge nimic); sesiunea nu a atins `LicentaDb` la Pasul 7 (doar a citit versiunea).
 Schema 6 a fost adusă pe 2026-12-05, la cererea utilizatorului, cu `.\db\setup.ps1` (migrările
 004, 005 și 006, fără ștergere), după o copie de siguranță (vezi „Baza reală”). Aplicația nu a fost pornită pe `LicentaDb` de
 sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
@@ -222,6 +222,63 @@ celei de-a doua copii („…dacă nu există una, aplicația rulează sub alt c
 
 De știut: la cameră refuzul antrenării se vede rar, pentru că părăsirea paginii Inspection
 oprește camera (hotărât la Pasul 7); o rulare pe folder continuă și refuză antrenarea.
+
+## A doua completare a Pasului 7 (2026-12-05): intervalul de înregistrare automată, păstrat pe proiect
+
+Cerut de utilizator („Vreau să fie păstrat pe proiect”), ca răspuns la întrebarea rămasă după
+prima completare. Până acum intervalul trăia doar în pagină și pornea de la 0 la fiecare
+autentificare.
+
+- **Migrarea `008_inspection_auto_record.sql`** (schema 8): coloana `Projects.AutoRecordSeconds`
+  (0–3600, implicit 0; proiectele existente primesc 0, adică exact ce făcea aplicația înainte),
+  `usp_Inspection_Projects_List` rescrisă cu coloana în plus, procedura nouă
+  `usp_Inspection_AutoRecord_Set` (stări: 1 fără sesiune, 2 valoare în afara limitelor, 3 proiect
+  inexistent sau arhivat). `SchemaInfo.ExpectedVersion` este 8.
+- **Cine îl poate schimba: orice utilizator activ, Admin sau Operator** (cel care inspectează).
+  Este singura coloană din `Projects` pe care o poate schimba un Operator, doar prin procedura
+  care verifică sesiunea și limitele. Nu atinge `UpdatedAt`, ștampila datasetului sau modelele.
+- **Pagina Inspection:** la alegerea unui proiect câmpul arată valoarea păstrată a proiectului;
+  la pornirea unei inspecții cu camera valoarea din câmp este scrisă întâi în bază (de fiecare
+  dată, ca inspecția să ruleze sigur cu valoarea proiectului; ultima pornire câștigă), apoi se
+  deschide sesiunea și rularea folosește exact valoarea scrisă. Dacă scrierea eșuează, inspecția
+  nu pornește și pagina arată motivul. O inspecție pe folder nu scrie nimic. O valoare tastată și
+  nescrisă rămâne în câmp cât proiectul rămâne ales, și după recitirea listei.
+- Textul de ajutor al câmpului spune acum că valoarea se păstrează pe proiect (en + ro).
+- `docs/inspectie.md` (secțiunea „Migrarea 008” și pagina), `docs/plan.md`, `db/README.md` și
+  harta sunt la zi.
+
+### Verificat (pe Windows, 2026-12-05)
+
+- Build al soluției: 0 erori, 0 avertismente. Niciun pachet nou; niciun pachet vulnerabil.
+- Teste C#, cu `LICENTA_TEST_SQL` (LocalDB) și `LICENTA_TEST_ML`, pe codul final: 3924 trecute,
+  3 sărite (legături simbolice), 0 picate (3927 în total; 3903 la prima completare). Testele noi
+  pe SQL Server real: fiecare stare a procedurii noi, ca Operator și ca Admin; ordinea
+  verificărilor; constrângerea tabelului; token-ul nu ajunge în planuri; procedura în cursa de
+  blocaje a inspecției; drumul 7 → 8 pe o bază cu date (și refuzul lui 008 înainte de 007);
+  serviciul aplicației, cu sesiunea unui login real, scrie ce citește următorul utilizator.
+- Testele Python nu au fost rulate: niciun fișier din `ml/` nu s-a schimbat.
+- Review independent (Opus, pe diff): migrarea, blocajele și autorizarea sunt în regulă. O
+  constatare reală, reparată: valoarea se scria doar când diferea de cea din listă, deci cu o
+  listă veche inspecția putea rula cu altă valoare decât cea din bază; acum se scrie la fiecare
+  pornire a camerei și rularea folosește valoarea scrisă. Adăugate și testele cerute (golirea
+  selecției de către pagină la recitirea listei, sesiune încheiată la scriere, Stop în timpul
+  scrierii, 008 refuzat înainte de 007).
+- **Reparat în trecere:** testul `Session_and_lease_tokens_used_by_the_training_procedures_…`
+  pica atunci când planul lui `usp_TrainingRuns_Heartbeat` fusese scos din memorie: reluarea
+  apelului (adăugată la prima completare) cerea parametri pe care trusa de test nu îi are pentru
+  Heartbeat. Reluarea își construiește acum singură parametrii. Ramura rulează doar când planul
+  lipsește, deci a fost văzută o singură dată; reparația nu a putut fi provocată la cerere.
+
+### Ce NU s-a verificat
+
+- **Pagina nu a fost pornită din nou după această schimbare** (o probă cere un Champion antrenat,
+  36 de minute pe placa video la proba precedentă). XAML-ul nu s-a schimbat în afară de textul de
+  ajutor; comportamentul paginii este acoperit de testele modelului de pagină, iar scrierea și
+  citirea de testele pe SQL Server. **De văzut de utilizator:** la sursa „cameră” se pune un
+  interval, Start, Stop; după ieșirea din cont și o nouă autentificare (sau cu alt cont), același
+  proiect arată intervalul pus, iar alt proiect arată propriul interval.
+- De știut: nu se ține minte cine a schimbat ultima dată intervalul; cu 1 secundă, cele 10 000
+  de inspecții păstrate pe proiect acoperă mai puțin de trei ore de cameră.
 
 ## Ce s-a făcut la Pasul 6
 
@@ -1590,6 +1647,7 @@ Toate sunt închise, cu o precizare la a cincea:
 | O inspecție în curs contează ca activitate: fereastra nu se blochează singură, calculatorul nu intră singur în repaus | O inspecție live rulează fără tastatură și mouse; blocarea manuală rămâne posibilă |
 | Inspecția se oprește când sesiunea utilizatorului se încheie | Fiecare inspecție se înregistrează pe contul care o face; fără sesiune nu se poate înregistra |
 | Operatorul vede toate proiectele nearhivate și tot istoricul, pe care îl poate și exporta (confirmat de utilizator pe 2026-12-05) | Inspecția este munca Operatorului; istoricul nu conține date ale conturilor în afară de nume |
+| Intervalul de înregistrare automată al camerei se păstrează pe proiect, în baza de date, și îl poate schimba orice utilizator activ (cerut de utilizator pe 2026-12-05; rolul este alegerea sesiunii) | Linia unui proiect are ritmul ei, același pentru toți cei care o inspectează; cel care inspectează este de obicei Operatorul |
 | Zona de interes nu mai poate fi schimbată după ce proiectul are un model (confirmat de utilizator pe 2026-12-05) | Modelul a învățat pe decupajul de la antrenare; alt decupaj la inspecție ar da rezultate fără legătură cu raportul |
 | Inspecția folosește doar modelul Champion; versiunea modelului este scrisă de bază, nu primită de la aplicație | Baza nu are încredere în client |
 | Într-o pagină, lucrul care nu trebuie pierdut când pagina este ocupată așteaptă cu `WhenIdleAsync` și pornește în același pas în care pagina a fost găsită liberă | Sub dispecerul WPF fiecare continuare rulează într-un pas separat; între două pași poate porni altceva |
@@ -1758,9 +1816,8 @@ Toate sunt închise, cu o precizare la a cincea:
 - **Rata de defecte ratate pe test** a depășit rata cerută în două din trei antrenări de probă
   (validarea nu poate garanta 1% cu puține poze cu defect). Se afișează un avertisment anume,
   sau se cere un minim de poze cu defect pentru o rată cerută?
-
-- **Intervalul de înregistrare automată** se alege la fiecare autentificare (pornește de la 0).
-  Se păstrează pe cont sau pe proiect (ar cere o migrare)?
+- **Intervalul de înregistrare automată îl poate schimba și un Operator** (hotărât de sesiune,
+  nu de utilizator). Rămâne așa, sau doar un Admin îl stabilește?
 
 ## Ce urmează: Pasul 8
 

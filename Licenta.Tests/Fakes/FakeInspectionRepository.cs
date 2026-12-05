@@ -4,7 +4,7 @@ using Licenta.Core.Dataset;
 namespace Licenta.Tests.Fakes;
 
 /// <summary>
-/// In-memory <see cref="IInspectionRepository"/> that answers like migration 007: the same
+/// In-memory <see cref="IInspectionRepository"/> that answers like migrations 007 and 008: the same
 /// statuses for the same cases (session, rules of the table, archived project, Champion, image
 /// key, retention, list filters and paging). Calls are recorded; any call can be made to throw,
 /// be held, or (for Add) be answered by a script.
@@ -95,9 +95,35 @@ internal sealed class FakeInspectionRepository : IInspectionRepository
                 .Where(p => includeArchived || !p.IsArchived)
                 .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(p => p.ProjectId)
-                .Select(p => new InspectionProjectRow(p.ProjectId, p.StorageKey, p.Name, p.IsArchived, p.Roi, p.Champion?.Version, p.Champion?.CreatedAtUtc))
+                .Select(p => new InspectionProjectRow(p.ProjectId, p.StorageKey, p.Name, p.IsArchived, p.Roi, p.Champion?.Version, p.Champion?.CreatedAtUtc)
+                {
+                    AutoRecordSeconds = p.AutoRecordSeconds,
+                })
                 .ToList();
             return new InspectionProjectListRecord(InspectionDbStatus.Done, rows);
+        }, cancellationToken);
+
+    public Task<InspectionDbStatus> SetAutoRecordAsync(byte[] sessionToken, int projectId, int seconds, CancellationToken cancellationToken) =>
+        Run(nameof(SetAutoRecordAsync), sessionToken, () =>
+        {
+            // The order of usp_Inspection_AutoRecord_Set: session, range, project.
+            if (User(sessionToken) is null)
+            {
+                return InspectionDbStatus.Unauthorized;
+            }
+
+            if (seconds is < 0 or > InspectionDbRules.MaxAutoRecordSeconds)
+            {
+                return InspectionDbStatus.InvalidInput;
+            }
+
+            if (!Projects.TryGetValue(projectId, out var project) || project.IsArchived)
+            {
+                return InspectionDbStatus.ProjectUnavailable;
+            }
+
+            project.AutoRecordSeconds = seconds;
+            return InspectionDbStatus.Done;
         }, cancellationToken);
 
     public Task<ChampionRecord> GetChampionAsync(byte[] sessionToken, int projectId, CancellationToken cancellationToken) =>
@@ -293,6 +319,8 @@ internal sealed class FakeInspectionProject(int projectId, Guid storageKey, stri
     public bool IsArchived { get; set; }
 
     public RegionOfInterest? Roi { get; set; }
+
+    public int AutoRecordSeconds { get; set; }
 
     /// <summary>Changing it makes Adds with the previous model key answer NotChampion.</summary>
     public ChampionModelRecord? Champion { get; set; }
