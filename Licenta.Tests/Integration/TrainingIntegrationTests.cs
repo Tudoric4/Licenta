@@ -9,9 +9,10 @@ using Microsoft.Extensions.Options;
 namespace Licenta.Tests.Integration;
 
 /// <summary>
-/// Migration 005 (docs/antrenare.md, "Baza de date"): training runs, the training gate enforced
-/// by the database, stored models, their versions, states and pruning, through
-/// <see cref="ITrainingRepository"/> and directly as the low-privilege login.
+/// Migrations 005 and 006 (docs/antrenare.md, "Baza de date"): training runs, the training gate
+/// enforced by the database, the lease that allows one training per project at a time, stored
+/// models, their versions, states and pruning, through <see cref="ITrainingRepository"/> and
+/// directly as the low-privilege login.
 /// </summary>
 [Collection(SqlServerTests.Name)]
 public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
@@ -47,7 +48,8 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
 
         var stamp = await Kit.StampAsync(token, id);
         var key = Guid.NewGuid();
-        var started = await Repo.StartTrainingRunAsync(token, new NewTrainingRun(id, stamp, key, 1234, 15), new byte[32], None);
+        var lease = TrainingTestKit.NewLease();
+        var started = await Repo.StartTrainingRunAsync(token, new NewTrainingRun(id, stamp, key, 1234, 15), lease, None);
 
         Assert.Equal(DatasetDbStatus.Done, started.Status);
         Assert.True(started.TrainingRunId > 0);
@@ -68,12 +70,17 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Null(run.ErrorCode);
         Assert.Null(run.ModelId);
         Assert.Null(run.ModelVersion);
+        Assert.True(run.IsLive);
 
         // The stored row: the stamp of the state, the evaluation that opened the gate, the key.
         var stored = await Kit.RunAsAdminAsync(started.TrainingRunId!.Value);
         Assert.Equal(stamp, (byte[])stored["DatasetStamp"]!);
         Assert.Equal(evaluationId, stored["EvaluationId"]);
         Assert.Equal(key, stored["ModelKey"]);
+
+        // The lease: only the SHA-256 of the token is stored, and it starts at the start.
+        Assert.Equal(SHA256.HashData(lease), (byte[])stored["LeaseHash"]!);
+        Assert.Equal(stored["StartedAt"], stored["HeartbeatAt"]);
     }
 
     [SqlFact]
@@ -115,10 +122,11 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         // older green evaluation of the same state exists: only the newest one counts.
         await Kit.EvaluateAsync(token, id, EvaluationDbVerdict.Green);
         await Kit.StartAsync(token, id);
+        // (The run started above is live: the closed gate is reported, 5, before the live run, 7.)
         await Kit.EvaluateAsync(token, id, EvaluationDbVerdict.Red);
         await Kit.AssertGateClosedAsync(token, id);
         await Kit.EvaluateAsync(token, id, EvaluationDbVerdict.Yellow);
-        await Kit.StartAsync(token, id);
+        await Kit.SupersedeAsync(token, id);
     }
 
     [SqlFact]
@@ -151,11 +159,11 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
             Assert.NotEqual(stamp, await Kit.StampAsync(token, id));
 
             var before = await Kit.SnapshotAsync();
-            var refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None);
+            var refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None);
             Assert.True(refused.Status == DatasetDbStatus.Conflict, $"{name}: {refused.Status} with the old stamp");
 
             // The current stamp is not enough either: the evaluation is outdated.
-            refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, await Kit.StampAsync(token, id)), new byte[32], None);
+            refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, await Kit.StampAsync(token, id)), TrainingTestKit.NewLease(), None);
             Assert.True(refused.Status == DatasetDbStatus.Conflict, $"{name}: {refused.Status} with the current stamp");
             Assert.Null(refused.TrainingRunId);
             Assert.Empty(refused.AbandonedModelKeys);
@@ -182,7 +190,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var before = await Kit.SnapshotAsync();
         foreach (var stamp in new[] { stale, await Kit.StampAsync(token, other), RandomNumberGenerator.GetBytes(32), new byte[32] })
         {
-            Assert.Equal(DatasetDbStatus.Conflict, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None)).Status);
+            Assert.Equal(DatasetDbStatus.Conflict, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
         }
 
         Assert.Equal(before, await Kit.SnapshotAsync());
@@ -198,20 +206,34 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var invalid = TrainingTestKit.Run(id, stamp) with { Seed = -1 };
 
         // 4: a project that does not exist (2 first when the input is invalid too).
-        Assert.Equal(DatasetDbStatus.NotFound, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(int.MaxValue, stamp), new byte[32], None)).Status);
-        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid with { ProjectId = int.MaxValue }, new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.NotFound, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(int.MaxValue, stamp), TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid with { ProjectId = int.MaxValue }, TrainingTestKit.NewLease(), None)).Status);
 
         // 6 before 5: archived, with an open gate and with a stale stamp alike.
         Assert.Equal(DatasetDbStatus.Done, await Dataset.SetProjectArchivedAsync(token, id, true, None));
         var before = await Kit.SnapshotAsync();
-        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None)).Status);
-        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, RandomNumberGenerator.GetBytes(32)), new byte[32], None)).Status);
-        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid, new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, RandomNumberGenerator.GetBytes(32)), TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid, TrainingTestKit.NewLease(), None)).Status);
         Assert.Equal(before, await Kit.SnapshotAsync());
 
         // Unarchived, it starts.
         Assert.Equal(DatasetDbStatus.Done, await Dataset.SetProjectArchivedAsync(token, id, false, None));
-        Assert.Equal(DatasetDbStatus.Done, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
+
+        // 7 comes last. With that run live: invalid input is still 2, a key already used 2, a
+        // stamp that is not the current one 5, and only a start that would otherwise succeed is 7.
+        before = await Kit.SnapshotAsync();
+        var usedKey = (Guid)(await Kit.RunAsAdminAsync((await Repo.ListTrainingRunsAsync(token, id, None)).Runs[0].TrainingRunId))["ModelKey"]!;
+        Assert.Equal(DatasetDbStatus.InUse, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, invalid, TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp, usedKey), TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, RandomNumberGenerator.GetBytes(32)), TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // 6 before 7 as well: archived with a live run.
+        Assert.Equal(DatasetDbStatus.Done, await Dataset.SetProjectArchivedAsync(token, id, true, None));
+        Assert.Equal(DatasetDbStatus.Archived, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
     }
 
     [SqlFact]
@@ -222,10 +244,12 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var other = (await Kit.OpenProjectAsync(token)).ProjectId;
         var stamp = await Kit.StampAsync(token, id);
 
-        // A key already used: by a running run, by a run that produced a model, in another project.
+        // A key already used: by an abandoned run, by a run that produced a model, in another project.
         var running = await Kit.StartAsync(token, other);
         var usedByRunning = (await Kit.RunAsAdminAsync(running.TrainingRunId!.Value))["ModelKey"] as Guid?;
+        await Kit.AgeRunningLeaseAsync(other);
         var (trained, _) = await Kit.TrainAsync(token, other);
+        Assert.Equal("abandoned", await Kit.RunStateAsync(running.TrainingRunId!.Value));
         var usedByModel = (await Kit.RunAsAdminAsync(trained.TrainingRunId!.Value))["ModelKey"] as Guid?;
 
         var good = TrainingTestKit.Run(id, stamp);
@@ -246,7 +270,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var failures = new List<string>();
         foreach (var c in cases)
         {
-            var result = await Repo.StartTrainingRunAsync(token, c.Run, new byte[32], None);
+            var result = await Repo.StartTrainingRunAsync(token, c.Run, TrainingTestKit.NewLease(), None);
             if (result != new StartTrainingRecord(DatasetDbStatus.InvalidInput, null, null, null, result.AbandonedModelKeys) || result.AbandonedModelKeys.Count != 0)
             {
                 failures.Add($"{c.Label}: {result.Status}");
@@ -260,6 +284,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
             new StartArgs(token, id, stamp) with { ModelKey = null },
             new StartArgs(token, id, stamp) with { Seed = null },
             new StartArgs(token, id, stamp) with { MaxMissRatePermille = null },
+            new StartArgs(token, id, stamp) with { LeaseToken = null },
         };
         for (var i = 0; i < nulls.Length; i++)
         {
@@ -273,10 +298,17 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         Assert.True(failures.Count == 0, string.Join("\n", failures));
         Assert.Equal(before, await Kit.SnapshotAsync());
 
-        // The limits are accepted.
+        // A lease token that is missing or not 32 bytes never reaches the database.
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Repo.StartTrainingRunAsync(token, good, null!, None));
+        await Assert.ThrowsAsync<ArgumentException>(() => Repo.StartTrainingRunAsync(token, good, new byte[31], None));
+        await Assert.ThrowsAsync<ArgumentException>(() => Repo.StartTrainingRunAsync(token, good, new byte[33], None));
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // The limits are accepted (the second start, over the first run once its lease is stale).
         foreach (var run in new[] { good with { Seed = 0, MaxMissRatePermille = 0 }, good with { Seed = int.MaxValue, MaxMissRatePermille = 200 } })
         {
-            var started = await Repo.StartTrainingRunAsync(token, run with { ModelKey = Guid.NewGuid() }, new byte[32], None);
+            await Kit.AgeRunningLeaseAsync(id);
+            var started = await Repo.StartTrainingRunAsync(token, run with { ModelKey = Guid.NewGuid() }, TrainingTestKit.NewLease(), None);
             Assert.Equal(DatasetDbStatus.Done, started.Status);
         }
 
@@ -284,48 +316,326 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal([(int.MaxValue, 200), (0, 0)], runs.Select(r => (r.Seed, r.MaxMissRatePermille)));
     }
 
-    // ----- Abandoned runs -----
+    // ----- The lease: one training per project at a time (migration 006) -----
 
     [SqlFact]
-    public async Task A_second_start_abandons_the_running_run_which_can_then_neither_finish_nor_complete()
+    public async Task A_second_start_while_the_first_run_is_live_is_refused_and_writes_nothing()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await Kit.StampAsync(token, id);
+
+        var first = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None);
+        Assert.Equal(DatasetDbStatus.Done, first.Status);
+        Assert.Empty(first.AbandonedModelKeys);
+        var firstId = first.TrainingRunId!.Value;
+
+        // The same session and another Admin session are refused alike: no new row, no key.
+        var before = await Kit.SnapshotAsync();
+        var refused = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None);
+        Assert.Equal(new StartTrainingRecord(DatasetDbStatus.InUse, null, null, null, refused.AbandonedModelKeys), refused);
+        Assert.Empty(refused.AbandonedModelKeys);
+        var otherSession = await Kit.Dataset.AdminTokenAsync();
+        Assert.Equal(DatasetDbStatus.InUse, (await Repo.StartTrainingRunAsync(otherSession, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
+
+        // The direct call: one result set, the status row with NULLs, no list of keys.
+        var sets = await fixture.Database.CallAsAppAllAsync("app.usp_TrainingRuns_Start", new StartArgs(token, id, stamp).ToParameters());
+        var row = Assert.Single(Assert.Single(sets));
+        Assert.Equal((byte)7, row["Status"]);
+        Assert.Equal(7, row.Count);
+        Assert.All(row.Where(c => c.Key != "Status"), c => Assert.Null(c.Value));
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // Another project is not in use because this one is.
+        var other = (await Kit.OpenProjectAsync(token)).ProjectId;
+        await Kit.StartAsync(token, other);
+
+        // The first run is untouched: still running, alone, live, and it can still be completed.
+        var run = Assert.Single((await Repo.ListTrainingRunsAsync(token, id, None)).Runs);
+        Assert.Equal((firstId, TrainingRunDbState.Running, true), (run.TrainingRunId, run.State, run.IsLive));
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(firstId, first.Counts!), None)).Status);
+
+        // Closed, it no longer stands in the way, and a start after it abandons nothing.
+        Assert.Empty((await Kit.StartAsync(token, id)).AbandonedModelKeys);
+    }
+
+    [SqlFact]
+    public async Task A_start_over_a_stale_lease_abandons_the_run_which_can_then_neither_heartbeat_finish_nor_complete()
     {
         var token = await Kit.Dataset.AdminTokenAsync();
         var id = (await Kit.OpenProjectAsync(token)).ProjectId;
         var stamp = await Kit.StampAsync(token, id);
 
         var firstKey = Guid.NewGuid();
-        var first = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp, firstKey), new byte[32], None);
+        var firstLease = TrainingTestKit.NewLease();
+        var first = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp, firstKey), firstLease, None);
         Assert.Equal(DatasetDbStatus.Done, first.Status);
-        Assert.Empty(first.AbandonedModelKeys);
+        var firstId = first.TrainingRunId!.Value;
 
-        var second = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), new byte[32], None);
+        // Its application stops renewing the lease: the run is still recorded as running, but it is not live.
+        Assert.Equal(DatasetDbStatus.InUse, (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
+        await Kit.AgeLeaseAsync(firstId);
+        var stale = Assert.Single((await Repo.ListTrainingRunsAsync(token, id, None)).Runs);
+        Assert.Equal((TrainingRunDbState.Running, false), (stale.State, stale.IsLive));
+
+        // The start goes through, closes it as abandoned and returns its key.
+        var secondLease = TrainingTestKit.NewLease();
+        var second = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), secondLease, None);
         Assert.Equal(DatasetDbStatus.Done, second.Status);
         Assert.Equal([firstKey], second.AbandonedModelKeys);
 
         var runs = (await Repo.ListTrainingRunsAsync(token, id, None)).Runs;
-        Assert.Equal([second.TrainingRunId!.Value, first.TrainingRunId!.Value], runs.Select(r => r.TrainingRunId));
+        Assert.Equal([second.TrainingRunId!.Value, firstId], runs.Select(r => r.TrainingRunId));
         Assert.Equal([TrainingRunDbState.Running, TrainingRunDbState.Abandoned], runs.Select(r => r.State));
+        Assert.Equal([true, false], runs.Select(r => r.IsLive));
         Assert.NotNull(runs[1].FinishedAtUtc);
         Assert.Null(runs[1].DurationMs);
 
-        // The abandoned run cannot be finished or completed, and nothing is written by trying.
-        var firstId = first.TrainingRunId!.Value;
+        // The abandoned run cannot renew its lease, be finished or be completed, and nothing is
+        // written by trying.
         var before = await Kit.SnapshotAsync();
+        Assert.Equal(DatasetDbStatus.Conflict, await Repo.HeartbeatTrainingRunAsync(firstId, firstLease, None));
         Assert.Equal(DatasetDbStatus.Conflict, await Repo.FinishTrainingRunAsync(token, firstId, TrainingRunDbState.Failed, "out_of_memory", 10, None));
         Assert.Equal(DatasetDbStatus.Conflict, await Repo.FinishTrainingRunAsync(token, firstId, TrainingRunDbState.Cancelled, null, 10, None));
         Assert.Equal(new CompleteTrainingRecord(DatasetDbStatus.Conflict, null, null, null, []), await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(firstId, first.Counts!), None));
         Assert.Equal(before, await Kit.SnapshotAsync());
 
-        // The running one can; a start after that abandons nothing.
+        // The running one can do all of it; a start after that abandons nothing.
+        Assert.Equal(DatasetDbStatus.Done, await Repo.HeartbeatTrainingRunAsync(second.TrainingRunId!.Value, secondLease, None));
         Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, second.TrainingRunId!.Value, TrainingRunDbState.Cancelled, null, 500, None));
         Assert.Empty((await Kit.StartAsync(token, id)).AbandonedModelKeys);
 
-        // Another project's running run is not touched.
+        // A start abandons the stale run of its own project only. Another project's run, stale
+        // as well, stays running, and can still be completed: closing a run needs a session,
+        // not a fresh lease.
         var other = (await Kit.OpenProjectAsync(token)).ProjectId;
         var otherRun = await Kit.StartAsync(token, other);
-        Assert.Single((await Kit.StartAsync(token, id)).AbandonedModelKeys);
-        Assert.Equal(TrainingRunDbState.Running, Assert.Single((await Repo.ListTrainingRunsAsync(token, other, None)).Runs).State);
+        await Kit.AgeRunningLeaseAsync(other);
+        Assert.Single((await Kit.SupersedeAsync(token, id)).AbandonedModelKeys);
+        var otherListed = Assert.Single((await Repo.ListTrainingRunsAsync(token, other, None)).Runs);
+        Assert.Equal((TrainingRunDbState.Running, false), (otherListed.State, otherListed.IsLive));
         Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(otherRun.TrainingRunId!.Value, otherRun.Counts!), None)).Status);
+    }
+
+    [SqlFact]
+    public async Task A_heartbeat_makes_an_aged_run_live_again_and_the_lease_time_is_one_minute()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await Kit.StampAsync(token, id);
+        var lease = TrainingTestKit.NewLease();
+        var runId = (await Kit.StartAsync(token, id, lease)).TrainingRunId!.Value;
+
+        async Task<bool> IsLiveAsync() => Assert.Single((await Repo.ListTrainingRunsAsync(token, id, None)).Runs, r => r.TrainingRunId == runId).IsLive;
+        async Task<DatasetDbStatus> StartStatusAsync() => (await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status;
+
+        // 45 seconds without a renewal: still live. 75 seconds: stale. (The lease time is 60.)
+        await Kit.AgeLeaseAsync(runId, 45);
+        Assert.True(await IsLiveAsync());
+        Assert.Equal(DatasetDbStatus.InUse, await StartStatusAsync());
+        await Kit.AgeLeaseAsync(runId, 75);
+        Assert.False(await IsLiveAsync());
+
+        // One renewal: live again, and a start is refused again. Only HeartbeatAt changed.
+        var aged = await Kit.RunAsAdminAsync(runId);
+        Assert.Equal(DatasetDbStatus.Done, await Repo.HeartbeatTrainingRunAsync(runId, lease, None));
+        var renewed = await Kit.RunAsAdminAsync(runId);
+        Assert.True((DateTime)renewed["HeartbeatAt"]! > ((DateTime)aged["HeartbeatAt"]!).AddSeconds(60));
+        Assert.Equal(
+            aged.Where(c => c.Key != "HeartbeatAt").Select(c => (c.Key, Text(c.Value))),
+            renewed.Where(c => c.Key != "HeartbeatAt").Select(c => (c.Key, Text(c.Value))));
+        Assert.True(await IsLiveAsync());
+        var before = await Kit.SnapshotAsync();
+        Assert.Equal(DatasetDbStatus.InUse, await StartStatusAsync());
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // Without renewals it goes stale again; then the start goes through and the old lease is over.
+        await Kit.AgeLeaseAsync(runId);
+        Assert.Equal(DatasetDbStatus.Done, await StartStatusAsync());
+        Assert.Equal("abandoned", await Kit.RunStateAsync(runId));
+        Assert.Equal(DatasetDbStatus.Conflict, await Repo.HeartbeatTrainingRunAsync(runId, lease, None));
+
+        // The start uses the same limit as the list: 75 seconds without a renewal, and the run is
+        // abandoned (45 seconds, above: refused).
+        var edge = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var edgeStamp = await Kit.StampAsync(token, edge);
+        var edgeRun = (await Kit.StartAsync(token, edge)).TrainingRunId!.Value;
+        await Kit.AgeLeaseAsync(edgeRun, 75);
+        var overEdge = await Repo.StartTrainingRunAsync(token, TrainingTestKit.Run(edge, edgeStamp), TrainingTestKit.NewLease(), None);
+        Assert.Equal(DatasetDbStatus.Done, overEdge.Status);
+        Assert.Single(overEdge.AbandonedModelKeys);
+        Assert.Equal("abandoned", await Kit.RunStateAsync(edgeRun));
+
+        static string? Text(object? value) => value is byte[] bytes ? Convert.ToHexString(bytes) : value?.ToString();
+    }
+
+    [SqlFact]
+    public async Task Heartbeat_renews_only_a_running_run_and_only_with_its_own_lease_token()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var other = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var lease = TrainingTestKit.NewLease();
+        var otherLease = TrainingTestKit.NewLease();
+        var runId = (await Kit.StartAsync(token, id, lease)).TrainingRunId!.Value;
+        var otherRunId = (await Kit.StartAsync(token, other, otherLease)).TrainingRunId!.Value;
+
+        // Half a minute old, so that a renewal that should not have happened would be seen.
+        await Kit.AgeLeaseAsync(runId, 30);
+        await Kit.AgeLeaseAsync(otherRunId, 30);
+
+        var wrong = new (string Label, long RunId, byte[] Lease)[]
+        {
+            ("a random token", runId, TrainingTestKit.NewLease()),
+            ("the token of another run", runId, otherLease),
+            ("this token for another run", otherRunId, lease),
+            ("the stored hash instead of the token", runId, SHA256.HashData(lease)),
+            ("the session token", runId, token),
+            ("an all-zero token", runId, new byte[32]),
+            ("the token with one bit changed", runId, [(byte)(lease[0] ^ 1), .. lease[1..]]),
+            ("an unknown run", long.MaxValue, lease),
+            ("run zero", 0, lease),
+            ("a negative run", -1, lease),
+        };
+
+        var before = await Kit.SnapshotAsync();
+        var failures = new List<string>();
+        foreach (var (label, wrongRunId, wrongLease) in wrong)
+        {
+            var status = await Repo.HeartbeatTrainingRunAsync(wrongRunId, wrongLease, None);
+            if (status != DatasetDbStatus.Conflict)
+            {
+                failures.Add($"{label}: {status}");
+            }
+        }
+
+        // NULLs: only from a direct call.
+        foreach (var (label, parameters) in new[]
+        {
+            ("null run", TrainingTestKit.HeartbeatArgs(null, lease)),
+            ("null token", TrainingTestKit.HeartbeatArgs(runId, null)),
+            ("both null", TrainingTestKit.HeartbeatArgs(null, null)),
+        })
+        {
+            var status = await Kit.Dataset.StatusAsync(TrainingTestKit.Heartbeat, parameters);
+            if (status != 2)
+            {
+                failures.Add($"{label}: {status}");
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+
+        // Nothing was written: the snapshot includes HeartbeatAt of every run.
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // A token that is missing or not 32 bytes never reaches the database.
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Repo.HeartbeatTrainingRunAsync(runId, null!, None));
+        await Assert.ThrowsAsync<ArgumentException>(() => Repo.HeartbeatTrainingRunAsync(runId, lease[..31], None));
+        await Assert.ThrowsAsync<ArgumentException>(() => Repo.HeartbeatTrainingRunAsync(runId, [.. lease, 0], None));
+
+        // The right pair renews, that run only. The direct call answers with one Status row.
+        var otherBeat = await Kit.HeartbeatAtAsync(otherRunId);
+        var beat = await Kit.HeartbeatAtAsync(runId);
+        Assert.Equal(DatasetDbStatus.Done, await Repo.HeartbeatTrainingRunAsync(runId, lease, None));
+        Assert.True(await Kit.HeartbeatAtAsync(runId) > beat!.Value.AddSeconds(20));
+        Assert.Equal(otherBeat, await Kit.HeartbeatAtAsync(otherRunId));
+        var sets = await fixture.Database.CallAsAppAllAsync(TrainingTestKit.Heartbeat, TrainingTestKit.HeartbeatArgs(runId, lease));
+        var row = Assert.Single(Assert.Single(sets));
+        Assert.Equal(new KeyValuePair<string, object?>("Status", (byte)0), Assert.Single(row));
+
+        // A closed run is refused, however it was closed: failed, cancelled, completed, abandoned.
+        Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, runId, TrainingRunDbState.Failed, "out_of_memory", 10, None));
+        var cancelledLease = TrainingTestKit.NewLease();
+        var cancelled = (await Kit.StartAsync(token, id, cancelledLease)).TrainingRunId!.Value;
+        Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, cancelled, TrainingRunDbState.Cancelled, null, 10, None));
+        var completedLease = TrainingTestKit.NewLease();
+        var completed = await Kit.StartAsync(token, id, completedLease);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(completed.TrainingRunId!.Value, completed.Counts!), None)).Status);
+        await Kit.SupersedeAsync(token, other);
+
+        before = await Kit.SnapshotAsync();
+        var closed = new (string Label, long RunId, byte[] Lease)[]
+        {
+            ("failed", runId, lease),
+            ("cancelled", cancelled, cancelledLease),
+            ("completed", completed.TrainingRunId!.Value, completedLease),
+            ("abandoned", otherRunId, otherLease),
+        };
+        foreach (var (label, closedRunId, closedLease) in closed)
+        {
+            var status = await Repo.HeartbeatTrainingRunAsync(closedRunId, closedLease, None);
+            Assert.True(status == DatasetDbStatus.Conflict, $"{label}: {status}");
+        }
+
+        Assert.Equal(before, await Kit.SnapshotAsync());
+    }
+
+    [SqlFact]
+    public async Task Heartbeat_needs_no_session_and_outlives_the_session_that_started_the_run()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await Kit.StampAsync(token, id);
+        var lease = TrainingTestKit.NewLease();
+        var started = await Kit.StartAsync(token, id, lease);
+        var runId = started.TrainingRunId!.Value;
+
+        // The session the run was started in ends.
+        await fixture.Database.CallAsAppAsync("app.usp_Auth_Logout", DatasetTestKit.Token(token));
+        Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.ListTrainingRunsAsync(token, id, None)).Status);
+
+        // The lease is renewed all the same: the call carries no session at all.
+        await Kit.AgeLeaseAsync(runId, 30);
+        var beat = await Kit.HeartbeatAtAsync(runId);
+        Assert.Equal(DatasetDbStatus.Done, await Repo.HeartbeatTrainingRunAsync(runId, lease, None));
+        Assert.True(await Kit.HeartbeatAtAsync(runId) > beat!.Value.AddSeconds(20));
+
+        // And it keeps the project for its run: another session cannot start over it.
+        var newSession = await Kit.Dataset.AdminTokenAsync();
+        Assert.Equal(DatasetDbStatus.InUse, (await Repo.StartTrainingRunAsync(newSession, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), None)).Status);
+
+        // Closing the run does need a session: the ended one is refused, a new one completes it.
+        Assert.Equal(DatasetDbStatus.Unauthorized, await Repo.FinishTrainingRunAsync(token, runId, TrainingRunDbState.Cancelled, null, 1, None));
+        Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(runId, started.Counts!), None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(newSession, TrainingTestKit.Completed(runId, started.Counts!), None)).Status);
+    }
+
+    [SqlFact]
+    public async Task Run_list_says_which_run_is_live()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var lease = TrainingTestKit.NewLease();
+        var runId = (await Kit.StartAsync(token, id, lease)).TrainingRunId!.Value;
+
+        async Task<(TrainingRunDbState State, bool IsLive)[]> ListedAsync() =>
+            (await Repo.ListTrainingRunsAsync(token, id, None)).Runs.Select(r => (r.State, r.IsLive)).ToArray();
+
+        // Just started: live. Lease not renewed for five minutes: running, not live. Renewed: live.
+        Assert.Equal([(TrainingRunDbState.Running, true)], await ListedAsync());
+        await Kit.AgeLeaseAsync(runId);
+        Assert.Equal([(TrainingRunDbState.Running, false)], await ListedAsync());
+        Assert.Equal(DatasetDbStatus.Done, await Repo.HeartbeatTrainingRunAsync(runId, lease, None));
+        Assert.Equal([(TrainingRunDbState.Running, true)], await ListedAsync());
+
+        // A run recorded before leases existed (no lease at all): running, not live, not renewable.
+        await Kit.Dataset.ExecuteAsAdminAsync("UPDATE dbo.TrainingRuns SET LeaseHash = NULL, HeartbeatAt = NULL WHERE TrainingRunId = @Id;", DatasetTestKit.BigInt("@Id", runId));
+        Assert.Equal([(TrainingRunDbState.Running, false)], await ListedAsync());
+        Assert.Equal(DatasetDbStatus.Conflict, await Repo.HeartbeatTrainingRunAsync(runId, lease, None));
+
+        // A closed run is never live, although its lease was renewed a moment ago.
+        var second = await Kit.StartAsync(token, id);
+        Assert.Equal([(TrainingRunDbState.Running, true), (TrainingRunDbState.Abandoned, false)], await ListedAsync());
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(second.TrainingRunId!.Value, second.Counts!), None)).Status);
+        var third = (await Kit.StartAsync(token, id)).TrainingRunId!.Value;
+        Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, third, TrainingRunDbState.Failed, "out_of_memory", 1, None));
+        Assert.Equal(
+            [(TrainingRunDbState.Failed, false), (TrainingRunDbState.Succeeded, false), (TrainingRunDbState.Abandoned, false)],
+            await ListedAsync());
+        Assert.Equal(2, await Kit.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM dbo.TrainingRuns WHERE ProjectId = @ProjectId AND State <> 'running' AND HeartbeatAt > DATEADD(second, -60, SYSUTCDATETIME());",
+            DatasetTestKit.Int("@ProjectId", id)));
     }
 
     // ----- Finish -----
@@ -792,17 +1102,18 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         // The first run produces the champion: it is kept whatever its age.
         var (championRun, champion) = await Kit.TrainAsync(token, id);
 
+        // Each start finds the run before it with a stale lease and closes it as abandoned.
         var started = new List<long>();
         for (var i = 0; i < 55; i++)
         {
-            started.Add((await Kit.StartAsync(token, id)).TrainingRunId!.Value);
+            started.Add((await Kit.SupersedeAsync(token, id)).TrainingRunId!.Value);
             Assert.Equal(Math.Min(i + 2, 50) + (i + 2 > 50 ? 1 : 0), await Kit.CountRunsAsync(id));
         }
 
         var runs = (await Repo.ListTrainingRunsAsync(token, id, None)).Runs;
         Assert.Equal(started.Skip(5).Reverse(), runs.Select(r => r.TrainingRunId));
-        Assert.Equal(TrainingRunDbState.Running, runs[0].State);
-        Assert.All(runs.Skip(1), r => Assert.Equal(TrainingRunDbState.Abandoned, r.State));
+        Assert.Equal((TrainingRunDbState.Running, true), (runs[0].State, runs[0].IsLive));
+        Assert.All(runs.Skip(1), r => Assert.Equal((TrainingRunDbState.Abandoned, false), (r.State, r.IsLive)));
 
         // The champion's run is still stored (beyond the listed 50), the model still has it.
         Assert.Equal("succeeded", (await Kit.RunAsAdminAsync(championRun.TrainingRunId!.Value))["State"]);
@@ -907,29 +1218,114 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(DatasetDbStatus.Done, await kit.Dataset.Repository.SetProjectArchivedAsync(token, archived, true, CancellationToken.None));
 
         Assert.Equal(4, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+
+        // 006 needs 005: on a version 4 database it is refused, and changes nothing.
+        var early = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(6));
+        Assert.Contains("requires migration 005", early.Message, StringComparison.Ordinal);
+        Assert.Equal(4, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+
         await database.ApplyMigrationAsync(5);
         Assert.Equal(5, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
 
-        // The old data is intact, the evaluation saved under 4 opens the gate under 5.
+        // The old data is intact, the evaluation saved under 4 opens the gate under 5. Start and
+        // List are called directly, in the shape they have at version 5: 006 changes both.
         var evaluation = Assert.Single((await kit.Evaluation.Repository.ListEvaluationsAsync(token, project.ProjectId, CancellationToken.None)).Evaluations);
         Assert.Equal((evaluationId, true), (evaluation.EvaluationId, evaluation.IsCurrent));
-        var started = await kit.StartAsync(token, project.ProjectId);
-        Assert.Equal((EvaluationDbVerdict.Yellow, TrainingTestKit.TrainableCounts), (started.EvaluationVerdict, started.Counts));
-        var completed = await kit.Repository.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(started.TrainingRunId!.Value, started.Counts!), CancellationToken.None);
+        var stamp = await kit.StampAsync(token, project.ProjectId);
+        var started = await database.CallAsAppAsync("app.usp_TrainingRuns_Start", new StartArgs(token, project.ProjectId, stamp).ToVersion5Parameters());
+        Assert.NotNull(started);
+        Assert.Equal(
+            ((byte)0, "yellow", 10, 6, 1, 1),
+            ((byte)started["Status"]!, (string)started["EvaluationVerdict"]!, (int)started["TrainOkCount"]!, (int)started["TrainDefectCount"]!, (int)started["TestOkCount"]!, (int)started["TestDefectCount"]!));
+        var completed = await kit.Repository.CompleteTrainingRunAsync(token, TrainingTestKit.Completed((long)started["TrainingRunId"]!, TrainingTestKit.TrainableCounts), CancellationToken.None);
         Assert.Equal((DatasetDbStatus.Done, 1, ModelDbState.Champion), (completed.Status, completed.Version, completed.State));
-        Assert.Equal(2, Assert.Single((await kit.Repository.ListTrainingRunsAsync(token, project.ProjectId, CancellationToken.None)).Runs).EvaluationWarningCount);
-        Assert.Equal(DatasetDbStatus.Archived, (await kit.Repository.StartTrainingRunAsync(token, TrainingTestKit.Run(archived, await kit.StampAsync(token, archived)), new byte[32], CancellationToken.None)).Status);
+        var listed = await database.CallAsAppAllAsync("app.usp_TrainingRuns_List", DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", project.ProjectId));
+        Assert.Equal(2, (int)Assert.Single(listed[1])["EvaluationWarningCount"]!);
+        Assert.Equal((byte)6, await kit.Dataset.StatusAsync("app.usp_TrainingRuns_Start", new StartArgs(token, archived, await kit.StampAsync(token, archived)).ToVersion5Parameters()));
 
-        // The application reports the database as ready.
+        // This build is written against 006: it reports a version 5 database as not up to date.
         using (var app = database.CreateApp())
         {
-            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 5), await app.AppState.GetDatabaseStateAsync());
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 5), await app.AppState.GetDatabaseStateAsync());
         }
 
         // Applying it again is refused, and changes nothing.
         var ex = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(5));
         Assert.Contains("already been applied", ex.Message, StringComparison.Ordinal);
         Assert.Equal(5, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+    }
+
+    /// <summary>
+    /// A database at schema 5 that holds a model and a run left running, both recorded by the
+    /// procedures of 005 (no lease), is brought to 6 by applying migration 006 alone. The old
+    /// running run has no lease, so it is not live: the next start abandons it, as 005 would.
+    /// </summary>
+    [SqlFact]
+    public async Task Migration_006_upgrades_a_version_5_database_that_holds_a_running_run()
+    {
+        const string start = "app.usp_TrainingRuns_Start";
+        await using var database = await SqlTestDatabase.CreateAsync(workFactor: 10, upToMigration: 5);
+        using (var setup = database.CreateApp())
+        {
+            Assert.Equal(CreateUserStatus.Created, await setup.Auth.CreateFirstAdminAsync("Upg6.Admin", "upgrade six admin pass 1"));
+        }
+
+        var kit = new TrainingTestKit(database);
+        var repo = kit.Repository;
+        var token = await kit.Dataset.TokenAsync("Upg6.Admin", "upgrade six admin pass 1");
+        var id = (await kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await kit.StampAsync(token, id);
+
+        // Under 005: a completed run with its model, then a run that is left running.
+        var trained = await database.CallAsAppAsync(start, new StartArgs(token, id, stamp).ToVersion5Parameters());
+        var trainedRunId = (long)trained!["TrainingRunId"]!;
+        Assert.Equal(DatasetDbStatus.Done, (await repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(trainedRunId, TrainingTestKit.TrainableCounts), CancellationToken.None)).Status);
+        var oldKey = Guid.NewGuid();
+        var old = await database.CallAsAppAsync(start, new StartArgs(token, id, stamp) { ModelKey = oldKey }.ToVersion5Parameters());
+        Assert.Equal((byte)0, old!["Status"]);
+        var oldRunId = (long)old["TrainingRunId"]!;
+
+        Assert.Equal(5, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+        await database.ApplyMigrationAsync(6);
+        Assert.Equal(6, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+
+        // The runs recorded under 005 are intact and have no lease; the one left running is not live.
+        var runs = (await repo.ListTrainingRunsAsync(token, id, CancellationToken.None)).Runs;
+        Assert.Equal(
+            [(oldRunId, TrainingRunDbState.Running, false), (trainedRunId, TrainingRunDbState.Succeeded, false)],
+            runs.Select(r => (r.TrainingRunId, r.State, r.IsLive)));
+        Assert.Equal(0, await kit.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.TrainingRuns WHERE LeaseHash IS NOT NULL OR HeartbeatAt IS NOT NULL;"));
+        Assert.Equal(trainedRunId, Assert.Single((await repo.ListModelsAsync(token, id, CancellationToken.None)).Models).TrainingRunId);
+
+        // Nobody holds a lease on the old run: no token renews it.
+        foreach (var guess in new[] { TrainingTestKit.NewLease(), new byte[32], token })
+        {
+            Assert.Equal(DatasetDbStatus.Conflict, await repo.HeartbeatTrainingRunAsync(oldRunId, guess, CancellationToken.None));
+        }
+
+        // The next start abandons it and returns its key, exactly as before 006.
+        var lease = TrainingTestKit.NewLease();
+        var started = await repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), lease, CancellationToken.None);
+        Assert.Equal(DatasetDbStatus.Done, started.Status);
+        Assert.Equal([oldKey], started.AbandonedModelKeys);
+        Assert.Equal("abandoned", await kit.RunStateAsync(oldRunId));
+
+        // The new run has a lease: it can be renewed, it keeps a second start away, it completes.
+        Assert.Equal(DatasetDbStatus.Done, await repo.HeartbeatTrainingRunAsync(started.TrainingRunId!.Value, lease, CancellationToken.None));
+        Assert.Equal(DatasetDbStatus.InUse, (await repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp), TrainingTestKit.NewLease(), CancellationToken.None)).Status);
+        var completed = await repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(started.TrainingRunId!.Value, started.Counts!), CancellationToken.None);
+        Assert.Equal((DatasetDbStatus.Done, 2, ModelDbState.Challenger), (completed.Status, completed.Version, completed.State));
+
+        // The application reports the database as ready.
+        using (var app = database.CreateApp())
+        {
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 6), await app.AppState.GetDatabaseStateAsync());
+        }
+
+        // Applying it again is refused, and changes nothing.
+        var ex = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(6));
+        Assert.Contains("already been applied", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(6, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
     }
 
     private static SqlParameter[] FinishArgs(byte[] token, long? runId, string? state, string? code, int? duration) =>
@@ -942,7 +1338,10 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
     ];
 }
 
-/// <summary>Direct-call arguments of <c>app.usp_TrainingRuns_Start</c>; null sends NULL.</summary>
+/// <summary>
+/// Direct-call arguments of <c>app.usp_TrainingRuns_Start</c>; null sends NULL. Every instance
+/// gets a lease token of its own unless one is given.
+/// </summary>
 internal sealed record StartArgs(byte[]? SessionToken, int? ProjectId, byte[]? DatasetStamp)
 {
     public Guid? ModelKey { get; init; } = Guid.NewGuid();
@@ -951,7 +1350,12 @@ internal sealed record StartArgs(byte[]? SessionToken, int? ProjectId, byte[]? D
 
     public short? MaxMissRatePermille { get; init; } = 20;
 
-    public SqlParameter[] ToParameters() =>
+    public byte[]? LeaseToken { get; init; } = TrainingTestKit.NewLease();
+
+    public SqlParameter[] ToParameters() => [.. ToVersion5Parameters(), DatasetTestKit.Binary("@LeaseToken", LeaseToken)];
+
+    /// <summary>The parameters the procedure had before migration 006: no lease token.</summary>
+    public SqlParameter[] ToVersion5Parameters() =>
     [
         DatasetTestKit.Token(SessionToken),
         DatasetTestKit.Int("@ProjectId", ProjectId),
@@ -1008,7 +1412,10 @@ internal sealed record CompleteArgs(byte[]? SessionToken, long TrainingRunId)
 /// <summary>Shared by the training tests: the repository under test, helpers and inspection as the server administrator.</summary>
 internal sealed class TrainingTestKit
 {
-    /// <summary>The seven procedures of migration 005.</summary>
+    /// <summary>
+    /// The seven training procedures that need an Admin session (migration 005; Start and List
+    /// were re-created by 006). <see cref="Heartbeat"/> is not among them: it takes no session.
+    /// </summary>
     public static readonly string[] Procedures =
     [
         "app.usp_TrainingRuns_Start",
@@ -1019,6 +1426,12 @@ internal sealed class TrainingTestKit
         "app.usp_Models_Get",
         "app.usp_Models_SetChampion",
     ];
+
+    /// <summary>The procedure of migration 006 that renews a lease, without a session.</summary>
+    public const string Heartbeat = "app.usp_TrainingRuns_Heartbeat";
+
+    /// <summary>Longer than the lease time of the contract (60 seconds) by a wide margin.</summary>
+    public const int StaleSeconds = 300;
 
     public TrainingTestKit(SqlTestDatabase db)
     {
@@ -1061,13 +1474,49 @@ internal sealed class TrainingTestKit
 
     internal static NewTrainingRun Run(int projectId, byte[] stamp, Guid? key = null) => new(projectId, stamp, key ?? Guid.NewGuid(), 42, 20);
 
-    /// <summary>Starts a run with the current stamp; it must be accepted.</summary>
-    internal async Task<StartTrainingRecord> StartAsync(byte[] token, int projectId)
+    /// <summary>A lease token as the application chooses one: 32 random bytes, new for every start.</summary>
+    public static byte[] NewLease() => RandomNumberGenerator.GetBytes(SqlAuthRepository.LeaseTokenLength);
+
+    /// <summary>
+    /// Starts a run with the current stamp; it must be accepted, so the project must have no
+    /// live run (see <see cref="SupersedeAsync"/>). A test that will renew the lease passes its
+    /// own <paramref name="lease"/> and keeps it; otherwise the run gets a token nobody knows.
+    /// </summary>
+    internal async Task<StartTrainingRecord> StartAsync(byte[] token, int projectId, byte[]? lease = null)
     {
-        var started = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), new byte[32], CancellationToken.None);
+        var started = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), lease ?? NewLease(), CancellationToken.None);
         Assert.Equal(DatasetDbStatus.Done, started.Status);
         return started;
     }
+
+    /// <summary>
+    /// Starts a run over the one the project may still have running, as a start does after the
+    /// application that owned that run went away: the old lease is made stale first.
+    /// </summary>
+    internal async Task<StartTrainingRecord> SupersedeAsync(byte[] token, int projectId, byte[]? lease = null)
+    {
+        await AgeRunningLeaseAsync(projectId);
+        return await StartAsync(token, projectId, lease);
+    }
+
+    /// <summary>
+    /// Makes the lease of a run look last renewed <paramref name="seconds"/> ago, through the
+    /// administrator's connection, so that no test waits for a lease to go stale.
+    /// </summary>
+    public Task AgeLeaseAsync(long runId, int seconds = StaleSeconds) => Dataset.ExecuteAsAdminAsync(
+        "UPDATE dbo.TrainingRuns SET HeartbeatAt = DATEADD(second, -@Seconds, SYSUTCDATETIME()) WHERE TrainingRunId = @Id;",
+        DatasetTestKit.BigInt("@Id", runId),
+        DatasetTestKit.Int("@Seconds", seconds));
+
+    /// <summary>Makes the lease of the project's running run, if it has one, stale (<see cref="StaleSeconds"/>).</summary>
+    public Task AgeRunningLeaseAsync(int projectId) => Dataset.ExecuteAsAdminAsync(
+        "UPDATE dbo.TrainingRuns SET HeartbeatAt = DATEADD(second, -@Seconds, SYSUTCDATETIME()) WHERE ProjectId = @ProjectId AND State = 'running';",
+        DatasetTestKit.Int("@ProjectId", projectId),
+        DatasetTestKit.Int("@Seconds", StaleSeconds));
+
+    /// <summary>Direct-call arguments of <c>app.usp_TrainingRuns_Heartbeat</c>; null sends NULL.</summary>
+    public static SqlParameter[] HeartbeatArgs(long? runId, byte[]? lease) =>
+        [DatasetTestKit.BigInt("@TrainingRunId", runId), DatasetTestKit.Binary("@LeaseToken", lease)];
 
     /// <summary>A valid completion of a run with the given test counts: every defect found, one OK image rejected if there is one.</summary>
     internal static CompletedTraining Completed(long runId, TrainingSetCounts counts)
@@ -1100,12 +1549,12 @@ internal sealed class TrainingTestKit
 
     /// <summary>
     /// With the current stamp, a start is refused with 5 and writes nothing, and the running
-    /// run, if any, is not abandoned.
+    /// run, if any, is not abandoned. (5 also when that run is live: the gate is checked first.)
     /// </summary>
     public async Task AssertGateClosedAsync(byte[] token, int projectId)
     {
         var before = await SnapshotAsync();
-        var refused = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), new byte[32], CancellationToken.None);
+        var refused = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), NewLease(), CancellationToken.None);
         Assert.Equal(DatasetDbStatus.Conflict, refused.Status);
         Assert.Null(refused.TrainingRunId);
         Assert.Null(refused.EvaluationVerdict);
@@ -1159,6 +1608,12 @@ internal sealed class TrainingTestKit
 
     public Task<DateTime> ModelUpdatedAtAsync(long modelId) =>
         ScalarAsAdminAsync<DateTime>("SELECT UpdatedAt FROM dbo.Models WHERE ModelId = @Id;", DatasetTestKit.BigInt("@Id", modelId));
+
+    /// <summary>When the lease of a run was last renewed; null for a run without a lease.</summary>
+    public async Task<DateTime?> HeartbeatAtAsync(long runId) => (DateTime?)(await RunAsAdminAsync(runId))["HeartbeatAt"];
+
+    /// <summary>The state of a run as stored.</summary>
+    public async Task<string> RunStateAsync(long runId) => (string)(await RunAsAdminAsync(runId))["State"]!;
 
     /// <summary>The stored row of a run, by column name.</summary>
     public async Task<IReadOnlyDictionary<string, object?>> RunAsAdminAsync(long runId)

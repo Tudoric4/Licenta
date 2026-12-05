@@ -4,7 +4,7 @@ using Microsoft.Data.SqlClient;
 
 namespace Licenta.Core.Data;
 
-/// <summary>Training runs and models (migration 005, docs/antrenare.md).</summary>
+/// <summary>Training runs and models (migrations 005 and 006, docs/antrenare.md).</summary>
 internal sealed partial class SqlAuthRepository : ITrainingRepository
 {
     // One character longer than the columns (see SqlAuthRepository.Dataset): a longer value
@@ -23,7 +23,11 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
     private const int MaxListedRuns = 50;
     private const int MaxArchivedModels = 3;
 
+    /// <summary>A lease token is 32 random bytes, like a session token.</summary>
+    internal const int LeaseTokenLength = 32;
+
     private const string StartRunProcedure = "app.usp_TrainingRuns_Start";
+    private const string HeartbeatRunProcedure = "app.usp_TrainingRuns_Heartbeat";
     private const string FinishRunProcedure = "app.usp_TrainingRuns_Finish";
     private const string CompleteRunProcedure = "app.usp_TrainingRuns_Complete";
     private const string ListRunsProcedure = "app.usp_TrainingRuns_List";
@@ -35,6 +39,13 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
     private static readonly DatasetDbStatus[] WriteStatuses =
         [DatasetDbStatus.Done, DatasetDbStatus.Unauthorized, DatasetDbStatus.InvalidInput, DatasetDbStatus.NotFound, DatasetDbStatus.Conflict, DatasetDbStatus.Archived];
 
+    /// <summary>Only a start can be refused because the project is being trained by an application that is alive.</summary>
+    private static readonly DatasetDbStatus[] StartStatuses = [.. WriteStatuses, DatasetDbStatus.InUse];
+
+    /// <summary>A heartbeat has no session and names no project: renewed, a missing value, or no such running run.</summary>
+    private static readonly DatasetDbStatus[] HeartbeatStatuses =
+        [DatasetDbStatus.Done, DatasetDbStatus.InvalidInput, DatasetDbStatus.Conflict];
+
     private static readonly DatasetDbStatus[] ReadStatuses =
         [DatasetDbStatus.Done, DatasetDbStatus.Unauthorized, DatasetDbStatus.InvalidInput, DatasetDbStatus.NotFound];
 
@@ -45,9 +56,12 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
     {
         var tokenParameter = Token(sessionToken);
         ArgumentNullException.ThrowIfNull(run);
-        ArgumentNullException.ThrowIfNull(leaseToken);   // CONTRACT STUB: not sent yet (migration 006)
+        var leaseParameter = LeaseToken(leaseToken);
         var stampParameter = Sha256Parameter("@DatasetStamp", run.DatasetStamp);
 
+        // A deadlock victim is run once more (RunReaderAsync), with the same key and lease token.
+        // That is right here too: the victim's transaction was rolled back whole, so no run of
+        // the first attempt exists that the second could meet as "in use" or as a used key.
         return RunReaderAsync(
             StartRunProcedure,
             p =>
@@ -60,10 +74,11 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
 
                 // Outside smallint it is sent as the nearest limit, never as a valid value: refused (2).
                 p.Add(SmallIntClamped("@MaxMissRatePermille", run.MaxMissRatePermille));
+                p.Add(leaseParameter);
             },
             static async (reader, ct) =>
             {
-                var status = await ReadStatusRowAsync(reader, WriteStatuses, ct).ConfigureAwait(false);
+                var status = await ReadStatusRowAsync(reader, StartStatuses, ct).ConfigureAwait(false);
                 if (status != DatasetDbStatus.Done)
                 {
                     return new StartTrainingRecord(status, null, null, null, []);
@@ -83,9 +98,23 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
             cancellationToken);
     }
 
-    // CONTRACT STUB: replaced with the call to app.usp_TrainingRuns_Heartbeat (migration 006).
-    public Task<DatasetDbStatus> HeartbeatTrainingRunAsync(long trainingRunId, byte[] leaseToken, CancellationToken cancellationToken) =>
-        throw new NotSupportedException();
+    public Task<DatasetDbStatus> HeartbeatTrainingRunAsync(long trainingRunId, byte[] leaseToken, CancellationToken cancellationToken)
+    {
+        // No session token: the lease token is the proof (header of migration 006).
+        var leaseParameter = LeaseToken(leaseToken);
+
+        // A deadlock victim would be run once more like every call (RunReaderAsync): renewing a
+        // lease twice is the same as renewing it once.
+        return RunReaderAsync(
+            HeartbeatRunProcedure,
+            p =>
+            {
+                p.Add(BigInt("@TrainingRunId", trainingRunId));
+                p.Add(leaseParameter);
+            },
+            static (reader, ct) => ReadStatusRowAsync(reader, HeartbeatStatuses, ct),
+            cancellationToken);
+    }
 
     public Task<DatasetDbStatus> FinishTrainingRunAsync(byte[] sessionToken, long trainingRunId, TrainingRunDbState state, string? errorCode, int durationMs, CancellationToken cancellationToken)
     {
@@ -394,7 +423,7 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
     private readonly record struct RunColumns(
         int TrainingRunId, int State, int StartedAt, int FinishedAt, int StartedBy, int EvaluationVerdict, int EvaluationWarningCount,
         int Seed, int MaxMissRatePermille, int TrainOkCount, int TrainDefectCount, int TestOkCount, int TestDefectCount,
-        int DurationMs, int ErrorCode, int ModelId, int ModelVersion)
+        int DurationMs, int ErrorCode, int ModelId, int ModelVersion, int IsLive)
     {
         public static RunColumns Of(SqlDataReader reader) => new(
             reader.GetOrdinal("TrainingRunId"),
@@ -413,7 +442,8 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
             reader.GetOrdinal("DurationMs"),
             reader.GetOrdinal("ErrorCode"),
             reader.GetOrdinal("ModelId"),
-            reader.GetOrdinal("ModelVersion"));
+            reader.GetOrdinal("ModelVersion"),
+            reader.GetOrdinal("IsLive"));
     }
 
     /// <summary>One training run, with every rule of the table's constraints verified again.</summary>
@@ -425,6 +455,7 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
         var errorCode = reader.IsDBNull(c.ErrorCode) ? null : ValidErrorCode(reader.GetString(c.ErrorCode));
         long? modelId = reader.IsDBNull(c.ModelId) ? null : ValidModelId(reader.GetInt64(c.ModelId));
         int? modelVersion = reader.IsDBNull(c.ModelVersion) ? null : ValidVersion(reader.GetInt32(c.ModelVersion));
+        var isLive = reader.GetBoolean(c.IsLive);
 
         var running = state == TrainingRunDbState.Running;
         var closedByApplication = state is TrainingRunDbState.Succeeded or TrainingRunDbState.Failed or TrainingRunDbState.Cancelled;
@@ -432,7 +463,8 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
             || closedByApplication != duration.HasValue
             || (state == TrainingRunDbState.Failed) != errorCode is not null
             || modelId.HasValue != modelVersion.HasValue
-            || (modelId.HasValue && state != TrainingRunDbState.Succeeded))
+            || (modelId.HasValue && state != TrainingRunDbState.Succeeded)
+            || (isLive && !running))   // only a running run can be live
         {
             throw new InvalidDataException("The state of a training run disagrees with its other values.");
         }
@@ -455,7 +487,8 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
             duration,
             errorCode,
             modelId,
-            modelVersion);
+            modelVersion,
+            isLive);
     }
 
     private readonly record struct ModelColumns(
@@ -583,6 +616,21 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
     };
 
     // ----- Parameters -----
+
+    /// <summary>The <c>@LeaseToken</c> parameter: exactly 32 bytes, a secret like the session token.</summary>
+    private static SqlParameter LeaseToken(byte[] leaseToken)
+    {
+        ArgumentNullException.ThrowIfNull(leaseToken);
+
+        // A binary(32) parameter would silently pad a shorter value with zeros.
+        if (leaseToken.Length != LeaseTokenLength)
+        {
+            throw new ArgumentException("The lease token must be 32 bytes.", nameof(leaseToken));
+        }
+
+        // The array is shared with the caller on purpose: zeroing it after the call also clears the parameter.
+        return new SqlParameter("@LeaseToken", SqlDbType.Binary, LeaseTokenLength) { Value = leaseToken };
+    }
 
     /// <summary>The SHA-256 and size parameters of one model file (<c>@{name}Sha256</c>, <c>@{name}Size</c>).</summary>
     private static (SqlParameter Sha, SqlParameter Size) FileParameters(string name, ModelFileRecord file)
