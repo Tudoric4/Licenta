@@ -66,13 +66,13 @@
             </StackPanel>
             <StackPanel Margin="0,0,12,4">
                 <TextBlock Text="{loc:Loc History_Verdict}" Margin="0,0,0,4" />
-                <ComboBox x:Name="HistoryVerdictFilter" Width="150" ItemsSource="{Binding VerdictFilters}" DisplayMemberPath="Name"
+                <ComboBox x:Name="HistoryVerdictFilter" Width="190" ItemsSource="{Binding VerdictFilters}" DisplayMemberPath="Name"
                           ItemContainerStyle="{StaticResource NamedComboBoxItem}"
                           SelectedItem="{Binding SelectedVerdictFilter, Mode=TwoWay}" />
             </StackPanel>
             <StackPanel Margin="0,0,12,4">
                 <TextBlock Text="{loc:Loc History_Source}" Margin="0,0,0,4" />
-                <ComboBox x:Name="HistorySourceFilter" Width="150" ItemsSource="{Binding SourceFilters}" DisplayMemberPath="Name"
+                <ComboBox x:Name="HistorySourceFilter" Width="190" ItemsSource="{Binding SourceFilters}" DisplayMemberPath="Name"
                           ItemContainerStyle="{StaticResource NamedComboBoxItem}"
                           SelectedItem="{Binding SelectedSourceFilter, Mode=TwoWay}" />
             </StackPanel>

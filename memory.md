@@ -1,24 +1,31 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-05, după completarea Pasului 6 (antrenare fără limită de timp, o
-singură antrenare pe proiect).
+Ultima actualizare: 2026-12-05, la închiderea Pasului 7 (inspecția și istoricul).
 
 ## Unde suntem
 
-**Pașii 0, 1, 2, 3, 4, 5 și 6 sunt terminați.** Aplicația antrenează acum modelele unui
+**Pașii 0, 1, 2, 3, 4, 5, 6 și 7 sunt terminați.** Aplicația inspectează acum produse cu
+modelul Champion al unui proiect: din pagina Inspection, un Operator sau un Admin alege
+proiectul și sursa (un folder cu poze sau camera live) și primește pentru fiecare poză verdictul
+OK / DEFECT, tipul defectului, scorurile, timpul și harta de defecte desenată peste poză; fiecare
+inspecție înregistrată apare în pagina History, cu filtre, detaliu și export CSV. Urmează Pasul
+8 (feedback și re-antrenare), care pornește când utilizatorul spune „fă pasul 8”.
+
+Înainte de Pasul 7: aplicația antrenează modelele unui
 proiect: din pagina Training, un Admin pornește antrenarea (permisă doar cu o evaluare actuală
 care nu este roșie), urmărește progresul, o poate opri și primește un model cu raportul lui,
 măsurat o singură dată pe setul fix de test, cu intervale de încredere. Primul model devine
 Champion; următoarele devin Challenger și pot fi făcute Champion de un Admin. O antrenare nu
 este oprită de nicio limită de timp (dacă sesiunea se încheie, fereastra se blochează și
-antrenarea continuă), iar un proiect nu poate fi antrenat din două ferestre deodată. Paginile
-Inspection și History sunt încă goale. Urmează Pasul 7, care pornește când utilizatorul spune
-„fă pasul 7” (protocolul este în skill-ul `pas`, specificația în `docs/plan.md`).
+antrenarea continuă), iar un proiect nu poate fi antrenat din două ferestre deodată.
+Protocolul unui pas este în skill-ul `pas`, specificația în `docs/plan.md`.
 
-**Baza reală `LicentaDb` este la schema 6**, cea cerută de aplicație: pe 2026-12-05, la cererea
-utilizatorului, sesiunea a rulat `.\db\setup.ps1` (migrările 004, 005 și 006, fără ștergere),
-după o copie de siguranță (vezi „Baza reală”). Aplicația nu a fost pornită pe `LicentaDb` de
+**Baza reală `LicentaDb` este la schema 6, iar aplicația cere acum schema 7.** Înainte de a
+porni aplicația, utilizatorul rulează `.\db\setup.ps1` (fără `-Reset`: aplică doar migrarea
+007, nu șterge nimic); sesiunea nu a atins `LicentaDb` la Pasul 7 (doar a citit versiunea).
+Schema 6 a fost adusă pe 2026-12-05, la cererea utilizatorului, cu `.\db\setup.ps1` (migrările
+004, 005 și 006, fără ștergere), după o copie de siguranță (vezi „Baza reală”). Aplicația nu a fost pornită pe `LicentaDb` de
 sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 în clona de pe Desktop; în altă clonă se rulează `.\ml\setup.ps1`.
 
@@ -31,9 +38,133 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows, inclusiv cu camera reală |
 | 5 | Modulul de evaluare a datasetului | gata; verificat pe Windows cu poze sintetice (pragurile rămân de verificat pe poze reale) |
 | 6 | Antrenarea inițială, model Champion v1 | gata; verificat pe Windows cu poze sintetice, inclusiv antrenare completă pe placa video (metricile rămân de văzut pe poze reale) |
-| 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | în lucru (branch `pas-7-inspectie`; contractul este scris: `docs/inspectie.md` și `docs/api.md`, „Inferența (Pasul 7)”) |
+| 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ce s-a făcut la Pasul 7
+
+Contractul este în `docs/inspectie.md` (aplicație și bază) și `docs/api.md`, „Inferența (Pasul
+7)” (server). Abaterile de la plan sunt trecute în `docs/plan.md`, la Pasul 7.
+
+- **Serverul ML** (`ml/licenta_ml/inference/`): o sesiune de inspecție, cel mult una, cu
+  modelul Champion încărcat o dată (`load_bundle`, după compararea hash-urilor) și încălzit;
+  predicția refolosește `Bundle.predict`, deci dă exact ce a dat evaluarea de la antrenare.
+  Sesiunea și joburile (evaluare, antrenare) se exclud (`409 gpu_busy`); încărcarea are o
+  limită de 150 s (`504 load_timeout`). Imaginea vine în cerere (PNG 512×512, verificat din
+  antet înainte de decodare) sau ca o cale din folderul de date.
+- **Baza** (migrarea 007): tabelul `Inspections`; `usp_Inspection_Projects_List`,
+  `usp_Inspection_Champion_Get`, `usp_Inspections_Add` (doar cu modelul Champion, o singură
+  înregistrare per cheie de imagine, păstrează cele mai noi 10 000 pe proiect și întoarce
+  rândurile scoase), `usp_Inspections_List`; toate cer o sesiune de utilizator activ (Operator
+  sau Admin), verificată în procedură. `usp_Projects_SetRoi` refuză acum și când proiectul are
+  un model.
+- **Aplicația**: `Licenta.Core/Inspection/` (serviciul: copia de lucru 512×512 făcută de
+  aplicație, predicția, verificarea răspunsului, fișierele scrise înaintea rândului din bază,
+  ștergerea fișierelor inspecțiilor scoase, redeschiderea sesiunii când Champion-ul s-a schimbat
+  sau serverul a repornit; istoricul și exportul CSV, cu protecție împotriva formulelor),
+  paginile Inspection și History, harta de defecte desenată în WPF (`InspectionOverlay.cs`).
+  Camera: previzualizare continuă, cu cadrele vechi aruncate; în istoric intră doar cadrul
+  pentru care operatorul apasă „Înregistrează rezultatul”. Un fișier invalid dintr-un folder
+  este sărit și numărat; o eroare de disc sau de bază oprește lotul.
+- Cât rulează o inspecție, fereastra nu se blochează singură (`IUserActivity.HoldActive`) și
+  calculatorul nu intră singur în repaus; sesiunea de pe server există doar cât rulează o
+  inspecție. La părăsirea paginii camera se oprește; o rulare pe folder continuă.
+
+### Verificat la Pasul 7 (pe Windows, 2026-12-05)
+
+- Build al soluției: 0 erori, 0 avertismente. `dotnet list package --vulnerable` pe cele trei
+  proiecte: nimic.
+- Teste C#, cu `LICENTA_TEST_SQL` (LocalDB) și `LICENTA_TEST_ML` setate, pe codul final:
+  3883 trecute, 3 sărite (legături simbolice), 0 picate (3886 în total; 3442 la închiderea Pasului 6), deci cu testele de integrare pe SQL și pe serverul ML rulate efectiv. Fără `LICENTA_TEST_ML`, suita a mai rulat de trei ori la rând: 3873 trecute, 0
+  picate de fiecare dată.
+- Teste Python (cu placa video), pe codul final: 988 trecute, 7 sărite, 0 picate.
+- Testele cerute de plan: aceeași ieșire ca la antrenare
+  (`test_prediction_equals_bundle_and_training_test_evaluation`, în `ml/tests/test_inference_api.py`,
+  și `MlInferenceIntegrationTests` peste granița reală C# – Python); un folder cu fișiere
+  invalide nu oprește lotul (`An_empty_file_and_a_file_that_is_not_an_image_are_skipped_with_their_reason`,
+  `A_picture_that_was_cut_short_is_skipped_as_damaged`, și proba de mai jos); o singură înregistrare per imagine (`A_file_is_written_before_its_row_and_recorded_once`,
+  `Each_image_of_a_folder_is_recorded_once_with_its_own_key`, și în SQL prin cheia unică).
+- Drumul de la schema 6 la 7 este acoperit de un test de integrare pe LocalDB.
+
+### Proba din aplicație (subagenți, prin UI Automation, pe baza de probă)
+
+Pe `LicentaVerify7` (SQL Server Express) și un folder de date de probă, cu un cont de Admin și
+unul de Operator și proiectul „Plates” (plăci sintetice, tipurile „Scratch” și „Dent”), cu un
+Champion antrenat pe placa video. `LicentaDb` nu a fost atinsă (doar citită versiunea: 6). La
+sfârșit baza de probă, folderul de date, fișierul local de configurare și fișierul cu parole au
+fost șterse (verificat și de sesiune). Primul subagent a rămas fără context înainte de sfârșit;
+al doilea a terminat restul. Pentru punctele A–E, G și I primul subagent a raportat doar „trece”,
+fără cifre.
+
+| # | Ce s-a verificat | Rezultat |
+|---|---|---|
+| A | Proiect fără Champion și cu Champion | Trece |
+| B | Un singur fișier: verdict și hartă | Trece |
+| C | Folder cu 65 de fișiere, dintre care 4 invalide (între ele un fișier gol și o poză trunchiată) | Trece: „Inspected: 61 · With defects: 20 · Skipped: 4”; cele 40 de poze OK și cele 20 cu defect au primit verdictul și tipul așteptat după numele fișierelor; un rând în bază pentru fiecare |
+| D | Oprire în mijlocul unui folder de 300 de fișiere | Trece |
+| E | Camera laptopului: previzualizare și „Record” | Trece; după „Record” apare „Recorded in the history”, iar rândul este în bază |
+| F | Inspecție și antrenare în aceeași fereastră | Se exclud în ambele sensuri (mesajul „ocupat”). În două ferestre ale aplicației nu: fiecare are serverul ei (vezi „Rămas de știut”) |
+| G | Blocare automată la 1 minut, cu inspecția pornită | Fereastra nu se blochează cât rulează inspecția |
+| H | Contul de Operator | Vede doar Dashboard, Inspection, History, Settings; rulează folderul și camera; rândurile lui din `Inspections` poartă contul lui (61 din folder, 1 din cameră) |
+| I | History: filtre, „Load more”, detaliu, fișier lipsă, export CSV, suprascriere | Trece. Anularea unui export nu a putut fi probată (exportul durează sub o secundă); este acoperită de teste |
+| J | Română, temă deschisă și întunecată | Textele sunt corecte („Inspecție încheiată. Inspectate: 61 · Cu defect: 20 · Omise: 4.”, „Rânduri exportate: 3.016.”). Găsit și reparat: în filtrul „Rezultat”, „Toate rezultatele” era tăiat (listele lățite de la 150 la 190; văzut reparat în aplicație) |
+| K | Memorie | Vezi măsurătorile |
+| L | Logurile | Niciun `[ERR]`; nicio parolă, token sau hash. Avertismentele sunt cele așteptate (ocupat, antrenări oprite) |
+
+Măsurători (RTX 4060 de laptop, Champion-ul de probă):
+
+- Deschiderea sesiunii: încărcare 2,7 s, încălzire 0,1 s. O poză: 58 ms pe server, 101 ms în
+  total (o citire). Cu modelul minuscul din teste: 38–41 ms pe poză.
+- Cameră live 20 de minute (11 citiri la 2 minute): aplicația 272–279 MB memorie privată, fără
+  creștere; serverul Python 3,5–3,7 GB memorie rezervată și 1,45–1,7 GB folosită efectiv, fără
+  creștere; placa video 1,16–1,45 GiB ocupați în total, față de 0,6 GiB după închiderea
+  sesiunii (deci sesiunea ține 0,6–0,85 GiB). La 85 s după „Stop” serverul era oprit.
+- Folder (5 minute de rulare continuă): aplicația 189–205 MB, fără creștere.
+
+### Ce a găsit review-ul independent și ce s-a făcut
+
+Toate constatările reale au fost reparate (commit `8b5b74b`):
+
+- Încărcarea modelului nu avea limită de timp: acum 150 s, apoi `504 load_timeout`.
+- Zona de interes putea fi schimbată după antrenare (modelul ar fi primit alt decupaj decât la
+  antrenare): `usp_Projects_SetRoi` refuză când proiectul are un model.
+- O poză păstrată era decodată de WPF fără verificare: `StoredPng.IsWorkSized` (semnătură,
+  512×512, 8 biți, mărime) înainte de orice decodare.
+- Citirea sursei, scrierea fișierelor și deschiderea fișierului de export rulau pe firul
+  apelantului: mutate pe fir de fundal. Progresul exportului este raportat pe firul paginii.
+- La cameră, un cadru inutilizabil oprea inspecția: acum este sărit, iar după 30 la rând
+  inspecția se încheie cu mesajul despre cameră.
+- Redeschiderea sesiunii după schimbarea Champion-ului putea lăsa fișiere fără rând: mutată în
+  blocul care face curățenie.
+- Texte cu numere corecte și pentru 1; documentele aduse la zi.
+- O constatare nu era reală (proiect fără nicio clasă activă: antrenarea îl refuză deja).
+- **Teste instabile, vechi**: cele șase teste „secrete în planuri” picau rar, când memoria de
+  planuri a instanței era golită sub sarcină. Verificarea lor prealabilă reface acum planurile
+  înainte de fiecare reîncercare (`SearchPlansPopulatedAsync`); căutarea secretului rulează tot
+  o singură dată.
+
+### Rămas de verificat sau de știut
+
+- **De văzut de utilizator, pe `LicentaDb`** (după `.\db\setup.ps1`): o inspecție pe poze
+  reale, cu un model antrenat pe ele; camera folosită pe linie (nu cea a laptopului); o rulare
+  live de ore (aici s-au măsurat 20 de minute).
+- Două ferestre ale aplicației pe același calculator au fiecare serverul ei Python, deci
+  excluderea dintre inspecție și antrenare nu ține între ferestre: ambele pot încărca placa
+  video deodată.
+- O antrenare pornită cât rulează o inspecție în aceeași fereastră este refuzată cu mesajul
+  „ocupat”, dar rămâne în istoricul rulărilor ca eșuată (cod `server_unavailable`), cu urma
+  erorii în log.
+- Antrenarea și evaluarea nu țin fereastra neblocată (doar inspecția o face): fereastra se
+  blochează după `AutoLockMinutes`, iar lucrul continuă.
+- La cameră, textul de sub rezultat arată „Not recorded” pentru cadrul curent imediat după un
+  „Record” (cadrul înregistrat a fost deja înlocuit de următorul); confirmarea este în bara de
+  informații.
+- History nu are un text cu numărul de rânduri; lista se prelungește cu „Load more”.
+- Operatorul vede și exportă inspecțiile tuturor conturilor (hotărât așa; vezi întrebările).
+- Limba este o preferință a contului: alt cont pornește în limba lui.
+- Nu s-au putut proba: anularea unui export din interfață, `504 load_timeout` cu un model real
+  (doar în teste, cu ceas fals).
 
 ## Ce s-a făcut la Pasul 6
 
@@ -1393,6 +1524,15 @@ Toate sunt închise, cu o precizare la a cincea:
 | Aplicația cere sistemului să nu intre singur în repaus cât rulează o antrenare | O antrenare lungă rulează nesupravegheată; repausul cerut de utilizator nu poate fi împiedicat |
 | Rezoluția de lucru rămâne 512×512 pentru orice proiect; pentru defecte mici se folosește zona de interes (decis de utilizator pe 2026-12-05, „cu posibilitatea de a schimba pe viitor”) | Alternativele (rezoluție aleasă pe proiect, împărțirea imaginii în bucăți) sunt schimbări mari; se revine doar dacă pe poze reale defectele nu se văd în copia de lucru din editorul Brush |
 | Un proiect al cărui model terminat așteaptă autentificarea celui care l-a pornit nu poate fi preluat de alt Admin (decis de utilizator pe 2026-12-05, „cu posibilitatea de a schimba pe viitor”) | Cu un singur calculator și de obicei un singur Admin situația nu apare; dacă se revine, varianta discutată este un buton „Preia proiectul”, cu confirmare |
+| Aplicația face copia de lucru 512×512 și o trimite serverului în cerere, și pentru folder, și pentru cameră | Un singur drum de preprocesare, același ca la dataset; serverul nu citește fișiere din afara folderului de date |
+| La cameră: previzualizare continuă, iar în istoric intră doar cadrul pentru care operatorul apasă „Înregistrează rezultatul” | Altfel istoricul s-ar umple cu câteva cadre pe secundă ale aceluiași produs |
+| Se păstrează cele mai noi 10 000 de inspecții pe proiect; baza le scoate pe cele vechi, aplicația le șterge fișierele | Tabelul și discul nu cresc fără limită |
+| Sesiunea de inspecție de pe server există doar cât rulează o inspecție și se exclude cu joburile (evaluare, antrenare) | Placa video are 8 GB; modelele se antrenează pe rând, fără un model de inspecție lângă ele |
+| O inspecție în curs contează ca activitate: fereastra nu se blochează singură, calculatorul nu intră singur în repaus | O inspecție live rulează fără tastatură și mouse; blocarea manuală rămâne posibilă |
+| Inspecția se oprește când sesiunea utilizatorului se încheie | Fiecare inspecție se înregistrează pe contul care o face; fără sesiune nu se poate înregistra |
+| Operatorul vede toate proiectele nearhivate și tot istoricul | Inspecția este munca Operatorului; istoricul nu conține date ale conturilor în afară de nume |
+| Zona de interes nu mai poate fi schimbată după ce proiectul are un model | Modelul a învățat pe decupajul de la antrenare; alt decupaj la inspecție ar da rezultate fără legătură cu raportul |
+| Inspecția folosește doar modelul Champion; versiunea modelului este scrisă de bază, nu primită de la aplicație | Baza nu are încredere în client |
 | Într-o pagină, lucrul care nu trebuie pierdut când pagina este ocupată așteaptă cu `WhenIdleAsync` și pornește în același pas în care pagina a fost găsită liberă | Sub dispecerul WPF fiecare continuare rulează într-un pas separat; între două pași poate porni altceva |
 
 ## Cerințe ale utilizatorului de ținut minte
@@ -1502,6 +1642,17 @@ Toate sunt închise, cu o precizare la a cincea:
 - O fereastră a aplicației pornită din shell-ul sesiunii este închisă odată cu actualizarea
   aplicației Claude (văzut pe 2026-12-05, în mijlocul unei probe lungi). Proba cu două ferestre
   se face adresând fiecare fereastră după identificatorul procesului.
+- În Windows PowerShell 5.1, `dotnet test ... *> fișier` (sau `2>&1`) transformă o linie de
+  pe stderr în eroare și taie restul; se rulează prin `cmd /c "dotnet test ... > fișier 2>&1"`.
+- Șablonul de log nu scrie numărul evenimentului; un eveniment se caută după text. Un log
+  deschis de aplicație se citește cu partajare (`FileShare.ReadWrite`).
+- Paginile Inspection și History în UI Automation: identificatorul este `x:Name` din XAML
+  (`InspectionProjectInput`, `SourceFolderOption`, `SourceCameraOption`, `ChooseFolderButton`,
+  `StartInspectionButton`, `StopInspectionButton`, `RecordButton`, `InspectionInfoBar`,
+  `InspectionCountersText`, `ResultsList`; `HistoryProjectFilter`, `HistoryVerdictFilter`,
+  `HistorySourceFilter`, `RefreshHistoryButton`, `ExportCsvButton`, `HistoryList`, `LoadMoreButton`).
+- O probă lungă dată unui singur subagent i-a umplut contextul înainte de curățenie; proba se
+  împarte în două, iar curățenia o verifică sesiunea.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
   `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
@@ -1541,31 +1692,38 @@ Toate sunt închise, cu o precizare la a cincea:
   (validarea nu poate garanta 1% cu puține poze cu defect). Se afișează un avertisment anume,
   sau se cere un minim de poze cu defect pentru o rată cerută?
 
-## Ce urmează: Pasul 7
+- **Camera la inspecție**: previzualizare continuă și buton „Înregistrează rezultatul” (planul
+  nu spunea ce intră în istoric). Rămâne așa, sau se vrea înregistrare automată la un interval?
+- **Păstrarea a 10 000 de inspecții pe proiect** (cele mai vechi se șterg, cu fișierele lor):
+  este o limită potrivită?
+- **Operatorul vede și exportă inspecțiile tuturor conturilor.** Rămâne așa, sau doar pe ale lui?
+- **O singură fereastră a aplicației pe calculator?** Două ferestre pot folosi placa video
+  deodată (fiecare cu serverul ei). Se poate împiedica pornirea celei de-a doua.
+- **Zona de interes blocată după primul model**: pentru a o schimba trebuie un proiect nou. Se
+  vrea în schimb o cale explicită (schimbarea zonei șterge modelele)?
+- **O antrenare refuzată pentru că rulează o inspecție** rămâne în istoricul rulărilor ca
+  eșuată. Se schimbă (refuz înainte de a crea rularea)?
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 7” (inspecția). De ținut cont
-din Pasul 6:
+## Ce urmează: Pasul 8
 
-- **Modelul de inspecție** este Champion-ul proiectului: `usp_Models_List` / `usp_Models_Get`
-  dau cheia, SHA-256 și mărimea fișierelor. Serverul îl încarcă doar cu `load_bundle` din
-  `ml/licenta_ml/training/artifacts.py`, după ce a comparat hash-urile primite de la aplicație
-  cu fișierele de pe disc (`docs/antrenare.md`, „Fișierele unui model”).
-- **Inferența trebuie să dea exact ce a dat evaluarea de la antrenare**: aceleași trăsături
-  (`training/meta.py`: ordinea din `meta.json`, standardizarea cu limita de ±10 abateri),
-  același prag din `meta.json`, harta de defect ca sumă a celor două segmentări, tipul din
-  segmentare. Predicția pe un lot există deja: `Bundle.predict` din `training/artifacts.py`,
-  cea folosită la evaluarea pe test; se refolosește, nu se rescrie.
-- Procedurile datasetului, ale evaluării și ale antrenării cer Admin. Pagina Inspection (și
-  Operatorul) are nevoie măcar de lista proiectelor și de Champion-ul fiecăruia: migrarea 007.
-- Vârful de VRAM la antrenare a fost 3,6 GiB; modelul de inspecție stă în același proces al
-  serverului, care rulează un singur job o dată. De decis ce se întâmplă cu inspecția cât
-  rulează o antrenare (și invers). Dacă proiectul este antrenat chiar acum se vede din
-  `IsLive` al rulărilor (`usp_TrainingRuns_List`, care cere Admin).
-- O inspecție live care rulează mult timp fără tastatură și mouse ar bloca aplicația după
-  `AutoLockMinutes`: de decis dacă inspecția în curs contează ca activitate. Pentru sesiune
-  există `ISessionGuard.KeepSessionAlive` (o sesiune încheiată blochează atunci fereastra în
-  loc să o părăsească) și `ISystemAwake` (calculatorul nu intră singur în repaus).
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 8” (feedback și re-antrenare).
+De ținut cont din Pasul 7:
+
+- **Feedback-ul se leagă de un rând din `Inspections`** (`InspectionId`, `ImageKey`, modelul cu
+  care s-a făcut inspecția). Fișierele unei inspecții (copia de lucru și harta) stau în folderul
+  proiectului (`ProjectStore`) și sunt șterse când rândul iese din cele mai noi 10 000: o poză
+  confirmată de operator trebuie copiată în dataset, nu doar referită.
+- **Setul fix de test nu primește niciodată poze din feedback**: pozele confirmate intră doar în
+  antrenare (împărțirea este făcută de bază, la Pasul 6).
+- **Placa video**: sesiunea de inspecție și joburile se exclud pe server (`409 gpu_busy`).
+  Re-antrenarea pusă în așteptare trebuie să pornească doar când nu rulează o inspecție; o
+  antrenare refuzată acum rămâne ca rulare eșuată (vezi întrebările).
+- **Modelul nou este văzut fără repornire**: `usp_Inspections_Add` refuză un model care nu mai
+  este Champion, iar serviciul redeschide sesiunea cu cel nou și repetă poza
+  (`InspectionService`, `NotChampion`). Promovarea de la Pasul 8 se sprijină pe asta.
+- Zona de interes nu se mai poate schimba după primul model, deci un Challenger vede același
+  decupaj ca Champion-ul.
+- Butoanele OK / NOK din Inspection: rezultatele de la cameră intră în istoric doar după
+  „Înregistrează rezultatul”; feedback-ul se poate da doar pe un rezultat înregistrat.
 - Orice text nou intră în ambele fișiere de resurse; un text cu un număr se scrie astfel încât
-  să fie corect și pentru 1 („Poze …: {0}.”).
-- Un model nou trebuie văzut de inspecție fără repornirea aplicației: după o antrenare sau o
-  schimbare de Champion, serverul trebuie să încarce modelul nou (cheia lui s-a schimbat).
+  să fie corect și pentru 1.
