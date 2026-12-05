@@ -67,6 +67,7 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         "app.usp_Models_List",
         "app.usp_Models_Get",
         "app.usp_Models_SetChampion",
+        TrainingTestKit.Heartbeat,
     };
 
     // ----- Lock order -----
@@ -320,6 +321,9 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
 
             // Migration 005, likewise.
             _ when TrainingTestKit.Procedures.Contains(procedure) => TrainingTestKit.WellFormedParameters(procedure, token),
+
+            // Migration 006: no session token; a run that does not exist and a lease nobody holds.
+            TrainingTestKit.Heartbeat => TrainingTestKit.HeartbeatArgs(long.MaxValue, RandomNumberGenerator.GetBytes(32)),
             _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
         };
     }

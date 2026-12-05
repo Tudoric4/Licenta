@@ -1339,7 +1339,7 @@
     <value>Proiectul este antrenat chiar acum din altă fereastră a aplicației. Așteaptă să se termine acea antrenare. Dacă fereastra aceea a fost închisă în timpul antrenării, încearcă din nou peste un minut.</value>
   </data>
   <data name="Training_Err_Superseded" xml:space="preserve">
-    <value>Antrenarea a fost oprită: aplicația nu a putut ajunge la baza de date mai mult de un minut, iar între timp proiectul a fost pornit din nou din altă fereastră.</value>
+    <value>Antrenarea a fost oprită fiindcă nu mai deține acest proiect. Fie aplicația nu a putut ajunge la baza de date mai mult de un minut și proiectul a fost pornit din nou din altă fereastră, fie contul care a pornit antrenarea nu mai are dreptul să antreneze.</value>
   </data>
   <data name="Training_Err_DatasetChanged" xml:space="preserve">
     <value>Datasetul s-a schimbat în timp ce pornea antrenarea. Încearcă din nou.</value>

@@ -135,8 +135,9 @@ public enum TrainingStatus
     AlreadyRunning,
 
     /// <summary>
-    /// The run was closed by another start: this application could not renew its lease for longer
-    /// than the lease time and the project was started again elsewhere. The job was stopped.
+    /// The run is no longer this application's: its lease was refused. Either it could not be
+    /// renewed for longer than the lease time and the project was started again elsewhere, or the
+    /// account that started the run is no longer an active Admin. The job was stopped.
     /// </summary>
     Superseded,
 

@@ -1339,7 +1339,7 @@
     <value>This project is being trained right now in another window of the application. Wait for that training to end. If that window was closed in the middle of a training, try again in a minute.</value>
   </data>
   <data name="Training_Err_Superseded" xml:space="preserve">
-    <value>The training was stopped: the application could not reach the database for more than a minute, and meanwhile the project was started again from another window.</value>
+    <value>The training was stopped because it no longer holds this project. Either the application could not reach the database for more than a minute and the project was started again from another window, or the account that started the training may no longer train.</value>
   </data>
   <data name="Training_Err_DatasetChanged" xml:space="preserve">
     <value>The dataset changed while the training was starting. Try again.</value>
