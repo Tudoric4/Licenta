@@ -1,7 +1,8 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-05, la închiderea Pasului 6.
+Ultima actualizare: 2026-12-05, după completarea Pasului 6 (antrenare fără limită de timp, o
+singură antrenare pe proiect).
 
 ## Unde suntem
 
@@ -9,12 +10,14 @@ Ultima actualizare: 2026-12-05, la închiderea Pasului 6.
 proiect: din pagina Training, un Admin pornește antrenarea (permisă doar cu o evaluare actuală
 care nu este roșie), urmărește progresul, o poate opri și primește un model cu raportul lui,
 măsurat o singură dată pe setul fix de test, cu intervale de încredere. Primul model devine
-Champion; următoarele devin Challenger și pot fi făcute Champion de un Admin. Paginile
+Champion; următoarele devin Challenger și pot fi făcute Champion de un Admin. O antrenare nu
+este oprită de nicio limită de timp (dacă sesiunea se încheie, fereastra se blochează și
+antrenarea continuă), iar un proiect nu poate fi antrenat din două ferestre deodată. Paginile
 Inspection și History sunt încă goale. Urmează Pasul 7, care pornește când utilizatorul spune
 „fă pasul 7” (protocolul este în skill-ul `pas`, specificația în `docs/plan.md`).
 
-**Baza reală `LicentaDb` este încă la schema 3; aplicația cere acum schema 5.** Până când
-utilizatorul rulează `.\db\setup.ps1` (aplică migrările 004 și 005, fără ștergere), aplicația
+**Baza reală `LicentaDb` este încă la schema 3; aplicația cere acum schema 6.** Până când
+utilizatorul rulează `.\db\setup.ps1` (aplică migrările 004, 005 și 006, fără ștergere), aplicația
 pornită pe `LicentaDb` arată mesajul „baza de date trebuie actualizată” și se închide. Sesiunea
 nu a atins `LicentaDb`. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 în clona de pe Desktop; în altă clonă se rulează `.\ml\setup.ps1`.
@@ -351,9 +354,8 @@ prin stricare intenționată), de antrenarea de verificare și de proba scurtă 
 - **Metricile pe poze reale.** Tot ce s-a măsurat este pe poze sintetice. Pe pozele
   utilizatorului: durata, memoria și mai ales metricile (și dacă pragul ales pe validare ține
   rata de defecte ratate cerută și pe test).
-- **O antrenare nu poate depăși durata unei sesiuni** (12 ore de la autentificare). La expirare
-  aplicația iese la ecranul de login și antrenarea este anulată. O antrenare lungă se pornește
-  după o autentificare proaspătă; o deblocare a ecranului în timpul ei aduce alte 12 ore.
+- ~~O antrenare nu poate depăși durata unei sesiuni (12 ore).~~ Rezolvat la completarea
+  pasului: la expirare fereastra se blochează, iar antrenarea continuă (secțiunea următoare).
 - **Ținta de 99% cere cel puțin 368 de poze de test**, toate clasificate corect. Cu mai puține,
   pagina arată acuratețea măsurată și spune că setul de test este prea mic pentru țintă.
 - Durata crește aproximativ liniar cu numărul de poze marcate cu defect și cu cele 5 părți:
@@ -364,8 +366,8 @@ prin stricare intenționată), de antrenarea de verificare și de proba scurtă 
 - **Două cifre pentru „câte poze de test cere ținta”**: evaluarea datasetului (Pasul 5)
   folosește regula lui trei (300 pentru 99%), pagina Training intervalul exact (368). Un set de
   300–367 de poze trece de avertismentul evaluării, dar nu poate primi „ținta este atinsă”.
-- Antrenarea aceluiași proiect din două aplicații deodată nu este susținută (a doua pornire o
-  abandonează pe prima).
+- ~~A doua pornire a aceluiași proiect o abandonează pe prima.~~ Rezolvat la completarea
+  pasului: a doua pornire este refuzată cât prima rulează (secțiunea următoare).
 - Testul `Admin_and_preference_secrets_never_reach_query_store_or_cached_plans` (Pasul 2) a
   picat o singură dată, într-o rulare făcută în paralel cu alte rulări pe aceeași instanță
   LocalDB, și nu s-a mai repetat (la fel ca testul înrudit notat la Pasul 5).
@@ -376,6 +378,166 @@ prin stricare intenționată), de antrenarea de verificare și de proba scurtă 
   rămas unul de la Pasul 5, `.claude/worktrees/agent-a6d9e6c6ea6b2f4ed` (adus în `master`,
   curat), și un branch local neadus nicăieri, `worktree-agent-a273a184f57f657a8`; nu au fost
   atinse.
+
+## Completarea Pasului 6 (2026-12-05): antrenare fără limită de timp, o singură antrenare pe proiect
+
+Făcută după închiderea pasului, în aceeași zi, din răspunsurile utilizatorului la întrebările
+raportului: „antrenarea trebuie să ruleze cât are nevoie, nu se oprește niciodată” și „un
+proiect se poate antrena doar o singură dată în același timp”. Pe același branch,
+`pas-6-antrenare-initiala`, adus din nou în `master`. Contractul este în `docs/antrenare.md`
+(„Baza de date (migrările 005 și 006)” și „O antrenare nu este oprită de nicio limită de
+timp”) și în `docs/auth.md`; abaterile sunt trecute în `docs/plan.md`, la Pasul 6.
+
+- **O singură antrenare pe proiect** — migrarea `006_training_lease.sql`
+  (`SchemaInfo.ExpectedVersion` este 6). Rularea pornită primește un *lease*: aplicația alege 32
+  de octeți aleatori, baza păstrează doar SHA-256 (`LeaseHash`) și momentul ultimei reînnoiri
+  (`HeartbeatAt`). Aplicația reînnoiește lease-ul la 15 secunde
+  (`app.usp_TrainingRuns_Heartbeat`). O rulare `running` reînnoită în ultimele 60 de secunde
+  este *vie*: a doua pornire a aceluiași proiect primește starea 7 și mesajul „proiectul este
+  antrenat chiar acum din altă fereastră”. O rulare cu lease-ul vechi (aplicația a fost închisă)
+  este trecută în `abandoned` de următoarea pornire, ca înainte. Istoricul arată „în curs, în
+  altă fereastră” sau „întreruptă”.
+- **`_Heartbeat` nu cere sesiune** (singura procedură în afara autentificării): dovada este
+  token-ul de lease. Nu poate decât să țină propria rulare neabandonată: schimbă o coloană a
+  unui rând existent, nu inserează nimic, nu scrie în jurnal, toate refuzurile sunt aceeași
+  stare. Se reînnoiește doar cât **contul care a pornit rularea este încă un Admin activ**
+  (găsit de review): altfel aplicația unui cont dezactivat ar putea ține proiectul oricât.
+- **Nicio limită de timp nu oprește antrenarea.** Regulile bazei nu s-au schimbat:
+  înregistrarea rezultatului cere în continuare o sesiune validă de Admin. Când sesiunea se
+  încheie cât rulează o antrenare (cele 12 ore, o sesiune revocată), fereastra **se blochează**
+  în loc să treacă la ecranul de login, antrenarea continuă, iar deblocarea este o autentificare
+  nouă; modelul terminat între timp așteaptă pe disc și este înregistrat cu sesiunea nouă
+  (`ISessionGuard.RenewSessionAsync`, `TrainingService.CloseCallAsync`). Butonul de oprire,
+  deconectarea și închiderea ferestrei opresc antrenarea ca înainte.
+- **Calculatorul nu intră singur în repaus** cât rulează antrenarea (`ISystemAwake`,
+  `Licenta/Services/SystemAwake.cs`: `PowerCreateRequest` / `PowerSetRequest`, „system
+  required”). Limitele sunt ale Windows-ului: capacul închis, butonul de pornire și meniul Start
+  încheie cererea, iar pe un laptop cu Modern Standby (cum este cel al utilizatorului) **pe
+  baterie** cererea este încheiată la 5 minute după timpul de repaus. O antrenare lungă se
+  lasă cu laptopul la priză și cu capacul deschis.
+- **Două reparații ale migrării 005**, făcute în 006: ștergerea rulărilor vechi din `_Start`
+  putea citi rânduri ale altor proiecte și se interbloca între proiecte (acum numește indexul);
+  `usp_TrainingRuns_List` putea fi victima unei interblocări cu `_Complete` (acum citește în
+  două instrucțiuni: rulările, apoi modelele lor).
+- **Texte noi** în ambele limbi: `Lock_SessionEnded`, `Training_Err_AlreadyRunning`,
+  `Training_Err_Superseded`, `Training_Run_State_RunningElsewhere`. Mesaje de log noi: 3013
+  (fereastră blocată fiindcă sesiunea s-a încheiat), 5054–5060 (lease-ul).
+- **Pachete** — niciunul nou.
+
+Cum s-a lucrat: contractul (interfețele din `Licenta.Core`) a fost scris de sesiunea principală,
+apoi doi subagenți au lucrat în paralel pe fișiere care nu se suprapun (migrarea 006 cu
+depozitul și testele de integrare; serviciul, view-model-urile și testele din aplicație).
+Sesiunea principală a citit tot codul, a scris documentația, a cerut un review independent, a
+verificat constatările și le-a dat spre reparare, apoi a făcut proba în aplicația reală.
+
+### Verificat la completare (pe Windows, 2026-12-05)
+
+- Build al soluției: 0 erori, 0 avertismente. `dotnet list package --vulnerable` pe cele trei
+  proiecte: nimic. Niciun fișier de versiuni nu s-a schimbat.
+- Teste C#: 3439 trecute, 3 sărite (legături simbolice), 0 picate, cu `LICENTA_TEST_SQL`
+  (LocalDB) și `LICENTA_TEST_ML` setate, deci cu testele de integrare rulate efectiv (3442 în
+  total; 3331 la închiderea pasului). Rulată pe ultimul commit de cod.
+- Testele Python nu au fost rulate din nou: niciun fișier din `ml/` nu s-a schimbat.
+- Drumul real al migrării (o bază la schema 5, cu un model și o rulare lăsată `running`, adusă
+  la 6) este acoperit de un test de integrare pe LocalDB.
+- Verificări prin mutație ale migrării 006 (făcute de subagent: fiecare condiție scoasă pe
+  rând, testele trebuie să pice): toate prinse, în afară de una echivalentă (hash-ul lease-ului
+  verificat a doua oară în `UPDATE`).
+- `SystemAwake`: cererea chiar ajunge la sistem (starea de execuție a sistemului citită înainte,
+  în timpul și după: 0x0 → 0x1 → 0x0). `powercfg /requests` cere drepturi de administrator și
+  nu a putut fi citit.
+
+### Proba din aplicație (subagent, prin UI Automation, pe baza de probă)
+
+Pe `LicentaVerify6` (schema 6) și un folder de date de probă, cu două conturi de Admin și
+proiectul „Disc” (122 de poze sintetice: 72 OK + 25 cu defect la antrenare, 18 + 7 la test).
+`LicentaDb` nu a fost atinsă. La sfârșit baza de probă, folderul de date, fișierul de
+configurare local și fișierele cu parole au fost șterse. Capturile și scripturile au rămas în
+folderul temporar al sesiunii, nu în repo.
+
+| # | Ce s-a verificat | Rezultat |
+|---|---|---|
+| A | A doua fereastră, același proiect, cât prima antrenează | Trece. Istoricul arată „În curs, în altă fereastră”, fără zonă de progres; Start dă mesajul „proiectul este antrenat chiar acum din altă fereastră” (en și ro) și nu pornește nimic: un singur rând `running`, `HeartbeatAt` avansează la 15 s, niciun al doilea job. Prima fereastră neafectată |
+| B | Fereastra care antrenează, închisă forțat | Trece. Procesele serverului ML dispar în 0,25 s. Start refuzat cât ultima reînnoire are sub 60 s (până la 56 s); la 62 s istoricul arată „Întreruptă”, Start este acceptat (54,7 s de la închidere), rularea veche devine `abandoned`, iar folderul de model rămas de la o rulare veche este șters |
+| C | Toate sesiunile revocate în timpul unei antrenări | Trece. Fereastra se blochează (după 14 s și, la a doua încercare, 50 s: sesiunea este verificată o dată pe minut) cu mesajul despre sesiune, nu trece la login; antrenarea continuă 21 de minute sub blocare. După terminarea jobului: rularea rămâne `running`, lease-ul se reînnoiește, fișierele sunt pe disc, niciun rând în `Models`. Parolă greșită: mesajul de eșec împreună cu explicația, fereastra rămâne blocată. Parola bună: rularea devine `succeeded` în 0,54 s, iar pagina arată, fără Refresh, mesajul de succes, modelul nou ales, istoricul și Start activ. Hash-urile și mărimile fișierelor sunt cele din bază |
+| D | Contul care a pornit antrenarea este dezactivat (prin SQL) | Antrenarea este oprită la următoarea reînnoire (4,1 s și 9,6 s), placa video se eliberează, niciun proces rămas. Ce vede utilizatorul depinde de ce vine întâi: fereastra trece la login („sesiunea s-a încheiat”) sau rămâne blocată; parola nu mai este acceptată; „Sign out” duce la login. Rularea rămâne `running` cu lease-ul vechi („Întreruptă”) până la următoarea pornire a altui Admin, care este acceptată |
+| E | Sesiuni revocate fără nimic în curs | Trece: fereastra trece la login cu mesajul despre sesiune, ca înainte (52,6 s) |
+| F | Logurile celor trei ferestre | Nicio eroare; nicio parolă, token, hash sau lease; evenimente noi văzute: 3013, 5056, 5057, 5058 |
+
+Ce a scos la iveală proba și s-a reparat după ea (**texte schimbate după probă, verificate doar
+prin build și teste**):
+
+- Mesajul de pe ecranul de blocare spunea „lucrarea în curs nu a fost oprită” și după ce
+  antrenarea unui cont dezactivat fusese oprită. Acum spune „Încheierea sesiunii nu oprește o
+  lucrare în curs”, adevărat în ambele cazuri.
+- Mesajul de log 5056 dădea o cauză falsă („altă pornire a închis rularea”) când reînnoirea
+  fusese refuzată din cauza contului. Acum numește ambele cauze.
+- Starea „Întreruptă” din istoric pomenește acum și contul care nu mai are dreptul să antreneze.
+
+Ce a rămas așa (mărunte, de știut):
+
+- Când un cont este dezactivat în timpul antrenării lui, mesajul „antrenarea a fost oprită”
+  nu ajunge să fie văzut (fereastra trece la login sau rămâne blocată); apare doar în log.
+- În a doua fereastră, confirmarea „antrenezi cu avertismente?” este cerută înainte ca pornirea
+  să fie refuzată.
+- Explicația despre sesiune de pe ecranul de blocare apare în bara roșie de eroare.
+- Liniile de log „…refused: the caller is not an administrator (user null)” apar pe drumurile
+  așteptate ale unei sesiuni încheiate și par o problemă de drepturi.
+- Nu se scrie nimic în log când o pornire abandonează o rulare veche sau îi șterge folderul.
+- Nu s-au putut verifica: `powercfg /requests` (cere drepturi de administrator) și repausul
+  real; evenimentele 5054, 5055, 5059, 5060 (cer o bază inaccesibilă în timpul antrenării);
+  dezactivarea prin pagina Users (s-a făcut prin SQL).
+- Prima încercare a probei C a fost întreruptă din afară (aplicația Claude s-a actualizat și a
+  închis fereastra pornită din ea): modelul terminat care aștepta deblocarea s-a pierdut, cum
+  spune limita de mai jos.
+
+### Ce a găsit review-ul independent și ce s-a făcut
+
+| Constatare | Ce s-a făcut |
+|---|---|
+| Lease-ul nu avea nicio limită: aplicația unui Admin dezactivat sau retrogradat putea ține proiectul oricât | `_Heartbeat` reînnoiește doar cât contul pornitor este Admin activ; test de integrare cu fiecare caz |
+| O stare necunoscută a sesiunii (baza inaccesibilă) era tratată ca „nu”: un model terminat era șters | `RenewSessionAsync` întreabă din nou, în ritmul verificării periodice, până află |
+| O excepție din anularea jobului putea ieși din `RunLease` și lua locul rezultatului antrenării | Bucla de reînnoire și `DisposeAsync` nu mai aruncă nimic; mesaj de log 5060 |
+| Sesiunea și cererea „fără repaus” erau ținute până la întoarcerea metodei, nu până la sfârșitul antrenării | Eliberate în pasul în care antrenarea s-a terminat |
+| Mesajul de pe ecranul de blocare pierdea explicația după o parolă greșită și nu urma limba | `ShowLockMessage` păstrează explicația și o reface la schimbarea limbii |
+| `SystemAwake` prindea doar câteva tipuri de excepții | Prinde orice: protecția este „pe cât se poate”, lucrarea continuă |
+| Aserțiuni negative bazate pe timp în teste | Făcute deterministe (ceas fals cu numărarea temporizatoarelor) |
+| `usp_TrainingRuns_List` victimă a unei interblocări cu `_Complete` (găsit de subagentul SQL) | Lista în două instrucțiuni; test de cursă care pica în 7 din 8 rulări pe varianta veche |
+
+Al doilea review independent, doar asupra reparațiilor, nu a găsit defecte importante. A
+confirmat raționamentul blocărilor din antetul migrării 006 și drumurile sesiunii din
+`ShellViewModel`. Ce a semnalat:
+
+| Constatare | Ce s-a făcut |
+|---|---|
+| Trei aserțiuni din `ShellViewModelTests` nu puteau pica (verificau „nu s-a mai întrebat” înainte ca o continuare să fi putut rula) | Se verifică acum și că ceasul fals nu a declanșat niciun temporizator |
+| Mesajul compus de pe ecranul de blocare (eșec + explicație) nu este retradus la schimbarea limbii | Lăsat: limba nu se poate schimba cu fereastra blocată |
+| Dacă temporizatorul reînnoirii ar arunca altceva decât o anulare, reînnoirile s-ar opri fără a opri jobul (apelul de închidere ar primi atunci 5) | Lăsat: nu are cum să se întâmple în practică; se vede în log (5060) |
+| `SystemAwake`: dacă `PowerSetRequest` aruncă după ce `PowerCreateRequest` a reușit, handle-ul este eliberat abia de finalizator | Lăsat |
+
+### Rămas de verificat sau de știut
+
+- **Cât un model terminat așteaptă deblocarea, proiectul rămâne al acelei aplicații**: alt
+  Admin nu îl poate antrena până când utilizatorul se autentifică, aplicația este închisă sau
+  contul este dezactivat. Nu există o preluare de către alt Admin (întrebare deschisă).
+- **Dacă aplicația este închisă cât un model terminat așteaptă deblocarea, modelul se pierde**
+  (fișierele sunt șterse la următoarea pornire a unei antrenări).
+- **Dacă baza nu poate fi atinsă exact când rezultatul se înregistrează** (`_Complete` se
+  termină cu o eroare de conexiune), rezultatul este pierdut: apelul nu se repetă, fiindcă nu se
+  știe dacă a fost aplicat (întrebare deschisă).
+- O antrenare nu supraviețuiește închiderii aplicației (serverul Python este un proces al ei).
+- Repausul pe baterie și capacul închis nu pot fi împiedicate (mai sus). După trezire
+  antrenarea continuă; dacă repausul a durat peste un minut și între timp altcineva a pornit
+  proiectul, antrenarea este oprită cu mesajul `Training_Err_Superseded`.
+- **Rezoluția de lucru** (răspunsul utilizatorului la întrebarea despre defectele mici: „nu am
+  de unde să știu, practic aplicația poate antrena orice vrea un utilizator”): modelele lucrează
+  la 512×512 pentru orice proiect. Pentru produse cu defecte foarte mici ar trebui ca rezoluția
+  să fie o setare a proiectului sau ca imaginea să fie împărțită în bucăți; neplanificat,
+  trecut la întrebări.
+- `LicentaDb` este la schema 3: `.\db\setup.ps1` aplică 004, 005 și 006.
+- Worktree-urile și branch-urile subagenților acestei completări: cele două aduse în branch și curate au fost șterse; au rămas, neatinse,
+  worktree-ul de la Pasul 5 (`.claude/worktrees/agent-a6d9e6c6ea6b2f4ed`) și branch-ul local
+  `worktree-agent-a273a184f57f657a8`.
 
 ## Ce s-a făcut la Pasul 5
 
@@ -1215,7 +1377,11 @@ Toate sunt închise, cu o precizare la a cincea:
 | Baza păstrează pentru un model o cheie, SHA-256 și mărimea fiecărui fișier, nu căi | Aceeași regulă ca la imagini |
 | Acuratețea și intervalele afișate se recalculează în aplicație din matricea de confuzie păstrată în bază | Baza poate verifica doar că numerele se potrivesc cu mărimea setului de test; ce se afișează nu depinde de ce a calculat serverul |
 | „Ținta este atinsă” se afișează doar când limita de jos a intervalului de 95% ajunge la țintă | Regula proiectului: nu se raportează o acuratețe pe care setul de test nu o susține |
-| Sesiunea este ținută în viață cât rulează o antrenare, chiar cu ecranul blocat (decis de sesiune pe 2026-12-05; se poate schimba la cerere) | Altfel o antrenare mai lungă de o oră își pierdea modelul; ecranul rămâne blocat, iar limita de 12 ore a sesiunii rămâne |
+| Sesiunea este ținută în viață cât rulează o antrenare, chiar cu ecranul blocat | Altfel o antrenare mai lungă de o oră își pierdea modelul; ecranul rămâne blocat |
+| O antrenare nu este oprită de nicio limită de timp: când sesiunea se încheie, fereastra se blochează, iar rezultatul se înregistrează după o autentificare nouă (cerut de utilizator pe 2026-12-05) | Regulile bazei rămân neschimbate (înregistrarea cere o sesiune validă de Admin); prelungirea sesiunii sau înregistrarea fără sesiune ar fi slăbit autentificarea |
+| Un proiect are o singură antrenare vie, ținută printr-un lease reînnoit la 15 secunde și socotit pierdut după 60 (cerut de utilizator pe 2026-12-05) | Baza nu poate ști altfel dacă aplicația care a pornit rularea mai există; o blocare SQL ținută pe o conexiune putea fi luată de orice client al bazei |
+| Reînnoirea lease-ului nu cere sesiune, dar cere token-ul de lease și un cont pornitor care este încă Admin activ | O antrenare trăiește mai mult decât sesiunea ei; fără condiția pe cont, un cont dezactivat ar putea ține proiectul oricât |
+| Aplicația cere sistemului să nu intre singur în repaus cât rulează o antrenare | O antrenare lungă rulează nesupravegheată; repausul cerut de utilizator nu poate fi împiedicat |
 | Într-o pagină, lucrul care nu trebuie pierdut când pagina este ocupată așteaptă cu `WhenIdleAsync` și pornește în același pas în care pagina a fost găsită liberă | Sub dispecerul WPF fiecare continuare rulează într-un pas separat; între două pași poate porni altceva |
 
 ## Cerințe ale utilizatorului de ținut minte
@@ -1322,6 +1488,9 @@ Toate sunt închise, cu o precizare la a cincea:
 - Suita Python completă durează circa 4 minute cu placa video; doar fișierele de antrenare,
   circa 2 minute. Suita C# completă, cu SQL și ML, circa 3 minute.
 - Pagina Training în UI Automation: `ProjectInput`, `SeedInput`, `MissRateInput`, `StartTrainingButton`, `CancelTrainingButton`, `RefreshTrainingButton`, `TrainingReadinessText`, `TrainingMessageBar`, `TrainingInfoBar`, `TrainingProgressBar`, `TrainingStageText`, `TrainingElapsedText`, `ModelsList`, `ModelTitleText`, `ModelAccuracyText`, `ModelTargetText`, `MakeChampionButton`, `RunsList`. Scripturile probei (PowerShell, UI Automation) nu sunt în repo.
+- O fereastră a aplicației pornită din shell-ul sesiunii este închisă odată cu actualizarea
+  aplicației Claude (văzut pe 2026-12-05, în mijlocul unei probe lungi). Proba cu două ferestre
+  se face adresând fiecare fereastră după identificatorul procesului.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
   `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
@@ -1335,9 +1504,9 @@ Toate sunt închise, cu o precizare la a cincea:
   ecran). Nu era în planul Pasului 2; de decis de utilizator.
 - **Defecte foarte mici.** O poză mare este micșorată la 512×512; un defect de câțiva pixeli
   în original poate dispărea. Soluțiile din plan: zona de interes (există) sau împărțirea
-  imaginii în bucăți (nu există). De hotărât de utilizator, pe pozele lui reale: sunt
-  defectele vizibile în copia de lucru din editorul Brush? Modelele de la Pasul 6 lucrează
-  tot la 512×512.
+  imaginii în bucăți (nu există). Modelele de la Pasul 6 lucrează tot la 512×512. Răspunsul
+  utilizatorului (2026-12-05): nu are de unde ști, aplicația trebuie să meargă pentru orice
+  produs; vezi „Rezoluția de lucru ca setare a proiectului”, mai jos.
 - **Pragurile verificărilor pe poze reale.** Neclaritatea, expunerea, duplicatele și mai ales
   diversitatea sunt calibrate doar pe imagini sintetice. La prima evaluare a unui dataset real:
   sunt semnalate poze care sunt de fapt în regulă, sau scapă poze evident proaste? Constantele
@@ -1349,12 +1518,23 @@ Toate sunt închise, cu o precizare la a cincea:
 - **Licența ponderilor MiT-B0 (SegFormer)** este cea NVIDIA, doar pentru utilizare
   necomercială (potrivită pentru o lucrare de licență; nu și pentru un produs vândut).
   Encoderul ResNet-34 (U-Net++) este Apache-2.0. Rămâne așa, sau se caută alt encoder?
-- **Sesiunea ținută în viață în timpul antrenării** (vezi „Decizii luate”): rămâne așa? Alternativa
-  este ca rezultatul unei antrenări terminate fără sesiune validă să fie păstrat pe disc și
-  înregistrat la următoarea autentificare (o funcție nouă). Aceeași funcție ar ridica și
-  limita de 12 ore.
-- **Două aplicații pe aceeași bază, pe același proiect:** a doua antrenare pornită o abandonează
-  pe prima. Este un caz care trebuie susținut?
+- **Rezoluția de lucru ca setare a proiectului** (din răspunsul utilizatorului din 2026-12-05:
+  aplicația trebuie să poată antrena orice produs, iar el nu are de unde ști dacă defectele se
+  văd la 512×512). Se adaugă o rezoluție aleasă pe proiect sau împărțirea imaginii în bucăți?
+  Este o schimbare mare (dataset, măști, modele, memorie); de hotărât înainte de Pasul 9.
+- **Preluarea unui proiect de către alt Admin** cât un model terminat așteaptă autentificarea
+  celui care l-a pornit: acum nu se poate (doar închiderea acelei aplicații sau dezactivarea
+  contului eliberează proiectul). Trebuie?
+- **Repetarea înregistrării rezultatului** când baza nu poate fi atinsă exact în acel moment:
+  acum rezultatul se pierde. Se adaugă o repetare sigură (cere o schimbare în `_Complete`, ca
+  un apel repetat să fie recunoscut)?
+- **Avertisment la pornirea unei antrenări pe baterie** (repausul nu poate fi împiedicat pe
+  baterie): se adaugă?
+- **Câte poze de test cere ținta**: evaluarea datasetului spune 300 pentru 99%, pagina Training
+  368 (intervalul exact). Se aliniază evaluarea la 368?
+- **Rata de defecte ratate pe test** a depășit rata cerută în două din trei antrenări de probă
+  (validarea nu poate garanta 1% cu puține poze cu defect). Se afișează un avertisment anume,
+  sau se cere un minim de poze cu defect pentru o rată cerută?
 
 ## Ce urmează: Pasul 7
 
@@ -1371,13 +1551,15 @@ din Pasul 6:
   segmentare. Predicția pe un lot există deja: `Bundle.predict` din `training/artifacts.py`,
   cea folosită la evaluarea pe test; se refolosește, nu se rescrie.
 - Procedurile datasetului, ale evaluării și ale antrenării cer Admin. Pagina Inspection (și
-  Operatorul) are nevoie măcar de lista proiectelor și de Champion-ul fiecăruia: migrarea 006.
+  Operatorul) are nevoie măcar de lista proiectelor și de Champion-ul fiecăruia: migrarea 007.
 - Vârful de VRAM la antrenare a fost 3,6 GiB; modelul de inspecție stă în același proces al
   serverului, care rulează un singur job o dată. De decis ce se întâmplă cu inspecția cât
-  rulează o antrenare (și invers).
+  rulează o antrenare (și invers). Dacă proiectul este antrenat chiar acum se vede din
+  `IsLive` al rulărilor (`usp_TrainingRuns_List`, care cere Admin).
 - O inspecție live care rulează mult timp fără tastatură și mouse ar bloca aplicația după
   `AutoLockMinutes`: de decis dacă inspecția în curs contează ca activitate. Pentru sesiune
-  există acum `ISessionGuard.KeepSessionAlive`.
+  există `ISessionGuard.KeepSessionAlive` (o sesiune încheiată blochează atunci fereastra în
+  loc să o părăsească) și `ISystemAwake` (calculatorul nu intră singur în repaus).
 - Orice text nou intră în ambele fișiere de resurse; un text cu un număr se scrie astfel încât
   să fie corect și pentru 1 („Poze …: {0}.”).
 - Un model nou trebuie văzut de inspecție fără repornirea aplicației: după o antrenare sau o

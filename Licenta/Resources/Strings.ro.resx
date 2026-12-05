@@ -169,7 +169,7 @@
     <value>Parolă incorectă.</value>
   </data>
   <data name="Lock_SessionEnded" xml:space="preserve">
-    <value>Sesiunea s-a încheiat. Introdu parola ca să continui; lucrarea în curs nu a fost oprită.</value>
+    <value>Sesiunea s-a încheiat. Introdu parola ca să continui. Încheierea sesiunii nu oprește o lucrare în curs.</value>
   </data>
   <data name="Page_NotAvailableYet" xml:space="preserve">
     <value>Această secțiune nu este încă disponibilă. Va fi adăugată într-o versiune următoare a aplicației.</value>
@@ -1456,7 +1456,7 @@
     <value>Abandonată</value>
   </data>
   <data name="Training_Run_State_Interrupted" xml:space="preserve">
-    <value>Întreruptă (aplicația a fost închisă sau utilizatorul s-a deconectat)</value>
+    <value>Întreruptă (aplicația a fost închisă, utilizatorul s-a deconectat sau contul nu mai are dreptul să antreneze)</value>
   </data>
   <data name="Training_Run_State_RunningElsewhere" xml:space="preserve">
     <value>În curs, în altă fereastră</value>

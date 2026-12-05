@@ -169,7 +169,7 @@
     <value>Incorrect password.</value>
   </data>
   <data name="Lock_SessionEnded" xml:space="preserve">
-    <value>Your session has ended. Enter your password to continue; the work in progress was not stopped.</value>
+    <value>Your session has ended. Enter your password to continue. The end of a session does not stop work in progress.</value>
   </data>
   <data name="Page_NotAvailableYet" xml:space="preserve">
     <value>This section is not available yet. It will be added in a later version of the application.</value>
@@ -1456,7 +1456,7 @@
     <value>Abandoned</value>
   </data>
   <data name="Training_Run_State_Interrupted" xml:space="preserve">
-    <value>Interrupted (the application was closed or the user signed out)</value>
+    <value>Interrupted (the application was closed, the user signed out, or the account may no longer train)</value>
   </data>
   <data name="Training_Run_State_RunningElsewhere" xml:space="preserve">
     <value>Running in another window</value>

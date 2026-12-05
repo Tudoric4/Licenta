@@ -279,7 +279,7 @@ internal static partial class CoreLog
     [LoggerMessage(EventId = 5055, Level = LogLevel.Information, Message = "The lease of training run {TrainingRunId} is renewed again.")]
     public static partial void TrainingLeaseRenewedAgain(this ILogger logger, long trainingRunId);
 
-    [LoggerMessage(EventId = 5056, Level = LogLevel.Warning, Message = "Training run {TrainingRunId} of project {ProjectId} is no longer this application's: its lease went stale and another start closed it. Its job is stopped.")]
+    [LoggerMessage(EventId = 5056, Level = LogLevel.Warning, Message = "Training run {TrainingRunId} of project {ProjectId} is no longer this application's: the renewal of its lease was refused (another start closed the run after the lease went stale, or the account that started it is no longer an active Admin). Its job is stopped.")]
     public static partial void TrainingLeaseLost(this ILogger logger, long trainingRunId, int projectId);
 
     [LoggerMessage(EventId = 5057, Level = LogLevel.Information, Message = "Training run {TrainingRunId} could not be closed for want of a valid session; asking whether the user signs in again. Its files are kept meanwhile.")]

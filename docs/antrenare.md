@@ -470,7 +470,10 @@ care nu este a acestei ferestre este arătată ca „în curs, în altă fereast
 Dacă aplicația este închisă cât un model terminat așteaptă deblocarea, modelul se pierde
 (fișierele lui sunt șterse la următoarea pornire a unei antrenări). Un cont dezactivat sau
 retrogradat în timpul antrenării își pierde lease-ul: antrenarea lui este oprită și rezultatul
-nu se înregistrează.
+nu se înregistrează. Fereastra acelui cont ajunge la ecranul de login sau rămâne blocată (după cum
+vine întâi reînnoirea refuzată sau verificarea sesiunii); parola nu mai este acceptată, iar
+rularea rămâne `running` cu lease-ul vechi, arătată ca „întreruptă”, până la următoarea
+pornire.
 
 **Limite cunoscute.** Cât un model terminat așteaptă deblocarea, proiectul rămâne al acelei
 aplicații: alt Admin nu îl poate antrena până când utilizatorul se autentifică, aplicația este

@@ -260,7 +260,7 @@ deblocare înlocuiește sesiunea este ignorat (poate fi despre sesiunea veche); 
 revocată). Regulile din bază nu se schimbă: sesiunea este încheiată și nimic nu mai trece cu
 token-ul ei. Se schimbă doar ce face interfața: cât o lucrare ține `KeepSessionAlive`,
 fereastra **se blochează** în loc să iasă la ecranul de login (ieșirea ar anula lucrarea), cu
-mesajul că sesiunea s-a încheiat și că lucrarea nu a fost oprită. Deblocarea este, ca
+mesajul că sesiunea s-a încheiat și că încheierea ei nu oprește lucrarea. Deblocarea este, ca
 întotdeauna, un login nou cu parola. Lucrarea care a fost refuzată între timp așteaptă
 deblocarea prin `ISessionGuard.RenewSessionAsync` și își repetă apelul cu sesiunea nouă
 (`docs/antrenare.md`, „O antrenare nu este oprită de nicio limită de timp”). Cât fereastra
