@@ -4,11 +4,189 @@
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
-      Title="{loc:Loc Nav_Inspection}">
-    <StackPanel Margin="32,16,32,24">
-        <TextBlock Text="{loc:Loc Nav_Inspection}" Style="{StaticResource PageTitleStyle}" />
-        <TextBlock Text="{loc:Loc Inspection_Description}" Style="{StaticResource PageDescriptionStyle}" />
-        <views:MessageBar Severity="Informational"
-                    Message="{loc:Loc Page_NotAvailableYet}" />
-    </StackPanel>
+      Title="{loc:Loc Nav_Inspection}"
+      ScrollViewer.CanContentScroll="False">
+    <Page.Resources>
+        <!-- The entries of these lists are data records; this gives each the name a screen reader should say. -->
+        <Style x:Key="NamedComboBoxItem" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding DisplayText, Mode=OneWay}" />
+        </Style>
+        <Style x:Key="NamedResultItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Title, Mode=OneWay}" />
+        </Style>
+        <Style x:Key="ListTitleText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <!-- A secondary line of a list entry: wraps instead of being cut and stays readable on the selection colour. -->
+        <Style x:Key="ListSecondaryText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Page.Resources>
+    <Grid Margin="32,16,32,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="340" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Row="0" Grid.ColumnSpan="2">
+            <TextBlock Text="{loc:Loc Nav_Inspection}" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock Text="{loc:Loc Inspection_Description}" Style="{StaticResource PageDescriptionStyle}" />
+        </StackPanel>
+
+        <!-- Project, source and the run itself -->
+        <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,8">
+            <StackPanel Margin="0,0,16,4">
+                <TextBlock Text="{loc:Loc Inspection_Project}" Margin="0,0,0,4" />
+                <ComboBox x:Name="InspectionProjectInput" Width="280" ItemsSource="{Binding Projects}" DisplayMemberPath="DisplayText"
+                          TextSearch.TextPath="Name" ItemContainerStyle="{StaticResource NamedComboBoxItem}"
+                          IsEnabled="{Binding CanChangeSettings, Mode=OneWay}"
+                          SelectedItem="{Binding SelectedProject, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Margin="0,0,16,4" IsEnabled="{Binding CanChangeSettings, Mode=OneWay}">
+                <TextBlock Text="{loc:Loc Inspection_Source}" Margin="0,0,0,4" />
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="SourceFolderOption" GroupName="InspectionSource" Content="{loc:Loc Inspection_SourceFolder}"
+                                 Margin="0,0,12,0" IsChecked="{Binding IsFolderSource, Mode=TwoWay}" />
+                    <RadioButton x:Name="SourceCameraOption" GroupName="InspectionSource" Content="{loc:Loc Inspection_SourceCamera}"
+                                 IsChecked="{Binding IsCameraSource, Mode=TwoWay}" />
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,16,4" VerticalAlignment="Bottom"
+                        Visibility="{Binding IsFolderSource, Converter={StaticResource BooleanToVisibility}}">
+                <ui:Button x:Name="ChooseFolderButton" Content="{loc:Loc Inspection_ChooseFolder}"
+                           Icon="{ui:SymbolIcon Folder24}" Margin="0,0,8,0"
+                           Command="{Binding ChooseFolderCommand}" />
+                <TextBlock x:Name="InspectionFolderText" Text="{Binding FolderText, Mode=OneWay}" VerticalAlignment="Center"
+                           MaxWidth="320" TextTrimming="CharacterEllipsis" ToolTip="{Binding FolderText, Mode=OneWay}"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+            <StackPanel Margin="0,0,16,4" Visibility="{Binding IsCameraSource, Converter={StaticResource BooleanToVisibility}}">
+                <TextBlock Text="{loc:Loc Inspection_CameraIndex}" Margin="0,0,0,4" />
+                <ui:TextBox x:Name="InspectionCameraIndexInput" MaxLength="1" Width="64" HorizontalAlignment="Left"
+                            IsEnabled="{Binding CanChangeSettings, Mode=OneWay}"
+                            Text="{Binding CameraIndex, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <ui:Button x:Name="StartInspectionButton" Content="{loc:Loc Inspection_Start}" Appearance="Primary"
+                       Icon="{ui:SymbolIcon Play24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding StartCommand}" />
+            <ui:Button x:Name="StopInspectionButton" Content="{loc:Loc Inspection_Stop}"
+                       Icon="{ui:SymbolIcon Stop24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding StopCommand}"
+                       Visibility="{Binding IsRunning, Converter={StaticResource BooleanToVisibility}}" />
+            <ui:Button x:Name="RecordButton" Content="{loc:Loc Inspection_Record}"
+                       Icon="{ui:SymbolIcon Save24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
+                       Command="{Binding RecordCommand}"
+                       Visibility="{Binding IsCameraSource, Converter={StaticResource BooleanToVisibility}}" />
+        </WrapPanel>
+
+        <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+            <TextBlock x:Name="NoProjectsText" Text="{loc:Loc Inspection_NoProjects}" TextWrapping="Wrap" Margin="0,0,0,8"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       Visibility="{Binding HasProjects, Converter={StaticResource InverseBooleanToVisibility}}" />
+            <views:MessageBar x:Name="InspectionMessageBar" Severity="Error" Margin="0,0,0,8"
+                              Message="{Binding ErrorMessage}" />
+            <views:MessageBar x:Name="InspectionInfoBar" Severity="Success" Margin="0,0,0,8"
+                              Message="{Binding InfoMessage}" />
+        </StackPanel>
+
+        <!-- Progress and counters -->
+        <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Margin="0,0,0,8">
+            <ProgressBar x:Name="InspectionProgressBar" Minimum="0" Margin="0,0,0,4"
+                         AutomationProperties.Name="{loc:Loc Inspection_Results}"
+                         Maximum="{Binding ProgressTotal, Mode=OneWay}"
+                         Value="{Binding ProgressDone, Mode=OneWay}"
+                         Visibility="{Binding IsFolderRunning, Converter={StaticResource BooleanToVisibility}}" />
+            <WrapPanel>
+                <TextBlock x:Name="InspectionProgressText" Text="{Binding ProgressText, Mode=OneWay}" Margin="0,0,16,0" />
+                <TextBlock x:Name="InspectionCountersText" Text="{Binding CountersText, Mode=OneWay}"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </WrapPanel>
+        </StackPanel>
+
+        <!-- The picture with its defect map -->
+        <Grid Grid.Row="4" Grid.Column="0" Margin="0,0,16,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="#FF1B1B1B" CornerRadius="6" MinHeight="240">
+                <views:InspectionOverlay x:Name="ResultOverlay"
+                                         ImageBytes="{Binding OverlayImage, Mode=OneWay}"
+                                         MaskBytes="{Binding OverlayMask, Mode=OneWay}" />
+            </Border>
+            <CheckBox x:Name="ShowMaskCheck" Grid.Row="1" Margin="0,8,0,0" Content="{loc:Loc Inspection_ShowMask}"
+                      IsChecked="{Binding ShowMask, Mode=TwoWay}" />
+        </Grid>
+
+        <!-- The verdict and the results -->
+        <Grid Grid.Row="4" Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" CornerRadius="6" Padding="16,10" Margin="0,0,0,8">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsOkVerdict}" Value="True">
+                                <Setter Property="Background" Value="#FF107C10" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsDefectVerdict}" Value="True">
+                                <Setter Property="Background" Value="#FFC42B1C" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock x:Name="VerdictText" Text="{Binding VerdictText, Mode=OneWay}" FontSize="28" FontWeight="Bold"
+                           HorizontalAlignment="Center" TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasResult}" Value="True">
+                                    <Setter Property="Foreground" Value="White" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Border>
+            <StackPanel Grid.Row="1" Margin="0,0,0,8">
+                <TextBlock x:Name="DefectTypeText" Text="{Binding DefectTypeText, Mode=OneWay}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                <TextBlock x:Name="ProbabilityText" Text="{Binding ProbabilityText, Mode=OneWay}" TextWrapping="Wrap" />
+                <TextBlock x:Name="ScoresText" Text="{Binding ScoresText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                <TextBlock x:Name="InferenceTimeText" Text="{Binding InferenceTimeText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                <TextBlock x:Name="ModelVersionText" Text="{Binding ModelVersionText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                <TextBlock x:Name="RecordedText" Text="{Binding RecordedText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+            </StackPanel>
+            <ListBox x:Name="ResultsList" Grid.Row="2" ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedResult, Mode=TwoWay}"
+                     ItemContainerStyle="{StaticResource NamedResultItem}"
+                     AutomationProperties.Name="{loc:Loc Inspection_Results}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,2">
+                            <TextBlock Text="{Binding Title, Mode=OneWay}" Style="{StaticResource ListTitleText}" />
+                            <TextBlock Text="{Binding DetailText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+    </Grid>
 </Page>

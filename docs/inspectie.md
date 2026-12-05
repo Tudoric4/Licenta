@@ -126,9 +126,12 @@ pagină și apare la următoarea listă; `CreatedAt` crește cu `InspectionId` �
     de la `IMlServerHost` (serverul nu se oprește cât sesiunea este deschisă) și deschide
     sesiunea pe server cu folderul și hash-urile modelului. `DisposeAsync` o închide.
   - `IInspectionSession.InspectFileAsync(path)`: citește fișierul (aceleași limite ca la
-    import), face copia de lucru, o scrie pe disc, cere predicția după cale, scrie masca,
-    înregistrează rândul. Un fișier care nu poate fi folosit întoarce un rezultat „sărit”, cu
-    motivul; nu aruncă și nu oprește lotul.
+    import), face copia de lucru, o scrie pe disc, cere predicția cu imaginea în cerere
+    (`PredictImageAsync`, din memorie: aceeași cale ca la cameră, fără a citi fișierul a doua
+    oară), scrie masca, înregistrează rândul. Un fișier care nu poate fi folosit întoarce un
+    rezultat „sărit”, cu motivul; nu aruncă și nu oprește lotul. O eroare a discului (copia de
+    lucru sau masca nu pot fi scrise) oprește lotul cu starea `StorageFailed`: următoarele
+    fișiere ar da aceeași eroare.
   - `IInspectionSession.PreviewAsync(frame)`: copia de lucru a cadrului, predicție cu imaginea
     în cerere; nimic pe disc, nimic în bază.
   - `IInspectionSession.RecordAsync(preview)`: scrie copia de lucru și masca previzualizării
@@ -146,7 +149,15 @@ pagină și apare la următoarea listă; `CreatedAt` crește cu `InspectionId` �
   import, în ordinea numelui, cel mult 5000; progres după fiecare fișier; anularea păstrează ce
   s-a înregistrat.
 - **Cameră:** un singur cadru în lucru; cât durează predicția, cadrele noi sunt aruncate și
-  este luat doar cel mai nou (`ICameraSession.GetLatestFrame`).
+  este luat doar cel mai nou (`ICameraSession.GetLatestFrame`, cu același tampon refolosit).
+  Cadrul devine copie de lucru direct în memorie (`ImageProcessor.TryPrepareFrame`), fără
+  codare și decodare PNG a cadrului întreg.
+- **Masca primită** este decodată o singură dată, într-un tampon împrumutat de 262 144 de
+  octeți (`MaskCodec.TryDecodeInto`), fără alocări pe cadru.
+- **Fereastra nu se blochează cât rulează o inspecție** (`IUserActivity.HoldActive()`,
+  implementat de `ShellViewModel`: cât există o reținere, `LockIfIdle` nu blochează; la
+  eliberare timpul de inactivitate pornește din acel moment) și calculatorul nu adoarme
+  (`ISystemAwake`). Dialogul de salvare al exportului este `ISaveFilePicker`.
 - **Export CSV** (`InspectionCsv`): UTF-8 cu BOM, separator `,`, RFC 4180, numere și date în
   format invariant (ISO 8601 UTC), antet în engleză. O celulă de text care începe cu `=`, `+`,
   `-`, `@`, tab sau CR primește un apostrof în față (formule în Excel). Exportă rândurile

@@ -385,6 +385,38 @@ internal static class MaskCodec
     {
         ArgumentNullException.ThrowIfNull(png);
         pixels = [];
+        var decoded = new byte[Size * Size];
+        if (!TryDecodeInto(png, decoded))
+        {
+            return false;
+        }
+
+        foreach (var value in decoded)
+        {
+            if (value > maxClassIndex)
+            {
+                return false;
+            }
+        }
+
+        pixels = decoded;
+        return true;
+    }
+
+    /// <summary>
+    /// Decodes a 512×512 single-channel PNG into <paramref name="destination"/>, which must be
+    /// exactly 512 × 512 bytes (a caller that decodes at a high rate passes a pooled array: this
+    /// is the one place that does not allocate the 256 KiB itself). No value is checked.
+    /// </summary>
+    public static bool TryDecodeInto(byte[] png, byte[] destination)
+    {
+        ArgumentNullException.ThrowIfNull(png);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (destination.Length < Size * Size)
+        {
+            throw new ArgumentException("The destination is smaller than a mask.", nameof(destination));
+        }
+
         if (png.Length == 0 || png.LongLength > MaxFileBytes)
         {
             return false;
@@ -401,30 +433,15 @@ internal static class MaskCodec
             return false;
         }
 
-        var decoded = new byte[Size * Size];
-        var handle = GCHandle.Alloc(decoded, GCHandleType.Pinned);
+        var handle = GCHandle.Alloc(destination, GCHandleType.Pinned);
         try
         {
-            if (codec.GetPixels(GrayInfo(), handle.AddrOfPinnedObject()) != SKCodecResult.Success)
-            {
-                return false;
-            }
+            return codec.GetPixels(GrayInfo(), handle.AddrOfPinnedObject()) == SKCodecResult.Success;
         }
         finally
         {
             handle.Free();
         }
-
-        foreach (var value in decoded)
-        {
-            if (value > maxClassIndex)
-            {
-                return false;
-            }
-        }
-
-        pixels = decoded;
-        return true;
     }
 
     private static SKImageInfo GrayInfo() => new(Size, Size, SKColorType.Gray8, SKAlphaType.Opaque);

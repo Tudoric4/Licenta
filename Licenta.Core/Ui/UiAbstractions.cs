@@ -76,6 +76,29 @@ public interface IFilePicker
     Task<string?> PickFolderAsync(CancellationToken cancellationToken = default);
 }
 
+/// <summary>The system dialog for choosing where a file is saved. UI thread only.</summary>
+public interface ISaveFilePicker
+{
+    /// <summary>The path of the CSV file the user chose to write; null when the dialog was cancelled.</summary>
+    /// <param name="suggestedFileName">Offered in the dialog; the user may change it.</param>
+    Task<string?> PickCsvSavePathAsync(string suggestedFileName, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Lets work that the user watches without touching the keyboard or the mouse (an inspection)
+/// count as activity: while a handle is held, the window does not lock itself after the idle
+/// time. Implemented by the main window's view-model.
+/// </summary>
+public interface IUserActivity
+{
+    /// <summary>
+    /// Until the returned object is disposed, the window is not locked for inactivity. Disposing
+    /// it counts as activity (the idle time starts from then). Thread-safe; disposing twice
+    /// counts once. Locking by the user's own request is not affected.
+    /// </summary>
+    IDisposable HoldActive();
+}
+
 /// <summary>
 /// Lets a page ask for an immediate check of the session, after the server refused a call as
 /// not authorized. When the session has ended, the user is taken back to the login screen.

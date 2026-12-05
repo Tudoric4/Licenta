@@ -1,0 +1,618 @@
+using Licenta.Core.Data;
+using Licenta.Core.Dataset;
+using Licenta.Core.Inspection;
+using Licenta.Core.Ml;
+using Licenta.Core.Ui;
+using Licenta.Core.ViewModels;
+using Licenta.Tests.Fakes;
+
+namespace Licenta.Tests.ViewModels;
+
+public sealed class InspectionViewModelTests : IDisposable
+{
+    private readonly FakeInspectionService _service = new();
+    private readonly FakeFilePicker _files = new() { Folder = @"C:\parts" };
+    private readonly FakeCameraService _camera = new();
+    private readonly FakeMlServerHost _server = new();
+    private readonly FakeSessionGuard _guard = new();
+    private readonly FakeSystemAwake _awake = new();
+    private readonly FakeUserActivity _activity = new();
+    private readonly FakeLocalizer _localizer = new();
+    private readonly ViewScope _scope = new();
+    private readonly ListLoggerProvider _logs = new();
+    private readonly InspectionViewModel _vm;
+
+    public InspectionViewModelTests()
+    {
+        _service.Projects.Add(new InspectionProject(1, Guid.NewGuid(), "Line A", null, 3, DateTime.UtcNow));
+        _service.Projects.Add(new InspectionProject(2, Guid.NewGuid(), "New line", null, null, null));
+        _vm = Create();
+    }
+
+    private InspectionViewModel Create() =>
+        new(_service, _files, _camera, _server, _guard, _awake, _activity, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+
+    public void Dispose()
+    {
+        _vm.Dispose();
+        _scope.Dispose();
+        _logs.Dispose();
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < until, "The condition did not become true in time.");
+            await Task.Delay(5);
+        }
+    }
+
+    private static async Task Within(Task task) => await task.WaitAsync(TimeSpan.FromSeconds(30));
+
+    private async Task OpenPageAsync()
+    {
+        await _vm.OnNavigatedToAsync();
+        Assert.NotNull(_vm.SelectedProject);
+    }
+
+    private async Task<Task> StartFolderAsync(bool held = false)
+    {
+        await OpenPageAsync();
+        await _vm.ChooseFolderCommand.ExecuteAsync(null);
+        if (held)
+        {
+            _service.Session.FolderGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        if (held)
+        {
+            await WaitUntilAsync(() => _service.Session.InspectedFolders.Count == 1);
+        }
+
+        return running;
+    }
+
+    private async Task<Task> StartCameraAsync()
+    {
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _service.Session.Previews >= 1 && _vm.CurrentResult is not null);
+        return running;
+    }
+
+    private static InspectionResult Skipped() => FakeInspectionSession.Result(source: InspectionSource.Folder, fileName: "bad.png") with { Skipped = ImageRejection.Corrupt };
+
+    // ===== the page =====
+
+    [Fact]
+    public void The_page_knows_its_place_and_does_nothing_until_it_is_opened()
+    {
+        Assert.Equal(AppPage.Inspection, _vm.Page);
+        Assert.Equal(0, _server.PrestartCalls);
+        Assert.Equal(0, _server.AcquireCalls);
+        Assert.False(_vm.IsRunning);
+        Assert.False(_vm.StartCommand.CanExecute(null));
+        Assert.False(_vm.StopCommand.CanExecute(null));
+        Assert.False(_vm.RecordCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Opening_the_page_pre_starts_the_server_and_lists_the_projects_preferring_one_with_a_champion()
+    {
+        _service.Projects.Reverse();
+
+        await _vm.OnNavigatedToAsync();
+
+        Assert.Equal(1, _server.PrestartCalls);
+        Assert.Equal(0, _server.AcquireCalls);
+        Assert.Equal(2, _vm.Projects.Count);
+        Assert.Equal("Line A", _vm.SelectedProject!.Name);
+        Assert.True(_vm.HasProjects);
+        Assert.Contains(TextKeys.InspectionProjectChampion, _vm.SelectedProject.DisplayText, StringComparison.Ordinal);
+        Assert.Contains(TextKeys.InspectionProjectNoChampion, _vm.Projects.Single(p => !p.HasChampion).DisplayText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_project_without_a_champion_cannot_be_started()
+    {
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+
+        _vm.SelectedProject = _vm.Projects.Single(p => !p.HasChampion);
+
+        Assert.False(_vm.StartCommand.CanExecute(null));
+        _vm.SelectedProject = _vm.Projects.Single(p => p.HasChampion);
+        Assert.True(_vm.StartCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task A_folder_run_needs_a_folder_and_a_camera_run_does_not()
+    {
+        await OpenPageAsync();
+        Assert.True(_vm.IsFolderSource);
+        Assert.False(_vm.HasFolder);
+        Assert.False(_vm.StartCommand.CanExecute(null));
+        Assert.Equal(TextKeys.InspectionNoFolder, _vm.FolderText);
+
+        await _vm.ChooseFolderCommand.ExecuteAsync(null);
+        Assert.Equal(@"C:\parts", _vm.FolderPath);
+        Assert.Equal(@"C:\parts", _vm.FolderText);
+        Assert.True(_vm.StartCommand.CanExecute(null));
+
+        _vm.IsCameraSource = true;
+        Assert.False(_vm.IsFolderSource);
+        Assert.False(_vm.ChooseFolderCommand.CanExecute(null));
+        Assert.True(_vm.StartCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Cancelling_the_folder_dialog_keeps_the_old_choice()
+    {
+        await OpenPageAsync();
+        await _vm.ChooseFolderCommand.ExecuteAsync(null);
+        _files.Folder = null;
+
+        await _vm.ChooseFolderCommand.ExecuteAsync(null);
+
+        Assert.Equal(@"C:\parts", _vm.FolderPath);
+    }
+
+    [Fact]
+    public async Task A_failing_project_list_shows_a_message_and_no_projects()
+    {
+        _service.ListStatus = InspectionStatus.NotAuthorized;
+
+        await _vm.OnNavigatedToAsync();
+
+        Assert.Empty(_vm.Projects);
+        Assert.Equal(TextKeys.ErrorNotAuthorized, _vm.ErrorMessage);
+        Assert.Equal(1, _guard.Calls);
+    }
+
+    // ===== a folder =====
+
+    [Fact]
+    public async Task A_folder_run_counts_what_it_sees_and_says_what_it_did()
+    {
+        _service.Session.FolderResults.Add(FakeInspectionSession.Result(fileName: "a.png", source: InspectionSource.Folder, recorded: true));
+        _service.Session.FolderResults.Add(FakeInspectionSession.Result(fileName: "b.png", source: InspectionSource.Folder, isDefect: true, probability: 0.9, pixels: 30, typeName: "Scratch", recorded: true));
+        _service.Session.FolderResults.Add(Skipped());
+
+        await Within(await StartFolderAsync());
+
+        Assert.False(_vm.IsRunning);
+        Assert.Equal([@"C:\parts"], _service.Session.InspectedFolders);
+        Assert.Equal(3, _vm.Results.Count);
+        Assert.Equal(["bad.png", "b.png", "a.png"], _vm.Results.Select(r => r.Title));
+        Assert.True(_vm.Results[0].IsSkipped);
+        Assert.True(_vm.Results[1].IsDefect);
+        Assert.Equal($"{TextKeys.InspectionCounters}|1|1|1", _vm.CountersText);
+        Assert.Equal($"{TextKeys.InspectionDone}|2|1|1", _vm.InfoMessage);
+        Assert.Null(_vm.ErrorMessage);
+        Assert.Equal(3, _vm.ProgressTotal);
+        Assert.Equal(3, _vm.ProgressDone);
+
+        // The page shows the newest picture that was inspected, not the skipped one.
+        Assert.True(_vm.HasResult);
+        Assert.True(_vm.IsDefectVerdict);
+        Assert.Equal(TextKeys.InspectionVerdictDefect, _vm.VerdictText);
+        Assert.Equal($"{TextKeys.InspectionDefectType}|Scratch", _vm.DefectTypeText);
+        Assert.Equal(1, _service.Session.Disposed);
+    }
+
+    [Fact]
+    public async Task While_a_run_is_going_the_window_counts_as_active_and_the_computer_stays_awake()
+    {
+        var running = await StartFolderAsync(held: true);
+
+        Assert.True(_vm.IsRunning);
+        Assert.True(_vm.IsFolderRunning);
+        Assert.False(_vm.CanChangeSettings);
+        Assert.Equal(1, _activity.Held);
+        Assert.Equal(1, _awake.Held);
+        Assert.False(_vm.StartCommand.CanExecute(null));
+        Assert.False(_vm.ChooseFolderCommand.CanExecute(null));
+        Assert.True(_vm.StopCommand.CanExecute(null));
+
+        _service.Session.FolderGate!.SetResult();
+        await Within(running);
+
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+        Assert.Equal(1, _activity.Requests);
+        Assert.Equal(1, _awake.Requests);
+        Assert.True(_vm.CanChangeSettings);
+    }
+
+    [Fact]
+    public async Task Stopping_a_folder_run_keeps_what_was_done_and_releases_everything()
+    {
+        _service.Session.FolderResults.Add(FakeInspectionSession.Result(fileName: "a.png", source: InspectionSource.Folder, recorded: true));
+        var running = await StartFolderAsync(held: true);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+
+        Assert.False(_vm.IsRunning);
+        Assert.Single(_vm.Results);
+        Assert.StartsWith(TextKeys.InspectionStopped, _vm.InfoMessage, StringComparison.Ordinal);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+        Assert.Equal(1, _service.Session.Disposed);
+    }
+
+    [Fact]
+    public async Task A_folder_without_images_says_so()
+    {
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(TextKeys.InspectionErrorNoImages, _vm.ErrorMessage);
+        Assert.Null(_vm.InfoMessage);
+    }
+
+    [Theory]
+    [InlineData(InspectionStatus.NoChampion, TextKeys.InspectionErrorNoChampion)]
+    [InlineData(InspectionStatus.ChampionChanged, TextKeys.InspectionErrorChampionChanged)]
+    [InlineData(InspectionStatus.SessionClosed, TextKeys.InspectionErrorSessionEnded)]
+    [InlineData(InspectionStatus.FolderUnavailable, TextKeys.InspectionErrorFolder)]
+    [InlineData(InspectionStatus.ProjectUnavailable, TextKeys.DatasetErrorNotFound)]
+    [InlineData(InspectionStatus.StorageFailed, TextKeys.DatasetErrorStorage)]
+    [InlineData(InspectionStatus.InvalidInput, TextKeys.ErrorGeneric)]
+    public async Task A_status_that_stops_the_open_becomes_a_message_and_releases_everything(InspectionStatus status, string key)
+    {
+        _service.OpenStatus = status;
+
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(key, _vm.ErrorMessage);
+        Assert.False(_vm.IsRunning);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+        Assert.Empty(_service.Session.InspectedFolders);
+    }
+
+    [Fact]
+    public async Task A_status_that_ends_a_folder_run_becomes_a_message()
+    {
+        _service.Session.FolderStatus = InspectionStatus.StorageFailed;
+        _service.Session.FolderResults.Add(FakeInspectionSession.Result(fileName: "a.png", source: InspectionSource.Folder, recorded: true));
+
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(TextKeys.DatasetErrorStorage, _vm.ErrorMessage);
+        Assert.Single(_vm.Results);
+        Assert.Equal(1, _service.Session.Disposed);
+    }
+
+    [Theory]
+    [InlineData(MlErrorKind.Busy)]
+    [InlineData(MlErrorKind.OutOfMemory)]
+    [InlineData(MlErrorKind.ModelUnavailable)]
+    [InlineData(MlErrorKind.StartFailed)]
+    public async Task A_server_that_cannot_help_gives_its_own_message_and_nothing_stays_held(MlErrorKind kind)
+    {
+        _service.OpenFailure = new MlServerException(kind);
+
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(TextKeys.ForMlError(kind), _vm.ErrorMessage);
+        Assert.False(_vm.IsRunning);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+        Assert.Contains(_logs.Entries, e => e.EventId.Id == 6114);
+    }
+
+    [Fact]
+    public async Task A_server_error_in_the_middle_of_a_run_ends_it_with_a_message()
+    {
+        _service.Session.FolderFailure = new MlServerException(MlErrorKind.OutOfMemory);
+
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(TextKeys.ForMlError(MlErrorKind.OutOfMemory), _vm.ErrorMessage);
+        Assert.Equal(1, _service.Session.Disposed);
+        Assert.False(_vm.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_database_failure_gives_the_generic_message()
+    {
+        _service.OpenFailure = new DataAccessException("down", new InvalidOperationException("secret detail"));
+
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(TextKeys.ErrorDatabase, _vm.ErrorMessage);
+        Assert.DoesNotContain("secret", _vm.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Leaving_the_page_does_not_stop_a_run_on_a_folder()
+    {
+        var running = await StartFolderAsync(held: true);
+
+        await _vm.OnNavigatedFromAsync();
+        await Task.Delay(50);
+
+        Assert.True(_vm.IsRunning);
+        Assert.False(running.IsCompleted);
+        Assert.Equal(0, _service.Session.Disposed);
+
+        // Coming back leaves the page as it is, and does not list the projects again.
+        await _vm.OnNavigatedToAsync();
+        Assert.True(_vm.IsRunning);
+
+        _service.Session.FolderGate!.SetResult();
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task The_newest_results_keep_their_pictures_and_older_ones_let_them_go()
+    {
+        for (var i = 0; i < 25; i++)
+        {
+            _service.Session.FolderResults.Add(FakeInspectionSession.Result(fileName: $"{i}.png", source: InspectionSource.Folder, recorded: true));
+        }
+
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(25, _vm.Results.Count);
+        Assert.All(_vm.Results.Take(InspectionViewModel.ResultsWithImages), r => Assert.True(r.HasImages));
+        Assert.All(_vm.Results.Skip(InspectionViewModel.ResultsWithImages), r => Assert.False(r.HasImages));
+    }
+
+    [Fact]
+    public async Task The_list_keeps_only_the_newest_five_hundred_results()
+    {
+        for (var i = 0; i < InspectionViewModel.MaxListedResults + 10; i++)
+        {
+            _service.Session.FolderResults.Add(FakeInspectionSession.Result(fileName: $"{i}.png", source: InspectionSource.Folder));
+        }
+
+        await Within(await StartFolderAsync());
+
+        Assert.Equal(InspectionViewModel.MaxListedResults, _vm.Results.Count);
+        Assert.Equal($"{InspectionViewModel.MaxListedResults + 9}.png", _vm.Results[0].Title);
+        Assert.Equal(InspectionViewModel.MaxListedResults + 10, int.Parse(_vm.CountersText.Split('|')[1], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task Choosing_an_old_result_reads_its_pictures_again_from_the_history()
+    {
+        for (var i = 0; i < 25; i++)
+        {
+            _service.Session.FolderResults.Add(FakeInspectionSession.Result(
+                fileName: $"{i}.png",
+                source: InspectionSource.Folder,
+                recorded: true,
+                isDefect: true,
+                pixels: 10,
+                typeName: "Scratch"));
+        }
+
+        await Within(await StartFolderAsync());
+        var old = _vm.Results[^1];
+        _service.Images[(_service.Session.Project.StorageKey, old.Result.ImageKey)] = [9, 9];
+        _service.Masks[(_service.Session.Project.StorageKey, old.Result.ImageKey)] = [8];
+
+        _vm.SelectedResult = old;
+        await Within(_vm.SelectionLoad);
+
+        Assert.Equal([9, 9], _vm.OverlayImage);
+        Assert.Equal([8], _vm.OverlayMask);
+        Assert.True(old.HasImages);
+    }
+
+    [Fact]
+    public async Task The_mask_can_be_switched_off()
+    {
+        _service.Session.FolderResults.Add(FakeInspectionSession.Result(isDefect: true, pixels: 5, typeName: "Scratch", mask: [1], source: InspectionSource.Folder));
+        await Within(await StartFolderAsync());
+        Assert.NotNull(_vm.OverlayMask);
+
+        _vm.ShowMask = false;
+
+        Assert.Null(_vm.OverlayMask);
+        Assert.NotNull(_vm.OverlayImage);
+    }
+
+    // ===== the camera =====
+
+    [Fact]
+    public async Task A_live_camera_shows_the_newest_verdict_and_can_record_it()
+    {
+        _service.Session.DefaultPreview = FakeInspectionSession.Result(isDefect: true, probability: 0.8, pixels: 12, typeName: "Dent");
+        var running = await StartCameraAsync();
+
+        Assert.True(_vm.IsRunning);
+        Assert.False(_vm.IsFolderRunning);
+        Assert.Equal([0], _camera.Opened);
+        Assert.True(_vm.IsDefectVerdict);
+        Assert.Equal(TextKeys.InspectionNotRecorded, _vm.RecordedText);
+        Assert.True(_vm.RecordCommand.CanExecute(null));
+        Assert.Empty(_vm.Results);
+
+        await _vm.RecordCommand.ExecuteAsync(null);
+
+        Assert.NotNull(_service.Session.Recorded);
+        Assert.Equal(TextKeys.InspectionRecorded, _vm.InfoMessage);
+        Assert.Single(_vm.Results);
+        Assert.True(_vm.Results[0].Result.IsRecorded);
+        Assert.Equal(TextKeys.InspectionRecorded, _vm.RecordedText);
+        Assert.False(_vm.RecordCommand.CanExecute(null));
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+
+        Assert.False(_vm.IsRunning);
+        Assert.True(_camera.Session!.IsDisposed);
+        Assert.Equal(0, _camera.Session.Subscribers);
+        Assert.Equal(1, _service.Session.Disposed);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+    }
+
+    [Fact]
+    public async Task Frames_that_arrive_while_one_is_inspected_are_dropped_and_only_one_is_in_work_at_a_time()
+    {
+        _service.Session.PreviewGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _service.Session.Previews == 1);
+
+        for (var i = 0; i < 20; i++)
+        {
+            _camera.Session!.RaiseFrameAvailable();
+        }
+
+        _service.Session.PreviewGate.SetResult();
+        await WaitUntilAsync(() => _service.Session.Previews == 2);
+        await Task.Delay(100);
+
+        Assert.Equal(2, _service.Session.Previews);
+        Assert.Equal(1, _service.Session.MaxConcurrentPreviews);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task Record_is_only_possible_with_a_preview_that_can_be_recorded()
+    {
+        _service.Session.DefaultPreview = FakeInspectionSession.Result(recorded: true);
+        var running = await StartCameraAsync();
+
+        Assert.False(_vm.RecordCommand.CanExecute(null));
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+        Assert.False(_vm.RecordCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task A_record_that_the_database_refuses_shows_a_message_and_adds_nothing()
+    {
+        var running = await StartCameraAsync();
+        _service.Session.RecordAnswer = _service.Session.DefaultPreview with { Status = InspectionStatus.ChampionChanged };
+
+        await _vm.RecordCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.InspectionErrorChampionChanged, _vm.ErrorMessage);
+        Assert.Empty(_vm.Results);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task Leaving_the_page_stops_the_camera_and_waits_for_it_to_be_released()
+    {
+        var running = await StartCameraAsync();
+
+        await _vm.OnNavigatedFromAsync();
+
+        Assert.True(running.IsCompleted);
+        Assert.False(_vm.IsRunning);
+        Assert.True(_camera.Session!.IsDisposed);
+        Assert.Equal(1, _service.Session.Disposed);
+        Assert.Equal(0, _activity.Held);
+    }
+
+    [Fact]
+    public async Task A_camera_that_cannot_be_opened_says_so_and_closes_the_session()
+    {
+        _camera.Session = null;
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+
+        await Within(_vm.StartCommand.ExecuteAsync(null));
+
+        Assert.Equal(TextKeys.DatasetErrorCamera, _vm.ErrorMessage);
+        Assert.Equal(1, _service.Session.Disposed);
+        Assert.False(_vm.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_preview_that_fails_with_a_status_ends_the_camera_run_with_a_message()
+    {
+        _service.Session.PreviewResults.Enqueue(FakeInspectionSession.Result() with { Status = InspectionStatus.NoChampion });
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+
+        await Within(_vm.StartCommand.ExecuteAsync(null));
+
+        Assert.Equal(TextKeys.InspectionErrorNoChampion, _vm.ErrorMessage);
+        Assert.False(_vm.IsRunning);
+        Assert.True(_camera.Session!.IsDisposed);
+    }
+
+    [Fact]
+    public async Task A_frame_that_cannot_be_used_is_skipped_and_the_run_goes_on()
+    {
+        _service.Session.PreviewResults.Enqueue(FakeInspectionSession.Result() with { Status = InspectionStatus.Done, Skipped = ImageRejection.Corrupt });
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _service.Session.Previews == 1);
+
+        Assert.True(_vm.IsRunning);
+        Assert.False(_vm.HasResult);
+        Assert.Equal(TextKeys.InspectionNoResult, _vm.VerdictText);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    // ===== life of the page =====
+
+    [Fact]
+    public async Task Changing_the_language_refreshes_the_texts_and_clears_old_messages()
+    {
+        await OpenPageAsync();
+        _service.OpenStatus = InspectionStatus.NoChampion;
+        await Within(_vm.StartCommand.ExecuteAsync(null).ContinueWith(_ => { }, TaskScheduler.Default));
+        var changes = new List<string?>();
+        _vm.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+        _localizer.RaiseLanguageChanged();
+
+        Assert.Contains(string.Empty, changes);
+        Assert.Null(_vm.ErrorMessage);
+    }
+
+    [Fact]
+    public void Disposing_the_page_stops_it_listening_to_language_changes()
+    {
+        using var page = Create();
+        Assert.Equal(2, _localizer.Subscribers);
+
+        page.Dispose();
+
+        Assert.Equal(1, _localizer.Subscribers);
+    }
+
+    [Fact]
+    public async Task Disposing_the_page_cancels_a_run_that_is_going()
+    {
+        var running = await StartFolderAsync(held: true);
+
+        _vm.Dispose();
+        await Within(running);
+
+        Assert.Equal(1, _service.Session.Disposed);
+        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
+    }
+
+    [Fact]
+    public void Missing_parts_are_rejected()
+    {
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _files, _camera, _server, _guard, _awake, _activity, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, _server, _guard, _awake, null!, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, null!, _guard, _awake, _activity, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+    }
+}

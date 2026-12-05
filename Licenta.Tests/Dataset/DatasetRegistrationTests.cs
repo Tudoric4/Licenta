@@ -33,6 +33,7 @@ public sealed class DatasetRegistrationTests : IDisposable
         // The SQL implementation of IEvaluationRepository is registered by AddLicentaCore once it exists.
         services.AddSingleton<IEvaluationRepository>(new FakeEvaluationRepository());
         services.AddSingleton<ITrainingRepository>(new FakeTrainingRepository());
+        services.AddSingleton<IInspectionRepository>(new FakeInspectionRepository());
         services.AddSingleton<SessionContext>();
         services.AddLicentaMl();
         services.Configure<MlOptions>(o => o.ServerDirectory = Path.Combine(Path.GetTempPath(), "licenta-registration-test-ml"));

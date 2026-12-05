@@ -244,7 +244,9 @@ public partial class App : Application
 
         // Projects, dataset and the files below the data root.
         services.AddLicentaDataset();
-        services.AddSingleton<IFilePicker, FilePicker>();
+        services.AddSingleton<FilePicker>();
+        services.AddSingleton<IFilePicker>(static sp => sp.GetRequiredService<FilePicker>());
+        services.AddSingleton<ISaveFilePicker>(static sp => sp.GetRequiredService<FilePicker>());
         services.AddSingleton<ICameraService, OpenCvCameraService>();
 
         // A training runs as long as it needs: the computer does not go to sleep under it.

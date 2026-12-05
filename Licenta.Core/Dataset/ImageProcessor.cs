@@ -95,11 +95,63 @@ internal static class ImageProcessor
 
         var upright = Upright(codec.EncodedOrigin, encoded.Width, encoded.Height, out var uprightWidth, out var uprightHeight);
 
-        using var work = new SKBitmap(new SKImageInfo(Work, Work, SKColorType.Rgba8888, SKAlphaType.Opaque));
-        using (var canvas = new SKCanvas(work))
-        using (var image = SKImage.FromBitmap(source))
-        using (var paint = new SKPaint())
+        using var work = Render(source, upright, uprightWidth, uprightHeight, roi);
+        using var png = work.Encode(SKEncodedImageFormat.Png, 100);
+        if (png is null)
         {
+            return ImageRejection.Corrupt;
+        }
+
+        prepared = new PreparedImage(format, uprightWidth, uprightHeight, png.ToArray(), PerceptualHash.Compute(work.GetPixelSpan(), Work, Work));
+        return ImageRejection.None;
+    }
+
+    /// <summary>
+    /// The 512×512 working copy of a camera frame as PNG, made exactly like the one of an imported
+    /// file (same region of interest, same placement, same resampling) but without encoding and
+    /// decoding the whole frame in between: inspection does this for every frame of a live view.
+    /// Returns null when the frame is not a valid picture.
+    /// </summary>
+    public static byte[]? TryPrepareFrame(CameraFrame frame, RegionOfInterest? roi)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!DatasetRules.IsValidImageSize(frame.Width, frame.Height) || frame.Bgra.Length != (long)frame.Width * frame.Height * 4)
+        {
+            return null;
+        }
+
+        var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        var handle = GCHandle.Alloc(frame.Bgra, GCHandleType.Pinned);
+        try
+        {
+            // The pixels stay in the caller's array; they are only read, and only until this method returns.
+            using var source = new SKBitmap();
+            if (!source.InstallPixels(info, handle.AddrOfPinnedObject(), info.RowBytes))
+            {
+                return null;
+            }
+
+            // Lets the image below share these pixels instead of copying them.
+            source.SetImmutable();
+            using var work = Render(source, SKMatrix.Identity, frame.Width, frame.Height, roi);
+            using var png = work.Encode(SKEncodedImageFormat.Png, 100);
+            return png?.ToArray();
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    /// <summary>Draws the (upright) picture, or its region of interest, into a new black 512×512 bitmap; the caller disposes it.</summary>
+    private static SKBitmap Render(SKBitmap source, SKMatrix upright, int uprightWidth, int uprightHeight, RegionOfInterest? roi)
+    {
+        var work = new SKBitmap(new SKImageInfo(Work, Work, SKColorType.Rgba8888, SKAlphaType.Opaque));
+        try
+        {
+            using var canvas = new SKCanvas(work);
+            using var image = SKImage.FromBitmap(source);
+            using var paint = new SKPaint();
             canvas.Clear(SKColors.Black);
 
             var region = PixelRegion(roi, uprightWidth, uprightHeight);
@@ -114,16 +166,13 @@ internal static class ImageProcessor
 
             // Mipmaps: a large picture is averaged down instead of sampled, so thin details fade rather than vanish at random.
             canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+            return work;
         }
-
-        using var png = work.Encode(SKEncodedImageFormat.Png, 100);
-        if (png is null)
+        catch
         {
-            return ImageRejection.Corrupt;
+            work.Dispose();
+            throw;
         }
-
-        prepared = new PreparedImage(format, uprightWidth, uprightHeight, png.ToArray(), PerceptualHash.Compute(work.GetPixelSpan(), Work, Work));
-        return ImageRejection.None;
     }
 
     /// <summary>

@@ -1,0 +1,769 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Threading.Channels;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Licenta.Core.Data;
+using Licenta.Core.Dataset;
+using Licenta.Core.Inspection;
+using Licenta.Core.Logging;
+using Licenta.Core.Ml;
+using Licenta.Core.Ui;
+using Microsoft.Extensions.Logging;
+
+namespace Licenta.Core.ViewModels;
+
+/// <summary>Texts of inspection results, shared by the Inspection and History pages.</summary>
+internal static class InspectionTexts
+{
+    public static string Verdict(ILocalizer localizer, bool isDefect) =>
+        localizer[isDefect ? TextKeys.InspectionVerdictDefect : TextKeys.InspectionVerdictOk];
+
+    public static string Percent(double value, CultureInfo culture) => value.ToString("P1", culture);
+
+    public static string Score(double value, CultureInfo culture) => value.ToString("0.000", culture);
+
+    public static string SkipReason(ILocalizer localizer, ImageRejection reason) => localizer[reason switch
+    {
+        ImageRejection.FileSize => TextKeys.InspectionSkipFileSize,
+        ImageRejection.UnknownFormat => TextKeys.InspectionSkipUnknownFormat,
+        ImageRejection.Dimensions => TextKeys.InspectionSkipDimensions,
+        ImageRejection.Corrupt => TextKeys.InspectionSkipCorrupt,
+        ImageRejection.Unreadable => TextKeys.InspectionSkipUnreadable,
+        _ => TextKeys.InspectionSkipNotStored,
+    }];
+}
+
+/// <summary>A project in the project list of the Inspection page; it can only be inspected with a Champion.</summary>
+public sealed class InspectionProjectItemViewModel : ObservableObject
+{
+    private readonly ILocalizer _localizer;
+
+    public InspectionProjectItemViewModel(InspectionProject project, ILocalizer localizer)
+    {
+        Project = project ?? throw new ArgumentNullException(nameof(project));
+        _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
+    }
+
+    public InspectionProject Project { get; }
+
+    public int ProjectId => Project.ProjectId;
+
+    public string Name => Project.Name;
+
+    public bool HasChampion => Project.HasChampion;
+
+    public string DisplayText => Project.ChampionVersion is { } version
+        ? _localizer.Format(TextKeys.InspectionProjectChampion, Project.Name, version)
+        : _localizer.Format(TextKeys.InspectionProjectNoChampion, Project.Name);
+
+    public void RefreshTexts() => OnPropertyChanged(string.Empty);
+
+    /// <summary>The text of the entry: what assistive technology reads for it.</summary>
+    public override string ToString() => DisplayText;
+}
+
+/// <summary>One image in the list of results of the Inspection page. Only the newest ones keep their pictures in memory.</summary>
+public sealed class InspectionResultItemViewModel : ObservableObject
+{
+    private readonly ILocalizer _localizer;
+
+    public InspectionResultItemViewModel(InspectionResult result, Guid storageKey, ILocalizer localizer)
+    {
+        Result = result ?? throw new ArgumentNullException(nameof(result));
+        StorageKey = storageKey;
+        _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
+    }
+
+    public InspectionResult Result { get; private set; }
+
+    public Guid StorageKey { get; }
+
+    public bool IsSkipped => !Result.IsInspected;
+
+    public bool IsDefect => Result.IsInspected && Result.IsDefect;
+
+    public string Title => Result.FileName ?? _localizer[TextKeys.HistoryCameraImage];
+
+    public string DetailText => Result.IsInspected
+        ? _localizer.Format(
+            TextKeys.InspectionItemDetail,
+            InspectionTexts.Verdict(_localizer, Result.IsDefect),
+            InspectionTexts.Percent(Result.DefectProbability, _localizer.Culture))
+        : _localizer.Format(TextKeys.InspectionItemSkipped, InspectionTexts.SkipReason(_localizer, Result.Skipped));
+
+    public bool HasImages => Result.WorkPng is not null;
+
+    /// <summary>Lets go of the pictures; they can be read again from the history when the item is selected.</summary>
+    public void DropImages()
+    {
+        if (Result.WorkPng is null && Result.MaskPng is null)
+        {
+            return;
+        }
+
+        Result = Result with { WorkPng = null, MaskPng = null };
+        OnPropertyChanged(nameof(HasImages));
+    }
+
+    public void Restore(byte[]? workPng, byte[]? maskPng)
+    {
+        Result = Result with { WorkPng = workPng, MaskPng = maskPng };
+        OnPropertyChanged(nameof(HasImages));
+    }
+
+    public void RefreshTexts() => OnPropertyChanged(string.Empty);
+
+    public override string ToString() => $"{Title}, {DetailText}";
+}
+
+/// <summary>
+/// The Inspection page (docs/inspectie.md): choose a project with a Champion model, a folder or a
+/// live camera, start, and see the verdict, the defect map and the counters of each image.
+/// </summary>
+/// <remarks>
+/// While an inspection runs it counts as user activity (the window does not lock itself) and the
+/// computer does not go to sleep. Leaving the page stops the camera and closes the session; a
+/// run on a folder goes on in the background. The session is kept open only for the run.
+/// </remarks>
+public sealed partial class InspectionViewModel : DatasetPageViewModel
+{
+    /// <summary>The newest results the list keeps.</summary>
+    internal const int MaxListedResults = 500;
+
+    /// <summary>How many of the newest results keep their pictures in memory.</summary>
+    internal const int ResultsWithImages = 20;
+
+    private readonly IInspectionService _service;
+    private readonly IFilePicker _files;
+    private readonly ICameraService _camera;
+    private readonly IMlServerHost _server;
+    private readonly ISystemAwake _awake;
+    private readonly IUserActivity _activity;
+
+    private CancellationTokenSource? _run;
+    private Task _runEnded = Task.CompletedTask;
+    private IInspectionSession? _session;
+    private Guid _runStorageKey;
+    private bool _runIsCamera;
+    private bool _isRecording;
+    private int _ok;
+    private int _defects;
+    private int _skipped;
+    private byte[]? _frameBuffer;
+    private Task _selectionLoad = Task.CompletedTask;
+
+    public InspectionViewModel(
+        IInspectionService service,
+        IFilePicker files,
+        ICameraService camera,
+        IMlServerHost server,
+        ISessionGuard guard,
+        ISystemAwake awake,
+        IUserActivity activity,
+        ILocalizer localizer,
+        ViewScope scope,
+        ILogger<InspectionViewModel> logger)
+        : base(localizer, guard, scope, logger)
+    {
+        _service = service ?? throw new ArgumentNullException(nameof(service));
+        _files = files ?? throw new ArgumentNullException(nameof(files));
+        _camera = camera ?? throw new ArgumentNullException(nameof(camera));
+        _server = server ?? throw new ArgumentNullException(nameof(server));
+        _awake = awake ?? throw new ArgumentNullException(nameof(awake));
+        _activity = activity ?? throw new ArgumentNullException(nameof(activity));
+    }
+
+    public override AppPage Page => AppPage.Inspection;
+
+    public ObservableCollection<InspectionProjectItemViewModel> Projects { get; } = [];
+
+    /// <summary>The newest results first, at most <see cref="MaxListedResults"/>.</summary>
+    public ObservableCollection<InspectionResultItemViewModel> Results { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProject))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand))]
+    public partial InspectionProjectItemViewModel? SelectedProject { get; set; }
+
+    public bool HasProject => SelectedProject is not null;
+
+    public bool HasProjects => Projects.Count > 0;
+
+    /// <summary>False while an inspection runs: it belongs to the project and the source it started with.</summary>
+    public bool CanChangeSettings => !IsRunning;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFolderSource))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(ChooseFolderCommand))]
+    public partial bool IsCameraSource { get; set; }
+
+    public bool IsFolderSource
+    {
+        get => !IsCameraSource;
+        set => IsCameraSource = !value;
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FolderText), nameof(HasFolder))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand))]
+    public partial string? FolderPath { get; private set; }
+
+    public bool HasFolder => !string.IsNullOrEmpty(FolderPath);
+
+    public string FolderText => HasFolder ? FolderPath! : Localizer[TextKeys.InspectionNoFolder];
+
+    /// <summary>Index of the camera to open; 0 is the first one.</summary>
+    [ObservableProperty]
+    public partial int CameraIndex { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeSettings), nameof(IsFolderRunning))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand), nameof(ChooseFolderCommand), nameof(RecordCommand))]
+    public partial bool IsRunning { get; private set; }
+
+    /// <summary>True while a folder is being inspected: the progress bar is shown then.</summary>
+    public bool IsFolderRunning => IsRunning && !_runIsCamera;
+
+    [ObservableProperty]
+    public partial double ProgressDone { get; private set; }
+
+    [ObservableProperty]
+    public partial double ProgressTotal { get; private set; }
+
+    public string ProgressText => ProgressTotal > 0
+        ? Localizer.Format(TextKeys.InspectionProgress, ((int)ProgressDone).ToString("N0", Localizer.Culture), ((int)ProgressTotal).ToString("N0", Localizer.Culture))
+        : string.Empty;
+
+    public string CountersText => Localizer.Format(
+        TextKeys.InspectionCounters,
+        _ok.ToString("N0", Localizer.Culture),
+        _defects.ToString("N0", Localizer.Culture),
+        _skipped.ToString("N0", Localizer.Culture));
+
+    /// <summary>Shows the defect map over the picture.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OverlayMask))]
+    public partial bool ShowMask { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(HasResult),
+        nameof(IsDefectVerdict),
+        nameof(IsOkVerdict),
+        nameof(VerdictText),
+        nameof(DefectTypeText),
+        nameof(ProbabilityText),
+        nameof(ScoresText),
+        nameof(InferenceTimeText),
+        nameof(ModelVersionText),
+        nameof(RecordedText),
+        nameof(HasMask),
+        nameof(OverlayImage),
+        nameof(OverlayMask))]
+    [NotifyCanExecuteChangedFor(nameof(RecordCommand))]
+    public partial InspectionResult? CurrentResult { get; private set; }
+
+    [ObservableProperty]
+    public partial InspectionResultItemViewModel? SelectedResult { get; set; }
+
+    public bool HasResult => CurrentResult is { IsInspected: true };
+
+    public bool IsDefectVerdict => HasResult && CurrentResult!.IsDefect;
+
+    public bool IsOkVerdict => HasResult && !CurrentResult!.IsDefect;
+
+    public string VerdictText => HasResult
+        ? InspectionTexts.Verdict(Localizer, CurrentResult!.IsDefect)
+        : Localizer[TextKeys.InspectionNoResult];
+
+    public string DefectTypeText => !IsDefectVerdict
+        ? string.Empty
+        : CurrentResult!.DefectTypeName is { } name
+            ? Localizer.Format(TextKeys.InspectionDefectType, name)
+            : Localizer[TextKeys.InspectionDefectTypeUnknown];
+
+    public string ProbabilityText => HasResult
+        ? Localizer.Format(
+            TextKeys.InspectionProbability,
+            InspectionTexts.Percent(CurrentResult!.DefectProbability, Localizer.Culture),
+            InspectionTexts.Percent(CurrentResult.Threshold, Localizer.Culture))
+        : string.Empty;
+
+    public string ScoresText => HasResult
+        ? Localizer.Format(
+            TextKeys.InspectionScores,
+            InspectionTexts.Score(CurrentResult!.PatchcoreScore, Localizer.Culture),
+            InspectionTexts.Score(CurrentResult.SegformerScore, Localizer.Culture),
+            InspectionTexts.Score(CurrentResult.UnetppScore, Localizer.Culture))
+        : string.Empty;
+
+    public string InferenceTimeText => HasResult
+        ? Localizer.Format(TextKeys.InspectionTimes, CurrentResult!.ServerMs.ToString("N0", Localizer.Culture), CurrentResult.TotalMs.ToString("N0", Localizer.Culture))
+        : string.Empty;
+
+    public string ModelVersionText => HasResult
+        ? Localizer.Format(TextKeys.InspectionModelVersion, CurrentResult!.ModelVersion)
+        : string.Empty;
+
+    /// <summary>Whether the result shown is in the history (a camera result is, only after Record).</summary>
+    public string RecordedText => !HasResult
+        ? string.Empty
+        : Localizer[CurrentResult!.IsRecorded ? TextKeys.InspectionRecorded : TextKeys.InspectionNotRecorded];
+
+    public bool HasMask => CurrentResult?.MaskPng is not null;
+
+    /// <summary>The 512×512 picture of the result shown, as PNG.</summary>
+    public byte[]? OverlayImage => CurrentResult?.WorkPng;
+
+    /// <summary>The defect map drawn over the picture; null when it is switched off or there is none.</summary>
+    public byte[]? OverlayMask => ShowMask ? CurrentResult?.MaskPng : null;
+
+    public override async Task OnNavigatedToAsync()
+    {
+        // Whoever opens this page is about to need the ML server: it starts in the background
+        // while the user chooses the settings, and stops again by itself if nothing is run.
+        _server.Prestart();
+
+        // A running inspection keeps the page as it is.
+        if (IsRunning)
+        {
+            return;
+        }
+
+        ClearMessages();
+        await RunAsync(nameof(OnNavigatedToAsync), ReloadProjectsAsync);
+    }
+
+    /// <summary>Called by the view when the page is hidden: the camera must not stay on behind another page. A run on a folder goes on.</summary>
+    public async Task OnNavigatedFromAsync()
+    {
+        if (_run is { } run && _runIsCamera)
+        {
+            await run.CancelAsync();
+            await _runEnded;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanChooseFolder))]
+    public async Task ChooseFolderAsync()
+    {
+        if (!CanChooseFolder())
+        {
+            return;
+        }
+
+        ClearMessages();
+        var folder = await _files.PickFolderAsync(ScopeToken);
+        if (folder is not null)
+        {
+            FolderPath = folder;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStart))]
+    public async Task StartAsync()
+    {
+        if (!CanStart() || SelectedProject is not { } item)
+        {
+            return;
+        }
+
+        ClearMessages();
+        ResetRun(item.Project.StorageKey);
+
+        // Before the first await: a second click finds the page running.
+        _runIsCamera = IsCameraSource;
+        IsRunning = true;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ScopeToken);
+        _run = cancellation;
+        var ended = new TaskCompletionSource();
+        _runEnded = ended.Task;
+        var folder = FolderPath;
+
+        // An inspection nobody touches for a while is still being watched: no locking, no sleep.
+        using var active = _activity.HoldActive();
+        using var awake = _awake.KeepAwake();
+        IInspectionSession? session = null;
+        try
+        {
+            var open = await _service.OpenAsync(item.Project, cancellation.Token);
+            if (open.Session is null)
+            {
+                await ShowStatusAsync(open.Status);
+                return;
+            }
+
+            session = open.Session;
+            _session = session;
+            if (_runIsCamera)
+            {
+                await RunCameraAsync(session, cancellation.Token);
+            }
+            else
+            {
+                await RunFolderAsync(session, folder!, cancellation.Token);
+            }
+        }
+        catch (MlServerException ex)
+        {
+            Logger.InspectionServerFailed(ex.Kind);
+            ErrorMessage = Localizer[TextKeys.ForMlError(ex.Kind)];
+        }
+        catch (DataAccessException ex)
+        {
+            Logger.UiDatabaseError(nameof(StartAsync), ex);
+            ErrorMessage = Localizer[TextKeys.ErrorDatabase];
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped, or the window was closed.
+        }
+        finally
+        {
+            _session = null;
+            if (session is not null)
+            {
+                await session.DisposeAsync();
+            }
+
+            _run = null;
+            cancellation.Dispose();
+            IsRunning = false;
+            ended.SetResult();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStop))]
+    public void Stop() => _run?.Cancel();
+
+    [RelayCommand(CanExecute = nameof(CanRecord))]
+    public async Task RecordAsync()
+    {
+        if (!CanRecord() || _session is not { } session || CurrentResult is not { } preview)
+        {
+            return;
+        }
+
+        ClearMessages();
+        _isRecording = true;
+        RecordCommand.NotifyCanExecuteChanged();
+        try
+        {
+            var result = await session.RecordAsync(preview, ScopeToken);
+            if (result.Status != InspectionStatus.Done)
+            {
+                await ShowStatusAsync(result.Status);
+            }
+            else if (!result.IsRecorded)
+            {
+                ErrorMessage = Localizer[TextKeys.InspectionSkipNotStored];
+            }
+            else
+            {
+                InfoMessage = Localizer[TextKeys.InspectionRecorded];
+                if (ReferenceEquals(CurrentResult, preview))
+                {
+                    CurrentResult = result;
+                }
+
+                AddResult(result);
+            }
+        }
+        catch (MlServerException ex)
+        {
+            Logger.InspectionServerFailed(ex.Kind);
+            ErrorMessage = Localizer[TextKeys.ForMlError(ex.Kind)];
+        }
+        catch (DataAccessException ex)
+        {
+            Logger.UiDatabaseError(nameof(RecordAsync), ex);
+            ErrorMessage = Localizer[TextKeys.ErrorDatabase];
+        }
+        catch (OperationCanceledException)
+        {
+            // The window was closed.
+        }
+        finally
+        {
+            _isRecording = false;
+            RecordCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    /// <summary>The last picture load started by choosing an entry of the list; for tests.</summary>
+    internal Task SelectionLoad => _selectionLoad;
+
+    protected override void OnBusyChanged()
+    {
+        StartCommand.NotifyCanExecuteChanged();
+        ChooseFolderCommand.NotifyCanExecuteChanged();
+    }
+
+    protected override void OnUiLanguageChanged()
+    {
+        foreach (var project in Projects)
+        {
+            project.RefreshTexts();
+        }
+
+        foreach (var result in Results)
+        {
+            result.RefreshTexts();
+        }
+
+        // Messages are in the old language and only say what happened a moment ago.
+        ClearMessages();
+        OnPropertyChanged(string.Empty);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _run?.Cancel();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    partial void OnShowMaskChanged(bool value) => OnPropertyChanged(nameof(OverlayMask));
+
+    partial void OnSelectedResultChanged(InspectionResultItemViewModel? value)
+    {
+        // While the camera is live, the live result is what the page shows.
+        if (value is not null && !(IsRunning && _runIsCamera))
+        {
+            _selectionLoad = ShowSelectedAsync(value);
+        }
+    }
+
+    private bool CanChooseFolder() => !IsRunning && !IsBusy && IsFolderSource;
+
+    private bool CanStart() =>
+        !IsRunning && !IsBusy && SelectedProject is { HasChampion: true } && (IsCameraSource || HasFolder);
+
+    private bool CanStop() => IsRunning;
+
+    private bool CanRecord() => IsRunning && _runIsCamera && !_isRecording && CurrentResult is { CanRecord: true };
+
+    private void ResetRun(Guid storageKey)
+    {
+        _runStorageKey = storageKey;
+        _ok = 0;
+        _defects = 0;
+        _skipped = 0;
+        ProgressDone = 0;
+        ProgressTotal = 0;
+        Results.Clear();
+        SelectedResult = null;
+        CurrentResult = null;
+        NotifyCounters();
+    }
+
+    private void NotifyCounters()
+    {
+        OnPropertyChanged(nameof(CountersText));
+        OnPropertyChanged(nameof(ProgressText));
+    }
+
+    private async Task ReloadProjectsAsync(CancellationToken token)
+    {
+        var previous = SelectedProject?.ProjectId;
+        var list = await _service.ListProjectsAsync(token);
+        if (list.Status != InspectionStatus.Done)
+        {
+            await ShowStatusAsync(list.Status);
+            return;
+        }
+
+        Projects.Clear();
+        foreach (var project in list.Projects)
+        {
+            Projects.Add(new InspectionProjectItemViewModel(project, Localizer));
+        }
+
+        OnPropertyChanged(nameof(HasProjects));
+        SelectedProject = Projects.FirstOrDefault(p => p.ProjectId == previous)
+            ?? Projects.FirstOrDefault(p => p.HasChampion)
+            ?? Projects.FirstOrDefault();
+    }
+
+    private async Task RunFolderAsync(IInspectionSession session, string folder, CancellationToken token)
+    {
+        var batch = await session.InspectFolderAsync(folder, new ProgressSink(this), token);
+        if (batch.Status != InspectionStatus.Done)
+        {
+            await ShowStatusAsync(batch.Status);
+            return;
+        }
+
+        if (!batch.Cancelled && batch.Inspected + batch.Skipped == 0)
+        {
+            ErrorMessage = Localizer[TextKeys.InspectionErrorNoImages];
+            return;
+        }
+
+        InfoMessage = Localizer.Format(
+            batch.Cancelled ? TextKeys.InspectionStopped : TextKeys.InspectionDone,
+            batch.Inspected,
+            batch.Defects,
+            batch.Skipped);
+    }
+
+    private async Task RunCameraAsync(IInspectionSession session, CancellationToken token)
+    {
+        var camera = await _camera.OpenAsync(Math.Clamp(CameraIndex, 0, 9), token);
+        if (camera is null)
+        {
+            ErrorMessage = Localizer[TextKeys.DatasetErrorCamera];
+            return;
+        }
+
+        // At most one wake-up is waiting: frames that arrive while one is being inspected are
+        // dropped, and the next round takes the newest one.
+        var signal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+        void OnFrame(object? sender, EventArgs e) => signal.Writer.TryWrite(true);
+        camera.FrameAvailable += OnFrame;
+        try
+        {
+            signal.Writer.TryWrite(true);
+            while (true)
+            {
+                await signal.Reader.ReadAsync(token);
+                if (camera.GetLatestFrame(_frameBuffer) is not { } frame)
+                {
+                    continue;
+                }
+
+                _frameBuffer = frame.Bgra;
+                var result = await session.PreviewAsync(frame, token);
+                if (result.Status != InspectionStatus.Done)
+                {
+                    await ShowStatusAsync(result.Status);
+                    return;
+                }
+
+                if (result.IsInspected)
+                {
+                    CurrentResult = result;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Stopped.
+        }
+        finally
+        {
+            camera.FrameAvailable -= OnFrame;
+            signal.Writer.TryComplete();
+            _frameBuffer = null;
+            await camera.DisposeAsync();
+        }
+    }
+
+    private void OnProgress(InspectionProgress progress)
+    {
+        ProgressTotal = progress.Total;
+        ProgressDone = progress.Processed;
+        if (progress.Last is { Status: InspectionStatus.Done } result)
+        {
+            if (result.IsInspected)
+            {
+                _ok += result.IsDefect ? 0 : 1;
+                _defects += result.IsDefect ? 1 : 0;
+                CurrentResult = result;
+            }
+            else
+            {
+                _skipped++;
+            }
+
+            AddResult(result);
+        }
+
+        NotifyCounters();
+    }
+
+    private void AddResult(InspectionResult result)
+    {
+        Results.Insert(0, new InspectionResultItemViewModel(result, _runStorageKey, Localizer));
+        if (Results.Count > MaxListedResults)
+        {
+            Results.RemoveAt(Results.Count - 1);
+        }
+
+        // The newest results keep their pictures; the others can be read from the history when chosen.
+        if (Results.Count > ResultsWithImages)
+        {
+            Results[ResultsWithImages].DropImages();
+        }
+    }
+
+    private async Task ShowSelectedAsync(InspectionResultItemViewModel item)
+    {
+        if (!item.Result.IsInspected)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!item.HasImages && item.Result.IsRecorded && item.Result.ImageKey != Guid.Empty)
+            {
+                var image = await _service.ReadImageAsync(item.StorageKey, item.Result.ImageKey, ScopeToken);
+                var mask = item.Result.DefectPixels > 0 ? await _service.ReadMaskAsync(item.StorageKey, item.Result.ImageKey, ScopeToken) : null;
+                item.Restore(image, mask);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(SelectedResult, item) && !(IsRunning && _runIsCamera))
+        {
+            CurrentResult = item.Result;
+        }
+    }
+
+    private async Task ShowStatusAsync(InspectionStatus status)
+    {
+        switch (status)
+        {
+            case InspectionStatus.Done:
+                return;
+            case InspectionStatus.NotAuthorized:
+                await ShowCommonFailureAsync(DatasetStatus.NotAuthorized, ScopeToken);
+                return;
+            case InspectionStatus.ProjectUnavailable:
+                await ShowCommonFailureAsync(DatasetStatus.NotFound, ScopeToken);
+                return;
+            case InspectionStatus.StorageFailed:
+                await ShowCommonFailureAsync(DatasetStatus.StorageFailed, ScopeToken);
+                return;
+            case InspectionStatus.NoChampion:
+                ErrorMessage = Localizer[TextKeys.InspectionErrorNoChampion];
+                return;
+            case InspectionStatus.ChampionChanged:
+                ErrorMessage = Localizer[TextKeys.InspectionErrorChampionChanged];
+                return;
+            case InspectionStatus.SessionClosed:
+                ErrorMessage = Localizer[TextKeys.InspectionErrorSessionEnded];
+                return;
+            case InspectionStatus.FolderUnavailable:
+                ErrorMessage = Localizer[TextKeys.InspectionErrorFolder];
+                return;
+            default:
+                ErrorMessage = Localizer[TextKeys.ErrorGeneric];
+                return;
+        }
+    }
+
+    /// <summary>Gets the progress of a run on a folder on the UI thread (the service resumes on the caller's context).</summary>
+    private sealed class ProgressSink(InspectionViewModel owner) : IProgress<InspectionProgress>
+    {
+        public void Report(InspectionProgress value) => owner.OnProgress(value);
+    }
+}

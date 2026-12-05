@@ -134,8 +134,25 @@ public sealed class DashboardViewModelTests : IDisposable
                 _localizer,
                 scope,
                 logs.CreateLogger<TrainingViewModel>()),
-            new InspectionViewModel(_localizer, _server),
-            new HistoryViewModel(_localizer),
+            new InspectionViewModel(
+                new FakeInspectionService(),
+                new FakeFilePicker(),
+                new FakeCameraService(),
+                _server,
+                new FakeSessionGuard(),
+                new FakeSystemAwake(),
+                new FakeUserActivity(),
+                _localizer,
+                scope,
+                logs.CreateLogger<InspectionViewModel>()),
+            new HistoryViewModel(
+                new FakeInspectionService(),
+                new FakeSaveFilePicker(),
+                new FakeSessionGuard(),
+                TimeProvider.System,
+                _localizer,
+                scope,
+                logs.CreateLogger<HistoryViewModel>()),
             new UsersViewModel(
                 new FakeUserAdminService(),
                 new FakeAuthService(),
@@ -181,16 +198,6 @@ public sealed class DashboardViewModelTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task Placeholder_pages_have_nothing_to_load_on_navigation()
-    {
-        using var page = new HistoryViewModel(_localizer);
-
-        await page.OnNavigatedToAsync();
-
-        Assert.Equal(AppPage.History, page.Page);
-    }
-
     // ===== ML server and environment check =====
 
     /// <summary>
@@ -225,6 +232,11 @@ public sealed class DashboardViewModelTests : IDisposable
         (MlErrorKind.InvalidResponse, "Ml_Err_Generic"),
         (MlErrorKind.ServerError, "Ml_Err_Generic"),
         (MlErrorKind.HostStopped, "Ml_Err_Unavailable"),
+        (MlErrorKind.SessionNotFound, "Ml_Err_SessionNotFound"),
+        (MlErrorKind.InvalidImage, "Ml_Err_InvalidImage"),
+        (MlErrorKind.ModelUnavailable, "Ml_Err_ModelUnavailable"),
+        (MlErrorKind.TorchUnavailable, "Ml_Err_TorchUnavailable"),
+        (MlErrorKind.OutOfMemory, "Ml_Err_OutOfMemory"),
     ];
 
     public static TheoryData<MlErrorKind, string> ErrorKindCases()

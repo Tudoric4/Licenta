@@ -1476,4 +1476,226 @@
   <data name="Training_Run_Warnings" xml:space="preserve">
     <value>Pornită pe o evaluare cu avertismente (avertismente: {0})</value>
   </data>
+  <data name="Ml_Err_SessionNotFound" xml:space="preserve">
+    <value>Sesiunea de inspecție s-a încheiat pe serverul ML. Pornește din nou inspecția.</value>
+  </data>
+  <data name="Ml_Err_InvalidImage" xml:space="preserve">
+    <value>Serverul ML nu a putut folosi imaginea.</value>
+  </data>
+  <data name="Ml_Err_ModelUnavailable" xml:space="preserve">
+    <value>Modelul Champion nu a putut fi încărcat. Fișierele lui pot lipsi sau pot fi modificate. Antrenează din nou proiectul.</value>
+  </data>
+  <data name="Ml_Err_TorchUnavailable" xml:space="preserve">
+    <value>PyTorch nu este disponibil în mediul ML. Rulează ml\setup.ps1, apoi încearcă din nou.</value>
+  </data>
+  <data name="Ml_Err_OutOfMemory" xml:space="preserve">
+    <value>Placa video sau calculatorul a rămas fără memorie. Închide alte aplicații și încearcă din nou.</value>
+  </data>
+  <data name="Inspection_Project" xml:space="preserve">
+    <value>Proiect</value>
+  </data>
+  <data name="Inspection_ProjectChampion" xml:space="preserve">
+    <value>{0} (Champion, versiunea {1})</value>
+  </data>
+  <data name="Inspection_ProjectNoChampion" xml:space="preserve">
+    <value>{0} (fără model Champion)</value>
+  </data>
+  <data name="Inspection_NoProjects" xml:space="preserve">
+    <value>Nu există încă niciun proiect de inspectat. Creează un proiect și antrenează un model.</value>
+  </data>
+  <data name="Inspection_Source" xml:space="preserve">
+    <value>Sursa imaginilor</value>
+  </data>
+  <data name="Inspection_SourceFolder" xml:space="preserve">
+    <value>Folder cu imagini</value>
+  </data>
+  <data name="Inspection_SourceCamera" xml:space="preserve">
+    <value>Cameră live</value>
+  </data>
+  <data name="Inspection_ChooseFolder" xml:space="preserve">
+    <value>Alege folderul</value>
+  </data>
+  <data name="Inspection_NoFolder" xml:space="preserve">
+    <value>Niciun folder ales.</value>
+  </data>
+  <data name="Inspection_CameraIndex" xml:space="preserve">
+    <value>Numărul camerei</value>
+  </data>
+  <data name="Inspection_Start" xml:space="preserve">
+    <value>Pornește inspecția</value>
+  </data>
+  <data name="Inspection_Stop" xml:space="preserve">
+    <value>Oprește</value>
+  </data>
+  <data name="Inspection_Record" xml:space="preserve">
+    <value>Înregistrează rezultatul</value>
+  </data>
+  <data name="Inspection_ShowMask" xml:space="preserve">
+    <value>Arată harta defectelor</value>
+  </data>
+  <data name="Inspection_VerdictOk" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Inspection_VerdictDefect" xml:space="preserve">
+    <value>DEFECT</value>
+  </data>
+  <data name="Inspection_NoResult" xml:space="preserve">
+    <value>Niciun rezultat încă.</value>
+  </data>
+  <data name="Inspection_DefectType" xml:space="preserve">
+    <value>Tipul defectului: {0}</value>
+  </data>
+  <data name="Inspection_DefectTypeUnknown" xml:space="preserve">
+    <value>Tipul defectului: nedeterminat</value>
+  </data>
+  <data name="Inspection_Probability" xml:space="preserve">
+    <value>Probabilitatea de defect: {0} (pragul de decizie {1})</value>
+  </data>
+  <data name="Inspection_Scores" xml:space="preserve">
+    <value>Scoruri: PatchCore {0}, SegFormer {1}, U-Net++ {2}</value>
+  </data>
+  <data name="Inspection_Times" xml:space="preserve">
+    <value>Timp: {0} ms pe server, {1} ms în total</value>
+  </data>
+  <data name="Inspection_ModelVersion" xml:space="preserve">
+    <value>Versiunea modelului {0}</value>
+  </data>
+  <data name="Inspection_Recorded" xml:space="preserve">
+    <value>Înregistrat în istoric.</value>
+  </data>
+  <data name="Inspection_NotRecorded" xml:space="preserve">
+    <value>Neînregistrat.</value>
+  </data>
+  <data name="Inspection_Progress" xml:space="preserve">
+    <value>Imagini inspectate: {0} din {1}.</value>
+  </data>
+  <data name="Inspection_Counters" xml:space="preserve">
+    <value>OK: {0} · Cu defect: {1} · Omise: {2}</value>
+  </data>
+  <data name="Inspection_Results" xml:space="preserve">
+    <value>Rezultate</value>
+  </data>
+  <data name="Inspection_ItemDetail" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="Inspection_ItemSkipped" xml:space="preserve">
+    <value>Omisă: {0}</value>
+  </data>
+  <data name="Inspection_Skip_FileSize" xml:space="preserve">
+    <value>fișierul este gol sau prea mare</value>
+  </data>
+  <data name="Inspection_Skip_UnknownFormat" xml:space="preserve">
+    <value>nu este o imagine acceptată</value>
+  </data>
+  <data name="Inspection_Skip_Dimensions" xml:space="preserve">
+    <value>dimensiunea imaginii nu este acceptată</value>
+  </data>
+  <data name="Inspection_Skip_Corrupt" xml:space="preserve">
+    <value>imaginea este deteriorată</value>
+  </data>
+  <data name="Inspection_Skip_Unreadable" xml:space="preserve">
+    <value>fișierul nu a putut fi citit</value>
+  </data>
+  <data name="Inspection_Skip_NotStored" xml:space="preserve">
+    <value>rezultatul nu a putut fi înregistrat</value>
+  </data>
+  <data name="Inspection_Done" xml:space="preserve">
+    <value>Inspecție încheiată: {0} inspectate, {1} cu defect, {2} omise.</value>
+  </data>
+  <data name="Inspection_Stopped" xml:space="preserve">
+    <value>Inspecție oprită: {0} inspectate, {1} cu defect, {2} omise.</value>
+  </data>
+  <data name="Inspection_Err_NoChampion" xml:space="preserve">
+    <value>Acest proiect nu are un model Champion. Antrenează un model și fă-l Champion mai întâi.</value>
+  </data>
+  <data name="Inspection_Err_ChampionChanged" xml:space="preserve">
+    <value>Modelul Champion s-a schimbat în timp ce o imagine era înregistrată. Imaginea nu a fost înregistrată. Pornește din nou inspecția.</value>
+  </data>
+  <data name="Inspection_Err_SessionEnded" xml:space="preserve">
+    <value>Sesiunea de inspecție este închisă.</value>
+  </data>
+  <data name="Inspection_Err_Folder" xml:space="preserve">
+    <value>Folderul nu a putut fi citit.</value>
+  </data>
+  <data name="Inspection_Err_NoImages" xml:space="preserve">
+    <value>Folderul nu conține imagini de inspectat.</value>
+  </data>
+  <data name="Inspection_Picker_FolderTitle" xml:space="preserve">
+    <value>Alege folderul cu imaginile de inspectat</value>
+  </data>
+  <data name="History_Project" xml:space="preserve">
+    <value>Proiect</value>
+  </data>
+  <data name="History_AllProjects" xml:space="preserve">
+    <value>Toate proiectele</value>
+  </data>
+  <data name="History_Verdict" xml:space="preserve">
+    <value>Rezultat</value>
+  </data>
+  <data name="History_AllVerdicts" xml:space="preserve">
+    <value>Toate rezultatele</value>
+  </data>
+  <data name="History_Source" xml:space="preserve">
+    <value>Sursă</value>
+  </data>
+  <data name="History_AllSources" xml:space="preserve">
+    <value>Toate sursele</value>
+  </data>
+  <data name="History_SourceFolder" xml:space="preserve">
+    <value>Folder</value>
+  </data>
+  <data name="History_SourceCamera" xml:space="preserve">
+    <value>Cameră</value>
+  </data>
+  <data name="History_From" xml:space="preserve">
+    <value>De la</value>
+  </data>
+  <data name="History_To" xml:space="preserve">
+    <value>Până la</value>
+  </data>
+  <data name="History_Refresh" xml:space="preserve">
+    <value>Reîncarcă</value>
+  </data>
+  <data name="History_LoadMore" xml:space="preserve">
+    <value>Încarcă mai multe</value>
+  </data>
+  <data name="History_Export" xml:space="preserve">
+    <value>Exportă CSV</value>
+  </data>
+  <data name="History_Empty" xml:space="preserve">
+    <value>Nicio inspecție nu corespunde filtrelor.</value>
+  </data>
+  <data name="History_CameraImage" xml:space="preserve">
+    <value>Imagine de la cameră</value>
+  </data>
+  <data name="History_RowInfo" xml:space="preserve">
+    <value>{0} · {1} · {2}</value>
+  </data>
+  <data name="History_SelectHint" xml:space="preserve">
+    <value>Alege o inspecție ca să vezi imaginea.</value>
+  </data>
+  <data name="History_ImageMissing" xml:space="preserve">
+    <value>Imaginea acestei inspecții nu este disponibilă pe acest calculator.</value>
+  </data>
+  <data name="History_Exporting" xml:space="preserve">
+    <value>Export în curs: {0} rânduri scrise.</value>
+  </data>
+  <data name="History_Exported" xml:space="preserve">
+    <value>Au fost exportate {0} rânduri.</value>
+  </data>
+  <data name="History_ExportedTruncated" xml:space="preserve">
+    <value>Au fost exportate {0} rânduri, cât încape într-un fișier. Restrânge filtrele ca să exporți restul.</value>
+  </data>
+  <data name="History_ExportFailed" xml:space="preserve">
+    <value>Fișierul nu a putut fi scris. Alege alt loc.</value>
+  </data>
+  <data name="History_Picker_CsvTitle" xml:space="preserve">
+    <value>Exportă istoricul</value>
+  </data>
+  <data name="History_Picker_CsvFilter" xml:space="preserve">
+    <value>Fișiere CSV</value>
+  </data>
+  <data name="History_InferenceTime" xml:space="preserve">
+    <value>Timp de inferență: {0} ms</value>
+  </data>
 </root>

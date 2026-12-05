@@ -1476,4 +1476,226 @@
   <data name="Training_Run_Warnings" xml:space="preserve">
     <value>Started on an evaluation with warnings (warnings: {0})</value>
   </data>
+  <data name="Ml_Err_SessionNotFound" xml:space="preserve">
+    <value>The inspection session ended on the ML server. Start the inspection again.</value>
+  </data>
+  <data name="Ml_Err_InvalidImage" xml:space="preserve">
+    <value>The ML server could not use the image.</value>
+  </data>
+  <data name="Ml_Err_ModelUnavailable" xml:space="preserve">
+    <value>The Champion model could not be loaded. Its files may be missing or changed. Train the project again.</value>
+  </data>
+  <data name="Ml_Err_TorchUnavailable" xml:space="preserve">
+    <value>PyTorch is not available in the ML environment. Run ml\setup.ps1, then try again.</value>
+  </data>
+  <data name="Ml_Err_OutOfMemory" xml:space="preserve">
+    <value>The graphics card or the computer ran out of memory. Close other applications and try again.</value>
+  </data>
+  <data name="Inspection_Project" xml:space="preserve">
+    <value>Project</value>
+  </data>
+  <data name="Inspection_ProjectChampion" xml:space="preserve">
+    <value>{0} (Champion, version {1})</value>
+  </data>
+  <data name="Inspection_ProjectNoChampion" xml:space="preserve">
+    <value>{0} (no Champion model)</value>
+  </data>
+  <data name="Inspection_NoProjects" xml:space="preserve">
+    <value>There is no project to inspect yet. Create a project and train a model first.</value>
+  </data>
+  <data name="Inspection_Source" xml:space="preserve">
+    <value>Source of the images</value>
+  </data>
+  <data name="Inspection_SourceFolder" xml:space="preserve">
+    <value>Folder with images</value>
+  </data>
+  <data name="Inspection_SourceCamera" xml:space="preserve">
+    <value>Live camera</value>
+  </data>
+  <data name="Inspection_ChooseFolder" xml:space="preserve">
+    <value>Choose folder</value>
+  </data>
+  <data name="Inspection_NoFolder" xml:space="preserve">
+    <value>No folder chosen.</value>
+  </data>
+  <data name="Inspection_CameraIndex" xml:space="preserve">
+    <value>Camera number</value>
+  </data>
+  <data name="Inspection_Start" xml:space="preserve">
+    <value>Start inspection</value>
+  </data>
+  <data name="Inspection_Stop" xml:space="preserve">
+    <value>Stop</value>
+  </data>
+  <data name="Inspection_Record" xml:space="preserve">
+    <value>Record result</value>
+  </data>
+  <data name="Inspection_ShowMask" xml:space="preserve">
+    <value>Show the defect map</value>
+  </data>
+  <data name="Inspection_VerdictOk" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Inspection_VerdictDefect" xml:space="preserve">
+    <value>DEFECT</value>
+  </data>
+  <data name="Inspection_NoResult" xml:space="preserve">
+    <value>No result yet.</value>
+  </data>
+  <data name="Inspection_DefectType" xml:space="preserve">
+    <value>Defect type: {0}</value>
+  </data>
+  <data name="Inspection_DefectTypeUnknown" xml:space="preserve">
+    <value>Defect type: not determined</value>
+  </data>
+  <data name="Inspection_Probability" xml:space="preserve">
+    <value>Defect probability: {0} (decision threshold {1})</value>
+  </data>
+  <data name="Inspection_Scores" xml:space="preserve">
+    <value>Scores: PatchCore {0}, SegFormer {1}, U-Net++ {2}</value>
+  </data>
+  <data name="Inspection_Times" xml:space="preserve">
+    <value>Time: {0} ms on the server, {1} ms in total</value>
+  </data>
+  <data name="Inspection_ModelVersion" xml:space="preserve">
+    <value>Model version {0}</value>
+  </data>
+  <data name="Inspection_Recorded" xml:space="preserve">
+    <value>Recorded in the history.</value>
+  </data>
+  <data name="Inspection_NotRecorded" xml:space="preserve">
+    <value>Not recorded.</value>
+  </data>
+  <data name="Inspection_Progress" xml:space="preserve">
+    <value>Images inspected: {0} of {1}.</value>
+  </data>
+  <data name="Inspection_Counters" xml:space="preserve">
+    <value>OK: {0} · With defects: {1} · Skipped: {2}</value>
+  </data>
+  <data name="Inspection_Results" xml:space="preserve">
+    <value>Results</value>
+  </data>
+  <data name="Inspection_ItemDetail" xml:space="preserve">
+    <value>{0} · {1}</value>
+  </data>
+  <data name="Inspection_ItemSkipped" xml:space="preserve">
+    <value>Skipped: {0}</value>
+  </data>
+  <data name="Inspection_Skip_FileSize" xml:space="preserve">
+    <value>the file is empty or too large</value>
+  </data>
+  <data name="Inspection_Skip_UnknownFormat" xml:space="preserve">
+    <value>not a supported image</value>
+  </data>
+  <data name="Inspection_Skip_Dimensions" xml:space="preserve">
+    <value>the picture size is not supported</value>
+  </data>
+  <data name="Inspection_Skip_Corrupt" xml:space="preserve">
+    <value>the image is damaged</value>
+  </data>
+  <data name="Inspection_Skip_Unreadable" xml:space="preserve">
+    <value>the file could not be read</value>
+  </data>
+  <data name="Inspection_Skip_NotStored" xml:space="preserve">
+    <value>the result could not be recorded</value>
+  </data>
+  <data name="Inspection_Done" xml:space="preserve">
+    <value>Inspection finished: {0} inspected, {1} with defects, {2} skipped.</value>
+  </data>
+  <data name="Inspection_Stopped" xml:space="preserve">
+    <value>Inspection stopped: {0} inspected, {1} with defects, {2} skipped.</value>
+  </data>
+  <data name="Inspection_Err_NoChampion" xml:space="preserve">
+    <value>This project has no Champion model. Train a model and make it the Champion first.</value>
+  </data>
+  <data name="Inspection_Err_ChampionChanged" xml:space="preserve">
+    <value>The Champion changed while an image was being recorded. That image was not recorded. Start the inspection again.</value>
+  </data>
+  <data name="Inspection_Err_SessionEnded" xml:space="preserve">
+    <value>The inspection session is closed.</value>
+  </data>
+  <data name="Inspection_Err_Folder" xml:space="preserve">
+    <value>The folder could not be read.</value>
+  </data>
+  <data name="Inspection_Err_NoImages" xml:space="preserve">
+    <value>The folder has no images to inspect.</value>
+  </data>
+  <data name="Inspection_Picker_FolderTitle" xml:space="preserve">
+    <value>Choose the folder with the images to inspect</value>
+  </data>
+  <data name="History_Project" xml:space="preserve">
+    <value>Project</value>
+  </data>
+  <data name="History_AllProjects" xml:space="preserve">
+    <value>All projects</value>
+  </data>
+  <data name="History_Verdict" xml:space="preserve">
+    <value>Result</value>
+  </data>
+  <data name="History_AllVerdicts" xml:space="preserve">
+    <value>All results</value>
+  </data>
+  <data name="History_Source" xml:space="preserve">
+    <value>Source</value>
+  </data>
+  <data name="History_AllSources" xml:space="preserve">
+    <value>All sources</value>
+  </data>
+  <data name="History_SourceFolder" xml:space="preserve">
+    <value>Folder</value>
+  </data>
+  <data name="History_SourceCamera" xml:space="preserve">
+    <value>Camera</value>
+  </data>
+  <data name="History_From" xml:space="preserve">
+    <value>From</value>
+  </data>
+  <data name="History_To" xml:space="preserve">
+    <value>To</value>
+  </data>
+  <data name="History_Refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="History_LoadMore" xml:space="preserve">
+    <value>Load more</value>
+  </data>
+  <data name="History_Export" xml:space="preserve">
+    <value>Export CSV</value>
+  </data>
+  <data name="History_Empty" xml:space="preserve">
+    <value>No inspection matches the filters.</value>
+  </data>
+  <data name="History_CameraImage" xml:space="preserve">
+    <value>Camera image</value>
+  </data>
+  <data name="History_RowInfo" xml:space="preserve">
+    <value>{0} · {1} · {2}</value>
+  </data>
+  <data name="History_SelectHint" xml:space="preserve">
+    <value>Select an inspection to see its image.</value>
+  </data>
+  <data name="History_ImageMissing" xml:space="preserve">
+    <value>The image of this inspection is not available on this computer.</value>
+  </data>
+  <data name="History_Exporting" xml:space="preserve">
+    <value>Exporting: {0} rows written.</value>
+  </data>
+  <data name="History_Exported" xml:space="preserve">
+    <value>Exported {0} rows.</value>
+  </data>
+  <data name="History_ExportedTruncated" xml:space="preserve">
+    <value>Exported {0} rows, the most that one file holds. Narrow the filters to export the rest.</value>
+  </data>
+  <data name="History_ExportFailed" xml:space="preserve">
+    <value>The file could not be written. Choose another place.</value>
+  </data>
+  <data name="History_Picker_CsvTitle" xml:space="preserve">
+    <value>Export the history</value>
+  </data>
+  <data name="History_Picker_CsvFilter" xml:space="preserve">
+    <value>CSV files</value>
+  </data>
+  <data name="History_InferenceTime" xml:space="preserve">
+    <value>Inference time: {0} ms</value>
+  </data>
 </root>

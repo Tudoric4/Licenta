@@ -28,7 +28,7 @@ namespace Licenta.Core.ViewModels;
 /// disposed from anywhere.
 /// </para>
 /// </remarks>
-public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IDisposable
+public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IUserActivity, IDisposable
 {
     /// <summary>How often the inactivity is evaluated.</summary>
     internal static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(5);
@@ -53,6 +53,9 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
 
     /// <summary>How many callers of <see cref="KeepSessionAlive"/> have not disposed their handle yet.</summary>
     private int _keepAlive;
+
+    /// <summary>How many callers of <see cref="HoldActive"/> have not disposed their handle yet.</summary>
+    private int _activeHolds;
 
     /// <summary>Counts the unlocks begun; lets a session check know that one overlapped it.</summary>
     private int _unlocks;
@@ -171,13 +174,20 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
     /// <summary>Locks when there was no input for the configured time. Returns true if it locked.</summary>
     public bool LockIfIdle()
     {
-        if (IsLocked || _leaving || !_inactivity.IsIdle)
+        // Work the user is watching (an inspection) counts as activity.
+        if (IsLocked || _leaving || Volatile.Read(ref _activeHolds) > 0 || !_inactivity.IsIdle)
         {
             return false;
         }
 
         Lock();
         return IsLocked;
+    }
+
+    public IDisposable HoldActive()
+    {
+        Interlocked.Increment(ref _activeHolds);
+        return new ActiveHold(this);
     }
 
     /// <summary>Returns true when the window was unlocked (or rebuilt for changed account data).</summary>
@@ -568,6 +578,23 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
 
         /// <summary>The session has ended: the window was left, or locked until a fresh login.</summary>
         Ended,
+    }
+
+    /// <summary>One request not to lock for inactivity; releasing it counts as activity, and disposing it twice counts once.</summary>
+    private sealed class ActiveHold(ShellViewModel owner) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                Interlocked.Decrement(ref owner._activeHolds);
+
+                // The idle time starts when the watched work ends, not when the user last touched anything.
+                owner._inactivity.RecordActivity();
+            }
+        }
     }
 
     /// <summary>One request to keep the session alive; disposing it twice counts once.</summary>

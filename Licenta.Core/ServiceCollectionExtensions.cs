@@ -3,6 +3,7 @@ using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
+using Licenta.Core.Inspection;
 using Licenta.Core.Ml;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
@@ -84,6 +85,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IDatasetService, DatasetService>();
         services.TryAddSingleton<IDatasetEvaluationService, DatasetEvaluationService>();
         services.TryAddSingleton<ITrainingService, TrainingService>();
+        services.TryAddSingleton<IInspectionService, InspectionService>();
 
         return services;
     }
@@ -138,6 +140,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<FirstAdminViewModel>();
         services.TryAddScoped<ShellViewModel>();
         services.TryAddScoped<ISessionGuard>(static sp => sp.GetRequiredService<ShellViewModel>());
+        services.TryAddScoped<IUserActivity>(static sp => sp.GetRequiredService<ShellViewModel>());
         services.TryAddScoped<DashboardViewModel>();
         services.TryAddScoped<ProjectSelection>();
         services.TryAddScoped<ProjectsViewModel>();

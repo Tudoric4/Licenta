@@ -234,6 +234,64 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.False(vm.LockIfIdle());
     }
 
+    // ----- Work that counts as activity (an inspection) -----
+
+    [Fact]
+    public void HoldActive_keeps_the_window_from_locking_however_long_nobody_touches_it()
+    {
+        var vm = Create();
+        using var hold = ((IUserActivity)vm).HoldActive();
+
+        _time.Advance(Timeout * 3);
+
+        Assert.False(vm.LockIfIdle());
+        Assert.False(vm.IsLocked);
+    }
+
+    [Fact]
+    public void Releasing_the_hold_starts_the_idle_time_from_that_moment()
+    {
+        var vm = Create();
+        var hold = vm.HoldActive();
+        _time.Advance(Timeout * 3);
+
+        hold.Dispose();
+
+        Assert.False(vm.LockIfIdle());
+        _time.Advance(Timeout - TimeSpan.FromSeconds(1));
+        Assert.False(vm.LockIfIdle());
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(vm.LockIfIdle());
+    }
+
+    [Fact]
+    public void Every_hold_has_to_be_released_and_releasing_one_twice_counts_once()
+    {
+        var vm = Create();
+        var first = vm.HoldActive();
+        var second = vm.HoldActive();
+        _time.Advance(Timeout * 2);
+
+        first.Dispose();
+        first.Dispose();
+        Assert.False(vm.LockIfIdle());
+
+        second.Dispose();
+        _time.Advance(Timeout);
+        Assert.True(vm.LockIfIdle());
+    }
+
+    [Fact]
+    public void A_hold_does_not_unlock_a_window_that_was_locked_by_hand()
+    {
+        var vm = Create();
+        using var hold = vm.HoldActive();
+
+        vm.Lock();
+
+        Assert.True(vm.IsLocked);
+    }
+
     // ----- Unlock -----
 
     [Fact]

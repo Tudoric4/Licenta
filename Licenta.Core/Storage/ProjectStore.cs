@@ -36,6 +36,12 @@ internal static class ProjectPaths
 
     public static string Mask(Guid storageKey, Guid maskKey) => $"projects/{storageKey:N}/masks/{maskKey:N}.png";
 
+    /// <summary>The working copy of an inspected image (docs/inspectie.md, "Fișiere pe disc").</summary>
+    public static string Inspection(Guid storageKey, Guid imageKey) => $"projects/{storageKey:N}/inspections/{imageKey:N}.png";
+
+    /// <summary>The defect map predicted for an inspected image; it exists only when the map has a marked pixel.</summary>
+    public static string InspectionMask(Guid storageKey, Guid imageKey) => $"projects/{storageKey:N}/inspections/{imageKey:N}.mask.png";
+
     /// <summary>The four files of a trained model, with fixed names (docs/antrenare.md, "Fișierele unui model").</summary>
     public const string PatchcoreFile = "patchcore.safetensors";
     public const string SegformerFile = "segformer.safetensors";

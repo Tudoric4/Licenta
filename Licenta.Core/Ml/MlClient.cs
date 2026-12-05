@@ -293,11 +293,21 @@ public sealed class MlClient : IMlClient
             return false;
         }
 
-        // Decoded into a buffer of the cap's size: more than that fails, nothing is kept.
-        byte[] buffer = new byte[MlApi.MaxMaskBytes];
-        return Convert.TryFromBase64String(p.MaskPng, buffer, out int written)
-            && written >= PngSignature.Length
-            && buffer.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature);
+        // Nothing is decoded here and nothing is allocated (this runs for every frame of a live
+        // view): the text is checked as base64 and for the size it decodes to, and only its first
+        // twelve characters, which are the first nine bytes, are decoded, for the PNG signature.
+        // The caller decodes the map once, with GetMaskBytes, when it uses it.
+        if (!System.Buffers.Text.Base64.IsValid(p.MaskPng, out int decodedLength)
+            || decodedLength < PngSignature.Length
+            || decodedLength > MlApi.MaxMaskBytes)
+        {
+            return false;
+        }
+
+        Span<byte> head = stackalloc byte[9];
+        return Convert.TryFromBase64Chars(p.MaskPng.AsSpan(0, 12), head, out int written)
+            && written == head.Length
+            && head[..PngSignature.Length].SequenceEqual(PngSignature);
     }
 
     private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
