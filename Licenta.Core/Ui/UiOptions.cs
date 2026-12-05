@@ -25,6 +25,13 @@ public sealed class UiOptions
     /// <summary>Minutes without keyboard or mouse input after which the application locks.</summary>
     public int AutoLockMinutes { get; set; } = 15;
 
+    /// <summary>
+    /// False (the default): a second copy of the application on this computer refuses to start,
+    /// because each copy would run its own ML server on the same graphics card. True only to try,
+    /// on one machine, how several computers share one database.
+    /// </summary>
+    public bool AllowMultipleInstances { get; set; }
+
     /// <summary>The defaults as preferences. Valid only after <see cref="UiOptionsValidator"/> accepted the options.</summary>
     public UserPreferences ToPreferences() =>
         PreferenceNames.TryParseLanguage(Language, out var language) && PreferenceNames.TryParseTheme(Theme, out var theme)

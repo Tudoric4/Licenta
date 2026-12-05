@@ -84,6 +84,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IProjectService, ProjectService>();
         services.TryAddSingleton<IDatasetService, DatasetService>();
         services.TryAddSingleton<IDatasetEvaluationService, DatasetEvaluationService>();
+        services.TryAddSingleton<InspectionActivity>();
         services.TryAddSingleton<ITrainingService, TrainingService>();
         services.TryAddSingleton<IInspectionService, InspectionService>();
 

@@ -24,6 +24,9 @@ public static class InspectionRules
     /// <summary>Camera frames in a row that cannot be used before a live run gives up (a camera that only sends rubbish).</summary>
     public const int MaxUnusableFrames = 30;
 
+    /// <summary>The longest interval, in seconds, between two results a camera run records by itself.</summary>
+    public const int MaxAutoRecordSeconds = 3600;
+
     /// <summary>The working copy of an inspected image and its defect map are far smaller; anything larger is not ours.</summary>
     public const long MaxStoredFileBytes = 8L * 1024 * 1024;
 

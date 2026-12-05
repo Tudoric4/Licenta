@@ -109,7 +109,7 @@ public sealed class MlInspectionIntegrationTests : IDisposable
             sessionContext.SignIn(new AuthenticatedUser(2, "Operator.User", Role.Operator), token);
 
             var store = new ProjectStore(new FixedRootGuard(SafeFile.CanonicalDirectory(_dataRoot)));
-            var service = new InspectionService(repo, store, client, host, sessionContext, TimeProvider.System, NullLogger<InspectionService>.Instance);
+            var service = new InspectionService(repo, store, client, host, new InspectionActivity(), sessionContext, TimeProvider.System, NullLogger<InspectionService>.Instance);
             var info = new InspectionProject(7, _storageKey, "Line A", null, 1, DateTime.UtcNow);
 
             var opened = await service.OpenAsync(info, limit.Token);

@@ -196,12 +196,17 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
         var found = await SearchPlansAsync(needle);
         for (var attempt = 1; attempt < 10 && !isPopulated(found); attempt++)
         {
-            // Make the plans again, write Query Store out, search: a cached plan that is evicted
-            // under memory pressure is only worth anything if it is searched soon after it is made.
+            // Make the plans again and search at once: under memory pressure a cached plan is
+            // evicted within moments, and writing Query Store out first takes longer than that.
+            // Only when that is not enough is Query Store written out and the search repeated.
             await Task.Delay(200);
             await exercise();
-            await FlushQueryStoreAsync();
             found = await SearchPlansAsync(needle);
+            if (!isPopulated(found))
+            {
+                await FlushQueryStoreAsync();
+                found = await SearchPlansAsync(needle);
+            }
         }
 
         return found;

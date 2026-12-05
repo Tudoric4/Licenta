@@ -134,6 +134,9 @@ public enum TrainingStatus
     /// <summary>The database refused to start: the project is being trained right now by another running application.</summary>
     AlreadyRunning,
 
+    /// <summary>An inspection is running in this application and holds the graphics card; nothing was written.</summary>
+    InspectionRunning,
+
     /// <summary>
     /// The run is no longer this application's: its lease was refused. Either it could not be
     /// renewed for longer than the lease time and the project was started again elsewhere, or the

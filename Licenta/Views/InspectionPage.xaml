@@ -81,6 +81,13 @@
                             IsEnabled="{Binding CanChangeSettings, Mode=OneWay}"
                             Text="{Binding CameraIndex, UpdateSourceTrigger=PropertyChanged}" />
             </StackPanel>
+            <StackPanel Margin="0,0,16,4" Visibility="{Binding IsCameraSource, Converter={StaticResource BooleanToVisibility}}"
+                        ToolTip="{loc:Loc Inspection_AutoRecordHint}">
+                <TextBlock Text="{loc:Loc Inspection_AutoRecord}" Margin="0,0,0,4" />
+                <ui:TextBox x:Name="InspectionAutoRecordInput" MaxLength="4" Width="88" HorizontalAlignment="Left"
+                            IsEnabled="{Binding CanChangeSettings, Mode=OneWay}"
+                            Text="{Binding AutoRecordSeconds, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
             <ui:Button x:Name="StartInspectionButton" Content="{loc:Loc Inspection_Start}" Appearance="Primary"
                        Icon="{ui:SymbolIcon Play24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
                        Command="{Binding StartCommand}" />

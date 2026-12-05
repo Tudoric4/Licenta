@@ -25,6 +25,7 @@ internal sealed class InspectionService : IInspectionService
     private readonly IProjectStore _store;
     private readonly IMlClient _ml;
     private readonly IMlServerHost _host;
+    private readonly InspectionActivity _activity;
     private readonly SessionContext _session;
     private readonly TimeProvider _time;
     private readonly ILogger<InspectionService> _logger;
@@ -34,10 +35,12 @@ internal sealed class InspectionService : IInspectionService
         IProjectStore store,
         IMlClient ml,
         IMlServerHost host,
+        InspectionActivity activity,
         SessionContext session,
         TimeProvider time,
         ILogger<InspectionService> logger)
     {
+        _activity = activity ?? throw new ArgumentNullException(nameof(activity));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _ml = ml ?? throw new ArgumentNullException(nameof(ml));
@@ -88,12 +91,24 @@ internal sealed class InspectionService : IInspectionService
             return new InspectionOpenResult(InspectionStatus.NoChampion, null);
         }
 
-        // The server stays up as long as the session is open (and nobody else may use the card).
-        var lease = await _host.AcquireAsync(cancellationToken).ConfigureAwait(false);
+        // From here until the session is closed a training is refused before it writes anything.
+        var active = _activity.Enter();
+        IMlServerLease lease;
+        try
+        {
+            // The server stays up as long as the session is open (and nobody else may use the card).
+            lease = await _host.AcquireAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            active.Dispose();
+            throw;
+        }
+
         Session? session = null;
         try
         {
-            session = new Session(this, project, lease);
+            session = new Session(this, project, lease, active);
             var status = await session.LoadAsync(cancellationToken).ConfigureAwait(false);
             if (status != InspectionStatus.Done)
             {
@@ -112,6 +127,7 @@ internal sealed class InspectionService : IInspectionService
             else
             {
                 lease.Dispose();
+                active.Dispose();
             }
 
             throw;
@@ -374,6 +390,7 @@ internal sealed class InspectionService : IInspectionService
     {
         private readonly InspectionService _service;
         private readonly IMlServerLease _lease;
+        private readonly IDisposable _active;
         private readonly SemaphoreSlim _gate = new(1, 1);
         private readonly CancellationTokenSource _life = new();
         private readonly CancellationToken _lifeToken;
@@ -386,11 +403,12 @@ internal sealed class InspectionService : IInspectionService
         private int _modelVersion;
         private int _disposed;
 
-        public Session(InspectionService service, InspectionProject project, IMlServerLease lease)
+        public Session(InspectionService service, InspectionProject project, IMlServerLease lease, IDisposable active)
         {
             _service = service;
             Project = project;
             _lease = lease;
+            _active = active;
             _lifeToken = _life.Token;
         }
 
@@ -589,6 +607,7 @@ internal sealed class InspectionService : IInspectionService
             finally
             {
                 _lease.Dispose();
+                _active.Dispose();
                 _service._logger.InspectionSessionClosed(Project.ProjectId);
                 _life.Dispose();
             }

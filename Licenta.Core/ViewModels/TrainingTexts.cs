@@ -52,6 +52,7 @@ internal static class TrainingTexts
     {
         TrainingStatus.GateClosed => TextKeys.TrainingErrorGateClosed,
         TrainingStatus.AlreadyRunning => TextKeys.TrainingErrorAlreadyRunning,
+        TrainingStatus.InspectionRunning => TextKeys.TrainingErrorInspectionRunning,
         TrainingStatus.Superseded => TextKeys.TrainingErrorSuperseded,
         TrainingStatus.DatasetChanged => TextKeys.TrainingErrorDatasetChanged,
         TrainingStatus.NotEnoughData => TextKeys.TrainingErrorNotEnoughData,

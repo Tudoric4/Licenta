@@ -15,6 +15,7 @@ public static class TextKeys
     public const string ErrorGeneric = "Error_Generic";
     public const string ErrorDatabase = "Error_Database";
     public const string ErrorConfig = "Error_Config";
+    public const string ErrorAlreadyRunning = "Error_AlreadyRunning";
     public const string ErrorSchemaMismatch = "Error_SchemaMismatch";
     public const string ErrorSessionEnded = "Error_SessionEnded";
     public const string ErrorNotAuthorized = "Error_NotAuthorized";
@@ -100,6 +101,8 @@ public static class TextKeys
     public const string InspectionChooseFolder = "Inspection_ChooseFolder";
     public const string InspectionNoFolder = "Inspection_NoFolder";
     public const string InspectionCameraIndex = "Inspection_CameraIndex";
+    public const string InspectionAutoRecord = "Inspection_AutoRecord";
+    public const string InspectionAutoRecordHint = "Inspection_AutoRecordHint";
     public const string InspectionStart = "Inspection_Start";
     public const string InspectionStop = "Inspection_Stop";
     public const string InspectionRecord = "Inspection_Record";
@@ -398,6 +401,7 @@ public static class TextKeys
     public const string TrainingMessageChampion = "Training_Msg_Champion";
     public const string TrainingErrorGateClosed = "Training_Err_GateClosed";
     public const string TrainingErrorAlreadyRunning = "Training_Err_AlreadyRunning";
+    public const string TrainingErrorInspectionRunning = "Training_Err_InspectionRunning";
     public const string TrainingErrorSuperseded = "Training_Err_Superseded";
     public const string TrainingErrorDatasetChanged = "Training_Err_DatasetChanged";
     public const string TrainingErrorInvalidSettings = "Training_Err_InvalidSettings";

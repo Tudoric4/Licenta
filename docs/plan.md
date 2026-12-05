@@ -560,13 +560,18 @@ de server este în `docs/api.md`, „Inferența (Pasul 7)”.
 - **Aplicația trimite poza în cerere și pentru folder**, nu doar pentru cameră. Forma cu cale de
   fișier a endpoint-ului există și este testată, dar aplicația nu o folosește: serverul nu
   citește nimic din folderele utilizatorului.
-- **Camera: verdict continuu pe cel mai nou cadru, doar afișat; în istoric ajunge un cadru numai
-  la „Record”.** Planul nu spunea ce se înregistrează; fără un semnal de la linie, fiecare cadru
-  ar fi însemnat zeci de rânduri pe secundă pentru aceeași piesă.
+- **Camera: verdict continuu pe cel mai nou cadru, doar afișat; în istoric ajunge un cadru la
+  „Record” și, dacă utilizatorul a ales un interval în secunde, câte unul la fiecare interval.**
+  Planul nu spunea ce se înregistrează; fără un semnal de la linie, fiecare cadru ar fi însemnat
+  zeci de rânduri pe secundă pentru aceeași piesă.
 - **Se păstrează cele mai noi 10 000 de inspecții pe proiect**; cele mai vechi sunt șterse de
   baza de date la înregistrarea uneia noi, iar aplicația le șterge fișierele.
 - O sesiune de inspecție pe server există doar cât o inspecție este în curs și nu există în
-  același timp cu un job de antrenare sau de evaluare (`409 gpu_busy`, în ambele sensuri).
+  același timp cu un job de antrenare sau de evaluare (`409 gpu_busy`, în ambele sensuri). O
+  antrenare cerută cât rulează o inspecție este refuzată de aplicație înainte de a înregistra
+  rularea.
+- Pe un calculator rulează o singură copie a aplicației: două copii ar porni două servere ML pe
+  aceeași placă video.
 - O inspecție în curs contează ca activitate: fereastra nu se blochează singură cât rulează, iar
   sistemul nu intră singur în repaus.
 - „Folder cu fișiere invalide nu oprește lotul” este adevărat pentru fișierele care nu sunt poze

@@ -267,6 +267,9 @@
   <data name="Ml_Err_RestartLimit" xml:space="preserve">
     <value>Serverul ML a eșuat de mai multe ori la rând. Încearcă din nou peste câteva minute.</value>
   </data>
+  <data name="Error_AlreadyRunning" xml:space="preserve">
+    <value>Aplicația este deja pornită pe acest calculator. Folosește fereastra deja deschisă; dacă nu există una, aplicația rulează sub alt cont Windows.</value>
+  </data>
   <data name="Ml_Err_Busy" xml:space="preserve">
     <value>Placa grafică este ocupată cu altă operație. Încearcă din nou după ce se termină.</value>
   </data>
@@ -1335,6 +1338,9 @@
   <data name="Training_Err_GateClosed" xml:space="preserve">
     <value>Baza de date nu a permis antrenarea: datasetul nu are o evaluare actuală sau evaluarea este roșie. Evaluează din nou datasetul în pagina Dataset.</value>
   </data>
+  <data name="Training_Err_InspectionRunning" xml:space="preserve">
+    <value>O inspecție este în curs și folosește placa grafică. Oprește inspecția, apoi pornește antrenarea.</value>
+  </data>
   <data name="Training_Err_AlreadyRunning" xml:space="preserve">
     <value>Proiectul este antrenat chiar acum din altă fereastră a aplicației. Așteaptă să se termine acea antrenare. Dacă fereastra aceea a fost închisă în timpul antrenării, încearcă din nou peste un minut.</value>
   </data>
@@ -1526,6 +1532,12 @@
   </data>
   <data name="Inspection_Stop" xml:space="preserve">
     <value>Oprește</value>
+  </data>
+  <data name="Inspection_AutoRecord" xml:space="preserve">
+    <value>Înregistrare automată (s)</value>
+  </data>
+  <data name="Inspection_AutoRecordHint" xml:space="preserve">
+    <value>Câte secunde trec între două rezultate pe care camera live le înregistrează singură în istoric. 0: un rezultat se înregistrează doar cu butonul.</value>
   </data>
   <data name="Inspection_Record" xml:space="preserve">
     <value>Înregistrează rezultatul</value>

@@ -421,6 +421,7 @@ public sealed class TrainingViewModelTests : IDisposable
     [Theory]
     [InlineData(TrainingStatus.GateClosed, TextKeys.TrainingErrorGateClosed)]
     [InlineData(TrainingStatus.AlreadyRunning, TextKeys.TrainingErrorAlreadyRunning)]
+    [InlineData(TrainingStatus.InspectionRunning, TextKeys.TrainingErrorInspectionRunning)]
     [InlineData(TrainingStatus.Superseded, TextKeys.TrainingErrorSuperseded)]
     [InlineData(TrainingStatus.DatasetChanged, TextKeys.TrainingErrorDatasetChanged)]
     [InlineData(TrainingStatus.NotEnoughData, TextKeys.TrainingErrorNotEnoughData)]

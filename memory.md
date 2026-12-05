@@ -1,7 +1,8 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-05, la închiderea Pasului 7 (inspecția și istoricul).
+Ultima actualizare: 2026-12-05, după completarea Pasului 7 (înregistrare automată la cameră, o
+singură copie a aplicației, antrenare refuzată cât rulează o inspecție).
 
 ## Unde suntem
 
@@ -149,22 +150,78 @@ Toate constatările reale au fost reparate (commit `8b5b74b`):
 - **De văzut de utilizator, pe `LicentaDb`** (după `.\db\setup.ps1`): o inspecție pe poze
   reale, cu un model antrenat pe ele; camera folosită pe linie (nu cea a laptopului); o rulare
   live de ore (aici s-au măsurat 20 de minute).
-- Două ferestre ale aplicației pe același calculator au fiecare serverul ei Python, deci
-  excluderea dintre inspecție și antrenare nu ține între ferestre: ambele pot încărca placa
-  video deodată.
-- O antrenare pornită cât rulează o inspecție în aceeași fereastră este refuzată cu mesajul
-  „ocupat”, dar rămâne în istoricul rulărilor ca eșuată (cod `server_unavailable`), cu urma
-  erorii în log.
+- Două ferestre ale aplicației și antrenarea pornită cât rulează o inspecție: rezolvate la
+  completarea pasului (mai jos).
 - Antrenarea și evaluarea nu țin fereastra neblocată (doar inspecția o face): fereastra se
   blochează după `AutoLockMinutes`, iar lucrul continuă.
 - La cameră, textul de sub rezultat arată „Not recorded” pentru cadrul curent imediat după un
   „Record” (cadrul înregistrat a fost deja înlocuit de următorul); confirmarea este în bara de
   informații.
 - History nu are un text cu numărul de rânduri; lista se prelungește cu „Load more”.
-- Operatorul vede și exportă inspecțiile tuturor conturilor (hotărât așa; vezi întrebările).
+- Operatorul vede și exportă inspecțiile tuturor conturilor (confirmat de utilizator).
 - Limba este o preferință a contului: alt cont pornește în limba lui.
 - Nu s-au putut proba: anularea unui export din interfață, `504 load_timeout` cu un model real
   (doar în teste, cu ceas fals).
+
+## Completarea Pasului 7 (2026-12-05): răspunsurile utilizatorului la întrebările pasului
+
+Utilizatorul a răspuns la cele șase întrebări de la închiderea pasului. Trei au cerut cod:
+
+- **Înregistrare automată la cameră, la un interval ales de utilizator, pe lângă buton.** Pagina
+  Inspection are, la sursa „cameră”, câmpul „Automatic recording (s)”: 0 (implicit) înseamnă doar
+  cu butonul; 1–3600 înregistrează câte un rezultat de fiecare dată când intervalul a trecut de
+  la ultimul rezultat înregistrat (de buton sau automat). Valoarea se alege înainte de pornire și
+  rămâne cea aleasă cât utilizatorul este autentificat (nu se păstrează între porniri). O
+  înregistrare automată care eșuează din cauza discului sau a bazei oprește inspecția. Rezultatele
+  înregistrate de la cameră sunt acum și numărate în linia „OK · Cu defect”.
+  (`InspectionViewModel.RunCameraAsync`, `InspectionRules.MaxAutoRecordSeconds`.)
+- **O singură copie a aplicației pe calculator.** `Licenta.Core/Ui/SingleInstance.cs` (un obiect
+  de sistem cu nume, valabil pentru toate conturile Windows); a doua copie afișează un mesaj și
+  se închide. `Ui:AllowMultipleInstances` (implicit `false`) o permite pentru probe cu două
+  ferestre. Limită acceptată și documentată: un alt cont Windows care ține aplicația pornită o
+  blochează pentru ceilalți.
+- **O antrenare cerută cât rulează o inspecție este refuzată înainte de a crea rularea.**
+  `InspectionActivity` este marcat de `InspectionService.OpenAsync` cât există o sesiune;
+  `TrainingService` întreabă chiar înainte de a înregistra rularea (`TrainingStatus.InspectionRunning`,
+  mesaj propriu). Refuzul serverului (`409 gpu_busy`) rămâne pentru o inspecție deschisă exact
+  între întrebare și pornirea jobului.
+
+Celelalte trei rămân cum erau (trecute la „Decizii luate”): 10 000 de inspecții pe proiect,
+Operatorul vede și exportă tot istoricul, zona de interes blocată după primul model.
+
+### Verificat la completare (pe Windows, 2026-12-05)
+
+- Build al soluției: 0 erori, 0 avertismente. Niciun pachet nou.
+- Teste C#, cu `LICENTA_TEST_SQL` (LocalDB) și `LICENTA_TEST_ML`, pe codul final: 3900 trecute,
+  3 sărite (legături simbolice), 0 picate (3903 în total; 3886 la închiderea pasului).
+- Testele Python nu au fost rulate din nou: niciun fișier din `ml/` nu s-a schimbat.
+- Review independent: nimic important; observațiile mărunte reale au fost aplicate (butonul
+  repornește intervalul, un mesaj vechi de eroare dispare la următoarea înregistrare reușită,
+  textul celei de-a doua copii pomenește și alt cont Windows, teste care nu mai depind de o
+  pauză fixă).
+
+### Proba din aplicație (subagent, prin UI Automation, pe baza de probă)
+
+Pe `LicentaVerify7b` (schema 7), cu 202 poze sintetice (150 OK, 52 cu defect; 40 în setul de
+test) și un Champion antrenat pe placa video în 36 de minute (pe test: 40 din 40, interval de
+95% 91,2–100%). `LicentaDb` nu a fost atinsă; baza de probă, folderul de date, fișierul local de
+configurare și parolele au fost șterse (verificat și de sesiune).
+
+| # | Ce s-a verificat | Rezultat |
+|---|---|---|
+| A | A doua copie a aplicației | Afișează mesajul și se închide; prima fereastră (care antrena) neafectată. Cu `AllowMultipleInstances` pornesc două |
+| B | Interval 0, cameră 20 s | Niciun rând în `Inspections` |
+| B | Interval 3, cameră 35 s, un „Record” la mijloc | 10 rânduri de cameră; distanțele dintre cele automate: 3,0–3,1 s; lista arată 10 rezultate; nicio eroare |
+| B | Câmpul | Ascuns la folder, vizibil la cameră, dezactivat cât rulează; 99999 devine 3600, −5 devine 0; „abc” rămâne scris în câmp (în cod valoarea veche rămâne în vigoare; în probă nu s-a confirmat care a fost folosită); textele în română sunt corecte |
+| C | Antrenare cerută în timpul unei rulări pe folder (2 500 de poze) | Mesajul „An inspection is running and uses the graphics card…”; `TrainingRuns` neschimbat (3 → 3); inspecția a continuat; după oprirea ei antrenarea pornește |
+| D | Logurile | Niciun `[ERR]`; liniile așteptate pentru a doua copie și pentru refuz |
+
+**Schimbat după probă, verificat doar prin build și teste:** butonul repornește intervalul;
+mesajul de eroare vechi dispare; numărarea rezultatelor de la cameră în linia de contoare; textul
+celei de-a doua copii („…dacă nu există una, aplicația rulează sub alt cont Windows”).
+
+De știut: la cameră refuzul antrenării se vede rar, pentru că părăsirea paginii Inspection
+oprește camera (hotărât la Pasul 7); o rulare pe folder continuă și refuză antrenarea.
 
 ## Ce s-a făcut la Pasul 6
 
@@ -1525,13 +1582,15 @@ Toate sunt închise, cu o precizare la a cincea:
 | Rezoluția de lucru rămâne 512×512 pentru orice proiect; pentru defecte mici se folosește zona de interes (decis de utilizator pe 2026-12-05, „cu posibilitatea de a schimba pe viitor”) | Alternativele (rezoluție aleasă pe proiect, împărțirea imaginii în bucăți) sunt schimbări mari; se revine doar dacă pe poze reale defectele nu se văd în copia de lucru din editorul Brush |
 | Un proiect al cărui model terminat așteaptă autentificarea celui care l-a pornit nu poate fi preluat de alt Admin (decis de utilizator pe 2026-12-05, „cu posibilitatea de a schimba pe viitor”) | Cu un singur calculator și de obicei un singur Admin situația nu apare; dacă se revine, varianta discutată este un buton „Preia proiectul”, cu confirmare |
 | Aplicația face copia de lucru 512×512 și o trimite serverului în cerere, și pentru folder, și pentru cameră | Un singur drum de preprocesare, același ca la dataset; serverul nu citește fișiere din afara folderului de date |
-| La cameră: previzualizare continuă, iar în istoric intră doar cadrul pentru care operatorul apasă „Înregistrează rezultatul” | Altfel istoricul s-ar umple cu câteva cadre pe secundă ale aceluiași produs |
-| Se păstrează cele mai noi 10 000 de inspecții pe proiect; baza le scoate pe cele vechi, aplicația le șterge fișierele | Tabelul și discul nu cresc fără limită |
+| La cameră: previzualizare continuă; în istoric intră cadrul pentru care operatorul apasă „Înregistrează rezultatul” și, dacă a ales un interval în secunde, câte un cadru la fiecare interval (cerut de utilizator pe 2026-12-05) | Altfel istoricul s-ar umple cu câteva cadre pe secundă ale aceluiași produs |
+| Se păstrează cele mai noi 10 000 de inspecții pe proiect; baza le scoate pe cele vechi, aplicația le șterge fișierele (confirmat de utilizator pe 2026-12-05) | Tabelul și discul nu cresc fără limită |
+| Pe un calculator rulează o singură copie a aplicației (cerut de utilizator pe 2026-12-05) | Două copii ar porni două servere ML pe aceeași placă video, fără să știe una de alta |
+| O antrenare cerută cât rulează o inspecție este refuzată de aplicație înainte de a înregistra rularea (cerut de utilizator pe 2026-12-05) | Refuzul serverului venea după ce rularea era în bază și lăsa o rulare eșuată în istoric |
 | Sesiunea de inspecție de pe server există doar cât rulează o inspecție și se exclude cu joburile (evaluare, antrenare) | Placa video are 8 GB; modelele se antrenează pe rând, fără un model de inspecție lângă ele |
 | O inspecție în curs contează ca activitate: fereastra nu se blochează singură, calculatorul nu intră singur în repaus | O inspecție live rulează fără tastatură și mouse; blocarea manuală rămâne posibilă |
 | Inspecția se oprește când sesiunea utilizatorului se încheie | Fiecare inspecție se înregistrează pe contul care o face; fără sesiune nu se poate înregistra |
-| Operatorul vede toate proiectele nearhivate și tot istoricul | Inspecția este munca Operatorului; istoricul nu conține date ale conturilor în afară de nume |
-| Zona de interes nu mai poate fi schimbată după ce proiectul are un model | Modelul a învățat pe decupajul de la antrenare; alt decupaj la inspecție ar da rezultate fără legătură cu raportul |
+| Operatorul vede toate proiectele nearhivate și tot istoricul, pe care îl poate și exporta (confirmat de utilizator pe 2026-12-05) | Inspecția este munca Operatorului; istoricul nu conține date ale conturilor în afară de nume |
+| Zona de interes nu mai poate fi schimbată după ce proiectul are un model (confirmat de utilizator pe 2026-12-05) | Modelul a învățat pe decupajul de la antrenare; alt decupaj la inspecție ar da rezultate fără legătură cu raportul |
 | Inspecția folosește doar modelul Champion; versiunea modelului este scrisă de bază, nu primită de la aplicație | Baza nu are încredere în client |
 | Într-o pagină, lucrul care nu trebuie pierdut când pagina este ocupată așteaptă cu `WhenIdleAsync` și pornește în același pas în care pagina a fost găsită liberă | Sub dispecerul WPF fiecare continuare rulează într-un pas separat; între două pași poate porni altceva |
 
@@ -1653,6 +1712,14 @@ Toate sunt închise, cu o precizare la a cincea:
   `HistorySourceFilter`, `RefreshHistoryButton`, `ExportCsvButton`, `HistoryList`, `LoadMoreButton`).
 - O probă lungă dată unui singur subagent i-a umplut contextul înainte de curățenie; proba se
   împarte în două, iar curățenia o verifică sesiunea.
+- Testul „secrete în planuri” al antrenării a mai picat o dată, cu calculatorul încărcat (o
+  antrenare reală în paralel): planul procedurii era scos din memorie înainte de a fi căutat.
+  Verificarea prealabilă caută acum imediat după apel și reapelează doar procedura căutată;
+  după schimbare, trei rulări complete la rând fără picări (două cu proba din aplicație încă în lucru).
+- Proba cu două ferestre ale aplicației cere `"Ui": { "AllowMultipleInstances": true }` în
+  `appsettings.Local.json`.
+- Importatorul de probă (în folderul temporar al sesiunii, nu în repo) are nevoie de fișierul
+  `runtimeconfig` al aplicației lângă el. O antrenare pe 202 poze a durat 36 de minute.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
   `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
@@ -1692,17 +1759,8 @@ Toate sunt închise, cu o precizare la a cincea:
   (validarea nu poate garanta 1% cu puține poze cu defect). Se afișează un avertisment anume,
   sau se cere un minim de poze cu defect pentru o rată cerută?
 
-- **Camera la inspecție**: previzualizare continuă și buton „Înregistrează rezultatul” (planul
-  nu spunea ce intră în istoric). Rămâne așa, sau se vrea înregistrare automată la un interval?
-- **Păstrarea a 10 000 de inspecții pe proiect** (cele mai vechi se șterg, cu fișierele lor):
-  este o limită potrivită?
-- **Operatorul vede și exportă inspecțiile tuturor conturilor.** Rămâne așa, sau doar pe ale lui?
-- **O singură fereastră a aplicației pe calculator?** Două ferestre pot folosi placa video
-  deodată (fiecare cu serverul ei). Se poate împiedica pornirea celei de-a doua.
-- **Zona de interes blocată după primul model**: pentru a o schimba trebuie un proiect nou. Se
-  vrea în schimb o cale explicită (schimbarea zonei șterge modelele)?
-- **O antrenare refuzată pentru că rulează o inspecție** rămâne în istoricul rulărilor ca
-  eșuată. Se schimbă (refuz înainte de a crea rularea)?
+- **Intervalul de înregistrare automată** se alege la fiecare autentificare (pornește de la 0).
+  Se păstrează pe cont sau pe proiect (ar cere o migrare)?
 
 ## Ce urmează: Pasul 8
 
@@ -1716,8 +1774,9 @@ De ținut cont din Pasul 7:
 - **Setul fix de test nu primește niciodată poze din feedback**: pozele confirmate intră doar în
   antrenare (împărțirea este făcută de bază, la Pasul 6).
 - **Placa video**: sesiunea de inspecție și joburile se exclud pe server (`409 gpu_busy`).
-  Re-antrenarea pusă în așteptare trebuie să pornească doar când nu rulează o inspecție; o
-  antrenare refuzată acum rămâne ca rulare eșuată (vezi întrebările).
+  Re-antrenarea pusă în așteptare trebuie să pornească doar când nu rulează o inspecție:
+  aplicația știe asta din `InspectionActivity.IsInspecting`, iar `TrainingService` refuză cu
+  `TrainingStatus.InspectionRunning` fără să scrie nimic.
 - **Modelul nou este văzut fără repornire**: `usp_Inspections_Add` refuză un model care nu mai
   este Champion, iar serviciul redeschide sesiunea cu cel nou și repetă poza
   (`InspectionService`, `NotChampion`). Promovarea de la Pasul 8 se sprijină pe asta.

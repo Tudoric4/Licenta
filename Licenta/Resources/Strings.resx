@@ -267,6 +267,9 @@
   <data name="Ml_Err_RestartLimit" xml:space="preserve">
     <value>The ML server failed several times in a row. Try again in a few minutes.</value>
   </data>
+  <data name="Error_AlreadyRunning" xml:space="preserve">
+    <value>The application is already running on this computer. Use the window that is already open; if there is none, it is running under another Windows account.</value>
+  </data>
   <data name="Ml_Err_Busy" xml:space="preserve">
     <value>The graphics card is busy with another operation. Try again after it has finished.</value>
   </data>
@@ -1335,6 +1338,9 @@
   <data name="Training_Err_GateClosed" xml:space="preserve">
     <value>The database did not allow training: the dataset has no current evaluation, or the evaluation is red. Evaluate the dataset again on the Dataset page.</value>
   </data>
+  <data name="Training_Err_InspectionRunning" xml:space="preserve">
+    <value>An inspection is running and uses the graphics card. Stop the inspection, then start the training.</value>
+  </data>
   <data name="Training_Err_AlreadyRunning" xml:space="preserve">
     <value>This project is being trained right now in another window of the application. Wait for that training to end. If that window was closed in the middle of a training, try again in a minute.</value>
   </data>
@@ -1526,6 +1532,12 @@
   </data>
   <data name="Inspection_Stop" xml:space="preserve">
     <value>Stop</value>
+  </data>
+  <data name="Inspection_AutoRecord" xml:space="preserve">
+    <value>Automatic recording (s)</value>
+  </data>
+  <data name="Inspection_AutoRecordHint" xml:space="preserve">
+    <value>Seconds between two results that the live camera records in the history by itself. 0: a result is recorded only with the button.</value>
   </data>
   <data name="Inspection_Record" xml:space="preserve">
     <value>Record result</value>

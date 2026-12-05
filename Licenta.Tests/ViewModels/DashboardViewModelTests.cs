@@ -142,6 +142,7 @@ public sealed class DashboardViewModelTests : IDisposable
                 new FakeSessionGuard(),
                 new FakeSystemAwake(),
                 new FakeUserActivity(),
+                TimeProvider.System,
                 _localizer,
                 scope,
                 logs.CreateLogger<InspectionViewModel>()),

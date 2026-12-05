@@ -5,6 +5,7 @@ using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
+using Licenta.Core.Inspection;
 using Licenta.Core.Logging;
 using Licenta.Core.Ml;
 using Licenta.Core.Storage;
@@ -48,6 +49,7 @@ internal sealed class TrainingService : ITrainingService
     private readonly IMlClient _ml;
     private readonly IProjectStore _store;
     private readonly SessionContext _session;
+    private readonly InspectionActivity _inspection;
     private readonly TimeProvider _time;
     private readonly ILogger<TrainingService> _logger;
 
@@ -58,9 +60,11 @@ internal sealed class TrainingService : ITrainingService
         IMlClient ml,
         IProjectStore store,
         SessionContext session,
+        InspectionActivity inspection,
         TimeProvider time,
         ILogger<TrainingService> logger)
     {
+        _inspection = inspection ?? throw new ArgumentNullException(nameof(inspection));
         _training = training ?? throw new ArgumentNullException(nameof(training));
         _dataset = dataset ?? throw new ArgumentNullException(nameof(dataset));
         _evaluations = evaluations ?? throw new ArgumentNullException(nameof(evaluations));
@@ -69,6 +73,21 @@ internal sealed class TrainingService : ITrainingService
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// The ML server would refuse the job (inspection and jobs exclude each other), but only after
+    /// the run was recorded; asked here, the refusal leaves nothing behind.
+    /// </summary>
+    private bool InspectionHoldsTheCard(int projectId)
+    {
+        if (!_inspection.IsInspecting)
+        {
+            return false;
+        }
+
+        _logger.TrainingNotStarted(projectId, "an inspection is running in this application");
+        return true;
     }
 
     public async Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, Func<CancellationToken, Task<bool>>? renewSession = null, CancellationToken cancellationToken = default)
@@ -159,6 +178,14 @@ internal sealed class TrainingService : ITrainingService
         CancellationToken cancellationToken)
     {
         // 2. The database records the run; it checks the training gate and counts the images itself.
+        // Asked as late as possible (reading the dataset took a while). An inspection that opens
+        // between this line and the job reaching the server is still refused there, after the run
+        // was recorded: that run is closed as failed, as before.
+        if (InspectionHoldsTheCard(projectId))
+        {
+            return Ended(TrainingStatus.InspectionRunning);
+        }
+
         var storageKey = snapshot.Project.StorageKey;
         var modelKey = NewModelKey();
         if (Token(nameof(ITrainingRepository.StartTrainingRunAsync)) is not { } startToken)

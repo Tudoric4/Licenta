@@ -173,6 +173,9 @@ internal sealed class FakeInspectionSession : IInspectionSession
 
     public InspectionResult? Recorded { get; private set; }
 
+    /// <summary>How many times a result was asked to be recorded.</summary>
+    public int Records { get; private set; }
+
     public InspectionResult? RecordAnswer { get; set; }
 
     public Exception? RecordFailure { get; set; }
@@ -293,6 +296,7 @@ internal sealed class FakeInspectionSession : IInspectionSession
     public async Task<InspectionResult> RecordAsync(InspectionResult preview, CancellationToken cancellationToken = default)
     {
         Recorded = preview;
+        Records++;
         if (RecordFailure is { } failure)
         {
             throw failure;

@@ -17,6 +17,7 @@ public sealed class InspectionViewModelTests : IDisposable
     private readonly FakeSessionGuard _guard = new();
     private readonly FakeSystemAwake _awake = new();
     private readonly FakeUserActivity _activity = new();
+    private readonly ManualTimeProvider _time = new();
     private readonly FakeLocalizer _localizer = new();
     private readonly ViewScope _scope = new();
     private readonly ListLoggerProvider _logs = new();
@@ -30,7 +31,7 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     private InspectionViewModel Create() =>
-        new(_service, _files, _camera, _server, _guard, _awake, _activity, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        new(_service, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
 
     public void Dispose()
     {
@@ -486,6 +487,156 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_an_interval_a_live_camera_records_nothing_by_itself()
+    {
+        var running = await StartCameraAsync();
+
+        _time.Advance(TimeSpan.FromHours(2));
+        await NextFrameAsync();
+
+        Assert.Equal(0, _service.Session.Records);
+        Assert.Empty(_vm.Results);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task With_an_interval_a_live_camera_records_one_result_each_time_the_interval_has_passed()
+    {
+        _vm.AutoRecordSeconds = 5;
+        var running = await StartCameraAsync();
+        var noneCounted = _vm.CountersText;
+
+        // Nothing at the start, and nothing before the interval has passed.
+        _time.Advance(TimeSpan.FromSeconds(4));
+        await NextFrameAsync();
+        Assert.Equal(0, _service.Session.Records);
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await NextFrameAsync();
+        await WaitUntilAsync(() => _vm.Results.Count == 1);
+        Assert.Equal(1, _service.Session.Records);
+        Assert.True(_vm.Results[0].Result.IsRecorded);
+        Assert.Null(_vm.InfoMessage);
+        var oneCounted = _vm.CountersText;
+        Assert.NotEqual(noneCounted, oneCounted);
+
+        // More frames in the same interval record nothing; the next interval records one more.
+        await NextFrameAsync();
+        await NextFrameAsync();
+        Assert.Equal(1, _service.Session.Records);
+
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await NextFrameAsync();
+        await WaitUntilAsync(() => _vm.Results.Count == 2);
+        Assert.Equal(2, _service.Session.Records);
+
+        // The button still records in between.
+        await NextFrameAsync();
+        await _vm.RecordCommand.ExecuteAsync(null);
+        Assert.Equal(3, _service.Session.Records);
+        Assert.True(_vm.IsRunning);
+        Assert.NotEqual(oneCounted, _vm.CountersText);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task An_automatic_record_that_fails_ends_the_run_with_its_message()
+    {
+        _vm.AutoRecordSeconds = 1;
+        _service.Session.RecordAnswer = InspectionResult.Stop(InspectionSource.Camera, null, InspectionStatus.StorageFailed);
+        var running = await StartCameraAsync();
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        _camera.Session!.RaiseFrameAvailable();
+        await Within(running);
+
+        Assert.False(_vm.IsRunning);
+        Assert.Equal(1, _service.Session.Records);
+        Assert.Empty(_vm.Results);
+        Assert.NotNull(_vm.ErrorMessage);
+        Assert.True(_camera.Session.IsDisposed);
+    }
+
+    [Theory]
+    [InlineData(-3, 0)]
+    [InlineData(0, 0)]
+    [InlineData(90, 90)]
+    [InlineData(9999, InspectionRules.MaxAutoRecordSeconds)]
+    public void The_interval_is_kept_inside_its_limits(int typed, int kept)
+    {
+        _vm.AutoRecordSeconds = typed;
+
+        Assert.Equal(kept, _vm.AutoRecordSeconds);
+    }
+
+    /// <summary>
+    /// Sends a frame and waits until the page has dealt with it completely, a recording included:
+    /// the page takes the frames one at a time, so it has when the frame sent after it is taken.
+    /// </summary>
+    private async Task NextFrameAsync()
+    {
+        var before = _service.Session.Previews;
+        _camera.Session!.RaiseFrameAvailable();
+        await WaitUntilAsync(() => _service.Session.Previews > before);
+        _camera.Session.RaiseFrameAvailable();
+        await WaitUntilAsync(() => _service.Session.Previews > before + 1);
+    }
+
+    [Fact]
+    public async Task A_result_recorded_with_the_button_starts_the_interval_again()
+    {
+        _vm.AutoRecordSeconds = 5;
+        var running = await StartCameraAsync();
+
+        _time.Advance(TimeSpan.FromSeconds(4));
+        await NextFrameAsync();
+        await _vm.RecordCommand.ExecuteAsync(null);
+        Assert.Equal(1, _service.Session.Records);
+
+        // Five seconds after the start, but one second after the button: nothing more.
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await NextFrameAsync();
+        Assert.Equal(1, _service.Session.Records);
+
+        _time.Advance(TimeSpan.FromSeconds(4));
+        await NextFrameAsync();
+        await WaitUntilAsync(() => _service.Session.Records == 2);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task A_result_the_database_does_not_accept_is_reported_and_the_run_goes_on()
+    {
+        _vm.AutoRecordSeconds = 2;
+        var running = await StartCameraAsync();
+        var preview = _service.Session.DefaultPreview;
+        _service.Session.RecordAnswer = preview;
+
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await NextFrameAsync();
+        await WaitUntilAsync(() => _vm.ErrorMessage is not null);
+        Assert.Equal(TextKeys.InspectionSkipNotStored, _vm.ErrorMessage);
+        Assert.True(_vm.IsRunning);
+        Assert.Empty(_vm.Results);
+
+        // The next one is recorded: the old message goes.
+        _service.Session.RecordAnswer = null;
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await NextFrameAsync();
+        await WaitUntilAsync(() => _vm.Results.Count == 1);
+        Assert.Null(_vm.ErrorMessage);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
     public async Task Frames_that_arrive_while_one_is_inspected_are_dropped_and_only_one_is_in_work_at_a_time()
     {
         _service.Session.PreviewGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -692,8 +843,8 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public void Missing_parts_are_rejected()
     {
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _files, _camera, _server, _guard, _awake, _activity, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, _server, _guard, _awake, null!, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, null!, _guard, _awake, _activity, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, _server, _guard, _awake, null!, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, null!, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
     }
 }

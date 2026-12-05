@@ -3,6 +3,7 @@ using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
+using Licenta.Core.Inspection;
 using Licenta.Core.Ml;
 using Licenta.Core.Storage;
 using Licenta.Core.Training;
@@ -26,6 +27,7 @@ public sealed class TrainingServiceTests : IDisposable
     private readonly FakeMlClient _ml = new();
     private readonly SessionContext _session = new();
     private readonly ManualTimeProvider _time = new();
+    private readonly InspectionActivity _inspection = new();
     private readonly ListLoggerProvider _logs = new();
     private readonly TrainingService _service;
     private readonly List<DatasetImage> _images;
@@ -38,7 +40,7 @@ public sealed class TrainingServiceTests : IDisposable
         _evaluations = new FakeEvaluationRepository(_journal);
         _training = new FakeTrainingRepository(_journal);
         _store = new FakeProjectStore(_journal);
-        _service = new TrainingService(_training, _datasets, _evaluations, _ml, _store, _session, _time, _logs.CreateLogger<TrainingService>());
+        _service = new TrainingService(_training, _datasets, _evaluations, _ml, _store, _session, _inspection, _time, _logs.CreateLogger<TrainingService>());
         _session.SignIn(Admin, FakeAuthRepository.NewToken());
 
         // 3 OK and 2 defect pictures to train on (both annotated), 2 + 2 in the test set.
@@ -478,6 +480,27 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Empty(_store.DeletedModelFolders);
         AssertTokensZeroed();
         AssertLeaseTokensZeroed();
+    }
+
+    [Fact]
+    public async Task While_an_inspection_runs_a_training_is_refused_before_anything_is_written()
+    {
+        using (_inspection.Enter())
+        {
+            var refused = await _service.TrainAsync(ProjectId, Settings);
+
+            Assert.Equal(TrainingStatus.InspectionRunning, refused.Status);
+            Assert.Null(refused.ModelId);
+            AssertNotStarted();
+            Assert.Empty(_training.Finished);
+            Assert.DoesNotContain(_journal, entry => entry.Contains(nameof(ITrainingRepository.StartTrainingRunAsync), StringComparison.Ordinal));
+        }
+
+        // The inspection ended: the same request is started.
+        var result = await _service.TrainAsync(ProjectId, Settings);
+
+        Assert.NotEqual(TrainingStatus.InspectionRunning, result.Status);
+        Assert.Single(_training.Started);
     }
 
     [Fact]

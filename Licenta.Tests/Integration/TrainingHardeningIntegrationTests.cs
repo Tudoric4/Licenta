@@ -1333,13 +1333,18 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
 
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
         var table = await database.SearchPlansPopulatedAsync("TrainingRuns", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
-        var procedureText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Start", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
+        // For the text of one procedure only that procedure is called again: its plan is searched
+        // right after it is made, not after fourteen other procedures have run.
+        Task CallOnlyAsync(string procedure) =>
+            database.CallAsAppAllAsync(procedure, TrainingTestKit.WellFormedParameters(procedure, op, projectId, running.TrainingRunId!.Value, champion.ModelId!.Value, stamp));
+
+        var procedureText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Start", s => s.CachedSqlTexts > 0, () => CallOnlyAsync("app.usp_TrainingRuns_Start"));
         output.WriteLine($"sanity: {table} / {procedureText}");
         Assert.True(table.QueryStorePlans > 0, "Query Store has no plan mentioning TrainingRuns.");
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning TrainingRuns.");
         Assert.True(table.CachedPlans > 0, "The plan cache has no plan mentioning TrainingRuns.");
         Assert.True(procedureText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Start.");
-        var heartbeatText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Heartbeat", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
+        var heartbeatText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Heartbeat", s => s.CachedSqlTexts > 0, () => CallOnlyAsync("app.usp_TrainingRuns_Heartbeat"));
         var leaseColumn = await database.SearchPlansPopulatedAsync("LeaseHash", s => s.QueryStorePlans > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
         output.WriteLine($"sanity (lease): {heartbeatText} / {leaseColumn}");
         Assert.True(heartbeatText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Heartbeat.");

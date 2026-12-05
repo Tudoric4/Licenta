@@ -18,6 +18,7 @@ public sealed class InspectionServiceTests : IDisposable
     private readonly FakeProjectStore _store;
     private readonly FakeMlClient _ml = new();
     private readonly FakeMlServerHost _host = new();
+    private readonly InspectionActivity _activity = new();
     private readonly SessionContext _session = new();
     private readonly ListLoggerProvider _logs = new();
     private readonly TempDirectory _temp = new();
@@ -29,7 +30,7 @@ public sealed class InspectionServiceTests : IDisposable
     {
         _repo = new FakeInspectionRepository(_journal);
         _store = new FakeProjectStore(_journal);
-        _service = new InspectionService(_repo, _store, _ml, _host, _session, new ManualTimeProvider(), _logs.CreateLogger<InspectionService>());
+        _service = new InspectionService(_repo, _store, _ml, _host, _activity, _session, new ManualTimeProvider(), _logs.CreateLogger<InspectionService>());
         _project = _repo.AddProject(
             7,
             "Line A",
@@ -221,6 +222,20 @@ public sealed class InspectionServiceTests : IDisposable
 
         Assert.Equal(MlErrorKind.Busy, failure.Kind);
         Assert.Equal(0, _host.ActiveLeases);
+        Assert.False(_activity.IsInspecting);
+    }
+
+    [Fact]
+    public async Task An_open_session_is_seen_as_an_inspection_in_progress_until_it_is_closed()
+    {
+        Assert.False(_activity.IsInspecting);
+
+        var session = await OpenAsync();
+        Assert.True(_activity.IsInspecting);
+
+        await session.DisposeAsync();
+        await session.DisposeAsync();
+        Assert.False(_activity.IsInspecting);
     }
 
     [Fact]

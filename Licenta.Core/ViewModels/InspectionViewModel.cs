@@ -140,6 +140,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private readonly IMlServerHost _server;
     private readonly ISystemAwake _awake;
     private readonly IUserActivity _activity;
+    private readonly TimeProvider _time;
 
     private CancellationTokenSource? _run;
     private Task _runEnded = Task.CompletedTask;
@@ -147,6 +148,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private Guid _runStorageKey;
     private bool _runIsCamera;
     private bool _isRecording;
+    private long _lastRecord;
     private int _ok;
     private int _defects;
     private int _skipped;
@@ -161,11 +163,13 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         ISessionGuard guard,
         ISystemAwake awake,
         IUserActivity activity,
+        TimeProvider time,
         ILocalizer localizer,
         ViewScope scope,
         ILogger<InspectionViewModel> logger)
         : base(localizer, guard, scope, logger)
     {
+        _time = time ?? throw new ArgumentNullException(nameof(time));
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _files = files ?? throw new ArgumentNullException(nameof(files));
         _camera = camera ?? throw new ArgumentNullException(nameof(camera));
@@ -216,6 +220,22 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     /// <summary>Index of the camera to open; 0 is the first one.</summary>
     [ObservableProperty]
     public partial int CameraIndex { get; set; }
+
+    /// <summary>
+    /// Seconds between two results that a camera run records in the history by itself; 0 (the
+    /// default) records only when the user asks. Read when the run starts.
+    /// </summary>
+    [ObservableProperty]
+    public partial int AutoRecordSeconds { get; set; }
+
+    partial void OnAutoRecordSecondsChanged(int value)
+    {
+        var allowed = Math.Clamp(value, 0, InspectionRules.MaxAutoRecordSeconds);
+        if (allowed != value)
+        {
+            AutoRecordSeconds = allowed;
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanChangeSettings), nameof(IsFolderRunning))]
@@ -462,12 +482,13 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             else
             {
                 InfoMessage = Localizer[TextKeys.InspectionRecorded];
+                _lastRecord = _time.GetTimestamp();
                 if (ReferenceEquals(CurrentResult, preview))
                 {
                     CurrentResult = result;
                 }
 
-                AddResult(result);
+                AddRecorded(result);
             }
         }
         catch (MlServerException ex)
@@ -629,6 +650,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         {
             signal.Writer.TryWrite(true);
             var unusable = 0;
+            var recordEvery = TimeSpan.FromSeconds(Math.Clamp(AutoRecordSeconds, 0, InspectionRules.MaxAutoRecordSeconds));
+            _lastRecord = _time.GetTimestamp();
             while (true)
             {
                 await signal.Reader.ReadAsync(token);
@@ -660,6 +683,17 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
                 unusable = 0;
                 CurrentResult = result;
+
+                // The interval is counted from the last result recorded, by the user or here, so
+                // a recording the user has just asked for is not doubled.
+                if (recordEvery > TimeSpan.Zero && !_isRecording && result.CanRecord && _time.GetElapsedTime(_lastRecord) >= recordEvery)
+                {
+                    _lastRecord = _time.GetTimestamp();
+                    if (!await RecordAutomaticallyAsync(session, result, token))
+                    {
+                        return;
+                    }
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -672,6 +706,46 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             signal.Writer.TryComplete();
             _frameBuffer = null;
             await camera.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Records the frame just shown, without a message for each one. False when the run must end:
+    /// a failure of the disk or of the database, which would repeat at every interval, is shown
+    /// once. A result the database does not accept is only reported, until the next one is recorded.
+    /// </summary>
+    private async Task<bool> RecordAutomaticallyAsync(IInspectionSession session, InspectionResult preview, CancellationToken token)
+    {
+        ClearMessages();
+        _isRecording = true;
+        RecordCommand.NotifyCanExecuteChanged();
+        try
+        {
+            var result = await session.RecordAsync(preview, token);
+            if (result.Status != InspectionStatus.Done)
+            {
+                await ShowStatusAsync(result.Status);
+                return false;
+            }
+
+            if (!result.IsRecorded)
+            {
+                ErrorMessage = Localizer[TextKeys.InspectionSkipNotStored];
+                return true;
+            }
+
+            if (ReferenceEquals(CurrentResult, preview))
+            {
+                CurrentResult = result;
+            }
+
+            AddRecorded(result);
+            return true;
+        }
+        finally
+        {
+            _isRecording = false;
+            RecordCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -695,6 +769,15 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             AddResult(result);
         }
 
+        NotifyCounters();
+    }
+
+    /// <summary>A camera result that reached the history: listed and counted, like one of a folder.</summary>
+    private void AddRecorded(InspectionResult result)
+    {
+        _ok += result.IsDefect ? 0 : 1;
+        _defects += result.IsDefect ? 1 : 0;
+        AddResult(result);
         NotifyCounters();
     }
 

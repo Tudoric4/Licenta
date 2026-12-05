@@ -167,7 +167,8 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Ui/IUserPreferencesService.cs`, `Ui/UserPreferencesService.cs` | Limba și tema utilizatorului, păstrate în baza de date |
 | `Ui/UserPreferences.cs`, `Ui/PreferenceNames.cs` | `AppLanguage`, `AppTheme` și valorile lor din bază și din configurare |
 | `Ui/NavigationPolicy.cs` | **Singurul loc** care spune ce rol vede ce pagină; enum-ul `AppPage` |
-| `Ui/UiOptions.cs` | Secțiunea `Ui` din configurare (limbă, temă, minute până la blocare) și validarea ei |
+| `Ui/UiOptions.cs` | Secțiunea `Ui` din configurare (limbă, temă, minute până la blocare, `AllowMultipleInstances`) și validarea ei |
+| `Ui/SingleInstance.cs` | O singură copie a aplicației pe calculator (obiect de sistem cu nume) |
 | `Ui/InactivityMonitor.cs` | Timpul de la ultima acțiune a utilizatorului |
 | `Ui/TextKeys.cs` | Cheile de text folosite din C# |
 | `Ui/UiAbstractions.cs` | Ce cer view-model-urile de la interfață: `ILocalizer`, `IAppearanceService`, `IAppNavigator`, `IDialogService`, `ISessionGuard` (verificarea sesiunii la cerere, `KeepSessionAlive` pentru o lucrare lungă și `RenewSessionAsync`, care așteaptă o autentificare nouă), `ISystemAwake` (calculatorul nu intră singur în repaus), `IUserActivity` (`HoldActive`: fereastra nu se blochează singură cât cineva îl ține), `ISaveFilePicker` (numele fișierului de export), `ViewScope` |
@@ -227,6 +228,7 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Inspection/InspectionService.cs` | **Inspecția cap-coadă**: deschiderea sesiunii pe server cu modelul Champion, copia de lucru, predicția, verificarea răspunsului, scrierea fișierelor înaintea rândului din bază, ștergerea fișierelor inspecțiilor scoase de bază, redeschiderea când Champion-ul s-a schimbat sau serverul a repornit; istoricul și exportul CSV |
 | `Inspection/InspectionCsv.cs` | Forma fișierului CSV (coloane, separatori, protecția împotriva formulelor) |
 | `Inspection/StoredPng.cs` | Verificarea ieftină a unei poze păstrate (semnătură PNG, 512×512, 8 biți, mărime) înainte de orice decodare |
+| `Inspection/InspectionActivity.cs` | Dacă aplicația are o sesiune de inspecție deschisă; o antrenare întreabă înainte de a scrie ceva |
 | `Dataset/SplitPlanner.cs` | **Setul fix de test**: decide o singură dată partea unei imagini noi (grupuri de aproape-duplicate, proporție pe etichetă) |
 | `Dataset/MaskDocument.cs` | Masca din editorul Brush (desen, radieră, anulare / refacere, „modificat față de ce e salvat”), `MaskCodec` (PNG cu un canal), `OriginalNames` (curățarea numelui de fișier) |
 | `Logging/CoreLog.cs` | Toate mesajele de log din Core |
@@ -370,7 +372,9 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Câte modele și câte rulări se păstrează, cine devine Champion | Procedurile din `db/migrations/005_training.sql` și `006_training_lease.sql` (migrare nouă); `docs/antrenare.md` |
 | Ce face o inspecție pas cu pas (ordinea fișiere – bază, reîncercări, ce oprește un lot) | `Licenta.Core/Inspection/InspectionService.cs`; întâi `docs/inspectie.md` |
 | Ce se înregistrează în istoric, cine are voie, câte inspecții se păstrează | `db/migrations/007_inspections.sql` (migrare nouă), `InspectionDbRules` din `Data/IInspectionRepository.cs`; `docs/inspectie.md` |
-| Cum se comportă camera la inspecție (previzualizare, „Record”, cadre proaste) | `ViewModels/InspectionViewModel.cs`; `InspectionRules.MaxUnusableFrames` |
+| Cum se comportă camera la inspecție (previzualizare, „Record”, înregistrarea automată la interval, cadre proaste) | `ViewModels/InspectionViewModel.cs` (`RunCameraAsync`, `AutoRecordSeconds`); `InspectionRules.MaxUnusableFrames`, `MaxAutoRecordSeconds` |
+| O singură copie a aplicației pe calculator | `Licenta.Core/Ui/SingleInstance.cs`, folosit în `Licenta/App.xaml.cs` (`Configure`); `Ui:AllowMultipleInstances` în `Ui/UiOptions.cs` (doar pentru probe) |
+| Ce se întâmplă când se cere o antrenare cât rulează o inspecție | `Licenta.Core/Inspection/InspectionActivity.cs` (marcat de `InspectionService.OpenAsync`), întrebat în `Training/TrainingService.cs` (`InspectionHoldsTheCard`) |
 | Sesiunea de inspecție de pe server (încărcare, încălzire, limita de timp, ce întoarce o predicție) | `ml/licenta_ml/inference/engine.py`; endpoint-urile în `ml/licenta_ml/server/app.py`; întâi `docs/api.md`, „Inferența (Pasul 7)” |
 | Cum arată harta de defecte peste poză | `Licenta/Views/InspectionOverlay.cs`; culorile: `DefectPalette` din `Views/MaskCanvas.cs` |
 | Filtrele și paginarea istoricului | `ViewModels/HistoryViewModel.cs`, `usp_Inspections_List` din `db/migrations/007_inspections.sql` |

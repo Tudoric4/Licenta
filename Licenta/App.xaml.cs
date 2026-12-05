@@ -15,6 +15,7 @@ using Licenta.Views;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Serilog;
 
 namespace Licenta;
@@ -33,6 +34,7 @@ public partial class App : Application
 
     private readonly CancellationTokenSource _lifetime = new();
     private IHost? _host;
+    private SingleInstance? _instance;
     private bool _startupComplete;
     private bool _errorDialogOpen;
     private bool _shuttingDown;
@@ -82,6 +84,8 @@ public partial class App : Application
             }
         }
 
+        _instance?.Dispose();
+        _instance = null;
         _lifetime.Dispose();
         Log.CloseAndFlush();
         base.OnExit(e);
@@ -113,6 +117,18 @@ public partial class App : Application
             // be reported as a configuration error.
             var appearance = _host.Services.GetRequiredService<IAppearanceService>();
             appearance.Apply(appearance.Defaults);
+
+            // After the language and the theme, so that the refusal is shown like any other message.
+            if (!_host.Services.GetRequiredService<IOptions<UiOptions>>().Value.AllowMultipleInstances)
+            {
+                _instance = SingleInstance.TryAcquire();
+                if (_instance is null)
+                {
+                    Log.Information("The application is already running on this computer; this copy does not start");
+                    FailStartup(TextKeys.ErrorAlreadyRunning);
+                    return null;
+                }
+            }
 
             // Validates the "Ml" and "Storage" sections. Creating the host starts no process.
             _host.Services.GetRequiredService<IMlServerHost>();
