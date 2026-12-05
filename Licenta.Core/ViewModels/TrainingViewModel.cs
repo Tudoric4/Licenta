@@ -89,14 +89,17 @@ public sealed class TrainingModelItemViewModel
 /// <summary>One training run in the history of the Training page.</summary>
 public sealed class TrainingRunItemViewModel
 {
-    public TrainingRunItemViewModel(TrainingRunSummary run, bool interrupted, ILocalizer localizer)
+    /// <param name="own">True for the run the page itself is running right now.</param>
+    public TrainingRunItemViewModel(TrainingRunSummary run, bool own, ILocalizer localizer)
     {
         Run = run ?? throw new ArgumentNullException(nameof(run));
         ArgumentNullException.ThrowIfNull(localizer);
 
         var culture = localizer.Culture;
-        IsInterrupted = interrupted && run.State == TrainingRunState.Running;
-        StateText = localizer[TrainingTexts.RunState(run.State, IsInterrupted)];
+        var elsewhere = run.State == TrainingRunState.Running && !own;
+        IsRunningElsewhere = elsewhere && run.IsLive;
+        IsInterrupted = elsewhere && !run.IsLive;
+        StateText = localizer[TrainingTexts.RunState(run.State, own, run.IsLive)];
         StartedText = localizer.Format(
             TextKeys.TrainingRunStarted,
             DateTime.SpecifyKind(run.StartedAtUtc, DateTimeKind.Utc).ToLocalTime().ToString("g", culture),
@@ -122,8 +125,11 @@ public sealed class TrainingRunItemViewModel
 
     public TrainingRunState State => Run.State;
 
-    /// <summary>Running in the database, but not run by this window: the application went away during it.</summary>
+    /// <summary>Running in the database, not run by this window, and nobody renews its lease: the application went away during it.</summary>
     public bool IsInterrupted { get; }
+
+    /// <summary>Running right now in another window of the application (its lease is being renewed).</summary>
+    public bool IsRunningElsewhere { get; }
 
     public string StateText { get; }
 
@@ -162,8 +168,10 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     private readonly ITrainingService _training;
     private readonly IDialogService _dialogs;
     private readonly IMlServerHost _server;
+    private readonly ISystemAwake _awake;
     private readonly ProjectSelection _selection;
     private readonly TimeProvider _time;
+    private readonly SynchronizationContext? _uiContext;
     private readonly Dictionary<int, string> _typeNames = [];
 
     private CancellationTokenSource? _trainingCancellation;
@@ -184,6 +192,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         IDialogService dialogs,
         IMlServerHost server,
         ISessionGuard guard,
+        ISystemAwake awake,
         ProjectSelection selection,
         TimeProvider time,
         ILocalizer localizer,
@@ -196,8 +205,13 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         _training = training ?? throw new ArgumentNullException(nameof(training));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _server = server ?? throw new ArgumentNullException(nameof(server));
+        _awake = awake ?? throw new ArgumentNullException(nameof(awake));
         _selection = selection ?? throw new ArgumentNullException(nameof(selection));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+
+        // The view-model is created on the UI thread; the training service may ask for a new
+        // session from another thread, and the session guard belongs to the UI thread.
+        _uiContext = SynchronizationContext.Current;
 
         ApplyDefaultSettings(QualityThresholds.Default);
     }
@@ -363,8 +377,13 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         }
 
         // A training can outlast the time a session may stay idle, and the window may be locked
-        // long before it ends: the session is kept alive until the result has been recorded.
+        // long before it ends: the session is kept alive until the result has been recorded. If
+        // the session ends anyway, the window is locked instead of being left, and the training
+        // waits for the next unlock to record its result (RenewSessionFromAnyThreadAsync).
         using var keepAlive = KeepSessionAlive();
+
+        // It runs as long as it needs, usually unattended: the computer must not go to sleep under it.
+        using var awake = _awake.KeepAwake();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ScopeToken);
         using var stopTimer = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
         _trainingCancellation = cancellation;
@@ -383,7 +402,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         var reload = Task.CompletedTask;
         try
         {
-            result = await _training.TrainAsync(project.ProjectId, settings, new ProgressSink(this), null, cancellation.Token);
+            result = await _training.TrainAsync(project.ProjectId, settings, new ProgressSink(this), RenewSessionFromAnyThreadAsync, cancellation.Token);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -778,8 +797,9 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         foreach (var run in _runs)
         {
             // At most one run of a project is running; it is ours only while this window runs it.
-            var interrupted = run.State == TrainingRunState.Running && (!IsTraining || run.TrainingRunId != _activeRunId);
-            Runs.Add(new TrainingRunItemViewModel(run, interrupted, Localizer));
+            // Otherwise it runs in another window (its lease is renewed) or was interrupted.
+            var own = IsTraining && run.TrainingRunId == _activeRunId;
+            Runs.Add(new TrainingRunItemViewModel(run, own, Localizer));
         }
 
         OnPropertyChanged(nameof(HasRuns));
@@ -988,6 +1008,53 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         catch (OperationCanceledException)
         {
             // The window was closed meanwhile.
+        }
+    }
+
+    /// <summary>
+    /// What the training service awaits when its result was refused for want of a valid session
+    /// (<see cref="ITrainingService.TrainAsync"/>): true once the user has signed in again. The
+    /// service may call it from any thread; the session guard is asked on the UI thread, where it
+    /// lives. A cancelled wait is false. The guard promises not to throw; if it does, the service
+    /// hears of it and takes it for "nobody signed in again".
+    /// </summary>
+    private async Task<bool> RenewSessionFromAnyThreadAsync(CancellationToken token)
+    {
+        try
+        {
+            if (_uiContext is not { } context)
+            {
+                // No context to go back to (a test without one): the calling thread is as good as any.
+                return await RenewSessionAsync(token).ConfigureAwait(false);
+            }
+
+            var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            context.Post(_ => _ = ForwardRenewalAsync(answer, token), null);
+
+            // The token is watched here too: a window that is going away may never run what was posted.
+            return await answer.Task.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Asks the session guard on the thread it was posted to and hands the answer over. Never throws.</summary>
+    private async Task ForwardRenewalAsync(TaskCompletionSource<bool> answer, CancellationToken token)
+    {
+        try
+        {
+            answer.TrySetResult(await RenewSessionAsync(token));
+        }
+        catch (OperationCanceledException)
+        {
+            answer.TrySetResult(false);
+        }
+        catch (Exception ex)
+        {
+            // The guard promises not to throw; whoever waits for the answer must hear of it if it does.
+            answer.TrySetException(ex);
         }
     }
 

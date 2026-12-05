@@ -128,6 +128,7 @@ public sealed class DashboardViewModelTests : IDisposable
                 new FakeDialogService(),
                 _server,
                 new FakeSessionGuard(),
+                new FakeSystemAwake(),
                 new ProjectSelection(),
                 _time,
                 _localizer,

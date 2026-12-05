@@ -49,6 +49,16 @@ public static class TrainingRules
     /// <summary>The confidence level of every interval of a report.</summary>
     public const double ConfidenceLevel = 0.95;
 
+    /// <summary>Bytes of the random lease token of a run (the database keeps only its SHA-256).</summary>
+    public const int LeaseTokenLength = 32;
+
+    /// <summary>
+    /// How often a running training renews the lease of its run. The database calls a run live
+    /// while its lease was renewed in the last 60 seconds (migration 006), so three renewals in a
+    /// row have to be lost before another start may take the project.
+    /// </summary>
+    public static readonly TimeSpan LeaseRenewInterval = TimeSpan.FromSeconds(15);
+
     /// <summary>
     /// The miss rate a project starts with: the errors its accuracy target allows
     /// (1000 − target, in thousandths), within the allowed range. 10 (1%) for a 99% target.

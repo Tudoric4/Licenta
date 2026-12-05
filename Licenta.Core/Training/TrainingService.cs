@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
@@ -24,6 +25,13 @@ namespace Licenta.Core.Training;
 /// and zeroed right after: a training lasts long, and unlocking the screen meanwhile replaces the
 /// token. Signing out leaves no token: the run then stays <c>running</c> in the database and is
 /// shown as interrupted until the next start closes it.
+/// </para>
+/// <para>
+/// A training is never stopped by a time limit. From the start until <see cref="TrainAsync"/>
+/// returns, the lease of the run is renewed every <see cref="TrainingRules.LeaseRenewInterval"/>
+/// with a random lease token and no session (<see cref="RunLease"/>); a run whose lease is fresh
+/// keeps every other start of the project away. A session that ended meanwhile is waited for
+/// (<see cref="CloseCallAsync"/>): the model files stay on disk until the user has signed in again.
 /// </para>
 /// <para>
 /// <see cref="TrainAsync"/> resumes on the caller's context (no <c>ConfigureAwait(false)</c> on
@@ -125,6 +133,31 @@ internal sealed class TrainingService : ITrainingService
             return Ended(TrainingStatus.Cancelled);
         }
 
+        // The proof, without a session, that a later renewal comes from this start. A secret like
+        // the session token: never logged, and zeroed when the training has ended, however it ends.
+        var leaseToken = RandomNumberGenerator.GetBytes(TrainingRules.LeaseTokenLength);
+        try
+        {
+            return await RunAsync(projectId, settings, snapshot, started, userId, leaseToken, progress, renewSession, cancellationToken);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(leaseToken);
+        }
+    }
+
+    /// <summary>Steps 2 to 7 of <see cref="TrainAsync"/>: everything that uses the lease token.</summary>
+    private async Task<TrainingRunResult> RunAsync(
+        int projectId,
+        TrainingSettings settings,
+        DatasetSnapshot snapshot,
+        long started,
+        int userId,
+        byte[] leaseToken,
+        IProgress<TrainingProgress>? progress,
+        Func<CancellationToken, Task<bool>>? renewSession,
+        CancellationToken cancellationToken)
+    {
         // 2. The database records the run; it checks the training gate and counts the images itself.
         var storageKey = snapshot.Project.StorageKey;
         var modelKey = NewModelKey();
@@ -140,7 +173,7 @@ internal sealed class TrainingService : ITrainingService
             start = await _training.StartTrainingRunAsync(
                 startToken,
                 new NewTrainingRun(projectId, snapshot.Stamp, modelKey, settings.Seed, settings.MaxMissRatePermille),
-                new byte[32],   // CONTRACT STUB: a random lease token, renewed while the job runs
+                leaseToken,
                 CancellationToken.None);
         }
         finally
@@ -161,6 +194,10 @@ internal sealed class TrainingService : ITrainingService
                 return Ended(TrainingStatus.NotFound);
             case DatasetDbStatus.Archived:
                 return Ended(TrainingStatus.Archived);
+            case DatasetDbStatus.InUse:
+                // One training per project at a time: nothing was written and nothing is deleted.
+                _logger.TrainingNotStarted(projectId, "the project is being trained by another running application");
+                return Ended(TrainingStatus.AlreadyRunning);
             default:
                 _logger.DatasetRejectedValidatedInput(nameof(ITrainingRepository.StartTrainingRunAsync), start.Status.ToString());
                 return Ended(TrainingStatus.Failed);
@@ -173,7 +210,13 @@ internal sealed class TrainingService : ITrainingService
                 new InvalidDataException("The run id or the counts are missing."));
         }
 
-        var run = new RunContext(runId, projectId, storageKey, modelKey, started);
+        // From here until this method returns, on every path, the lease of the run is renewed; the
+        // renewing is stopped and awaited before the caller zeroes the lease token.
+        await using var lease = new RunLease(_training, _time, _logger, runId, projectId, leaseToken, cancellationToken);
+        var run = new RunContext(runId, projectId, storageKey, modelKey, started, lease, renewSession);
+
+        // Cancelled by the caller, and also when the run turns out to be another start's.
+        var jobToken = lease.JobToken;
         _logger.TrainingStarted(runId, projectId, userId, settings.Seed, settings.MaxMissRatePermille, snapshot.Images.Count);
         progress?.Report(new TrainingProgress(TrainingStage.Preparing, 0, runId));
 
@@ -188,33 +231,31 @@ internal sealed class TrainingService : ITrainingService
         if (counted != expected)
         {
             // The images the database counted are not the ones that would be sent.
-            await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.DatasetMismatch);
-            return Ended(TrainingStatus.DatasetChanged);
+            return await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.DatasetMismatch, TrainingStatus.DatasetChanged);
         }
 
         // 4. The job.
         MlJob job;
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            jobToken.ThrowIfCancellationRequested();
 
             // Several megabytes of JSON for a large project: built off the caller's thread.
-            using var parameters = await Task.Run(() => BuildParameters(snapshot, settings, modelKey), cancellationToken);
+            using var parameters = await Task.Run(() => BuildParameters(snapshot, settings, modelKey), jobToken);
             progress?.Report(new TrainingProgress(TrainingStage.StartingServer, 0, runId));
             job = await _ml.RunJobAsync(
                 MlApi.TrainingJob,
                 parameters.RootElement,
                 progress is null ? null : new JobProgress(progress, runId),
-                cancellationToken);
+                jobToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (jobToken.IsCancellationRequested)
         {
-            await CloseAsync(run, TrainingRunDbState.Cancelled, null);
-            return Ended(TrainingStatus.Cancelled);
+            return await CloseAsync(run, TrainingRunDbState.Cancelled, null, TrainingStatus.Cancelled);
         }
         catch (MlServerException)
         {
-            await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ServerUnavailable);
+            await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ServerUnavailable, TrainingStatus.Failed);
             throw;
         }
 
@@ -223,12 +264,10 @@ internal sealed class TrainingService : ITrainingService
             case MlJobState.Succeeded:
                 break;
             case MlJobState.Cancelled:
-                await CloseAsync(run, TrainingRunDbState.Cancelled, null);
-                return Ended(TrainingStatus.Cancelled);
+                return await CloseAsync(run, TrainingRunDbState.Cancelled, null, TrainingStatus.Cancelled);
             default:
                 var code = TrainingErrorCodes.FromJob(job.Error?.Code);
-                await CloseAsync(run, TrainingRunDbState.Failed, code);
-                return Ended(TrainingErrorCodes.ToStatus(code));
+                return await CloseAsync(run, TrainingRunDbState.Failed, code, TrainingErrorCodes.ToStatus(code));
         }
 
         // 5. The result: the report read strictly, matched with what was sent, the files checked on disk.
@@ -237,25 +276,22 @@ internal sealed class TrainingService : ITrainingService
         if (checkedResult is not { } accepted)
         {
             _logger.TrainingResultRejected(runId, "the report does not match the contract or the dataset that was sent");
-            await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected);
-            return Ended(TrainingStatus.ResultRejected);
+            return await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected, TrainingStatus.ResultRejected);
         }
 
         bool filesMatch;
         try
         {
-            filesMatch = await Task.Run(() => FilesMatchAsync(run, accepted.Report.Models, cancellationToken), cancellationToken);
+            filesMatch = await Task.Run(() => FilesMatchAsync(run, accepted.Report.Models, jobToken), jobToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (jobToken.IsCancellationRequested)
         {
-            await CloseAsync(run, TrainingRunDbState.Cancelled, null);
-            return Ended(TrainingStatus.Cancelled);
+            return await CloseAsync(run, TrainingRunDbState.Cancelled, null, TrainingStatus.Cancelled);
         }
 
         if (!filesMatch)
         {
-            await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected);
-            return Ended(TrainingStatus.ResultRejected);
+            return await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected, TrainingStatus.ResultRejected);
         }
 
         return await CompleteAsync(run, accepted.Report, accepted.Text);
@@ -687,7 +723,8 @@ internal sealed class TrainingService : ITrainingService
         row.DurationMs,
         row.ErrorCode,
         row.ModelId,
-        row.ModelVersion);
+        row.ModelVersion,
+        row.IsLive);
 
     /// <summary>A copy of the session token, read now; the caller zeroes it. Null when no administrator is signed in.</summary>
     private byte[]? Token(string operation) => DatasetCalls.CopyAdminSession(_session, _logger, operation)?.Token;
@@ -745,19 +782,24 @@ internal sealed class TrainingService : ITrainingService
             report.EngineVersion,
             text);
 
-        if (Token(nameof(ITrainingRepository.CompleteTrainingRunAsync)) is not { } token)
-        {
-            // Signed out meanwhile: nothing can be recorded, so nothing refers to the files.
-            _logger.TrainingRunNotClosed(run.TrainingRunId, "signed out", null);
-            await DeleteFolderAsync(run.StorageKey, run.ModelKey);
-            return Ended(TrainingStatus.NotAuthorized);
-        }
-
-        CompleteTrainingRecord record;
+        CompleteTrainingRecord? record = null;
+        DatasetDbStatus? answer;
         try
         {
-            // Not cancellable: once sent, its outcome must be known.
-            record = await _training.CompleteTrainingRunAsync(token, completed, CancellationToken.None);
+            answer = await CloseCallAsync(run, nameof(ITrainingRepository.CompleteTrainingRunAsync), async token =>
+            {
+                if (run.Lease.Lost)
+                {
+                    // The run is another start's now: its result must not be recorded. What the
+                    // database would say itself, without asking it.
+                    return DatasetDbStatus.Conflict;
+                }
+
+                // Not cancellable: once sent, its outcome must be known. The duration is read for
+                // each attempt: the wait for a new session is part of how long the run lasted.
+                record = await _training.CompleteTrainingRunAsync(token, completed with { DurationMs = ElapsedMs(run.Started) }, CancellationToken.None);
+                return record.Status;
+            });
         }
         catch (DataAccessException ex)
         {
@@ -765,27 +807,43 @@ internal sealed class TrainingService : ITrainingService
             _logger.TrainingCompleteUnknown(run.TrainingRunId, ex);
             throw;
         }
-        finally
-        {
-            SessionContext.Zero(token);
-        }
 
-        switch (record.Status)
+        if (answer == DatasetDbStatus.Done)
         {
-            case DatasetDbStatus.Done when record is { ModelId: { } modelId, Version: { } version, State: { } state }:
-                var modelState = state switch
-                {
-                    ModelDbState.Champion => ModelState.Champion,
-                    ModelDbState.Challenger => ModelState.Challenger,
-                    _ => ModelState.Archived,
-                };
-                _logger.TrainingCompleted(run.TrainingRunId, run.ProjectId, modelId, version, modelState, test.TruePositives, test.FalseNegatives, test.FalsePositives, test.TrueNegatives);
-                await DeleteFoldersAsync(run.StorageKey, record.RemovedModelKeys);
-                return new TrainingRunResult(TrainingStatus.Done, modelId, version, modelState, report);
-            case DatasetDbStatus.Done:
+            if (record is not { ModelId: { } modelId, Version: { } version, State: { } state })
+            {
                 throw new DataAccessException(
                     "Database call app.usp_TrainingRuns_Complete returned a result that does not match the contract.",
                     new InvalidDataException("The model is missing."));
+            }
+
+            var modelState = state switch
+            {
+                ModelDbState.Champion => ModelState.Champion,
+                ModelDbState.Challenger => ModelState.Challenger,
+                _ => ModelState.Archived,
+            };
+            _logger.TrainingCompleted(run.TrainingRunId, run.ProjectId, modelId, version, modelState, test.TruePositives, test.FalseNegatives, test.FalsePositives, test.TrueNegatives);
+            await DeleteFoldersAsync(run.StorageKey, record.RemovedModelKeys);
+            return new TrainingRunResult(TrainingStatus.Done, modelId, version, modelState, report);
+        }
+
+        if (answer == DatasetDbStatus.Conflict || run.Lease.Lost)
+        {
+            // Another start closed this run as abandoned meanwhile (its lease had gone stale):
+            // nothing refers to the files.
+            _logger.TrainingEnded(run.TrainingRunId, run.ProjectId, "superseded", null);
+            await DeleteFolderAsync(run.StorageKey, run.ModelKey);
+            return Ended(TrainingStatus.Superseded);
+        }
+
+        switch (answer)
+        {
+            case null:
+                // Signed out, and nobody signed in again: nothing can be recorded, so nothing refers to the files.
+                _logger.TrainingRunNotClosed(run.TrainingRunId, "signed out", null);
+                await DeleteFolderAsync(run.StorageKey, run.ModelKey);
+                return Ended(TrainingStatus.NotAuthorized);
             case DatasetDbStatus.Unauthorized:
                 _logger.TrainingRunNotClosed(run.TrainingRunId, "not authorized", null);
                 await DeleteFolderAsync(run.StorageKey, run.ModelKey);
@@ -797,51 +855,160 @@ internal sealed class TrainingService : ITrainingService
                 _logger.TrainingRunNotClosed(run.TrainingRunId, "the project was archived", null);
                 await DeleteFolderAsync(run.StorageKey, run.ModelKey);
                 return Ended(TrainingStatus.Archived);
-            case DatasetDbStatus.Conflict:
-                // Another start closed this run as abandoned meanwhile.
-                _logger.TrainingEnded(run.TrainingRunId, run.ProjectId, "abandoned", null);
-                await DeleteFolderAsync(run.StorageKey, run.ModelKey);
-                return Ended(TrainingStatus.Failed);
             default:
-                _logger.DatasetRejectedValidatedInput(nameof(ITrainingRepository.CompleteTrainingRunAsync), record.Status.ToString());
-                await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected);
-                return Ended(TrainingStatus.ResultRejected);
+                _logger.DatasetRejectedValidatedInput(nameof(ITrainingRepository.CompleteTrainingRunAsync), answer.Value.ToString());
+                return await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected, TrainingStatus.ResultRejected);
         }
     }
 
     /// <summary>
     /// 6. Closes a run without a model and deletes its output folder. Not cancellable, and it never
-    /// throws: a run that cannot be closed stays running and the next start closes it.
+    /// throws: a run that cannot be closed stays running and the next start closes it. Returns how
+    /// the training ended: <paramref name="status"/>, or <see cref="TrainingStatus.Superseded"/>
+    /// when the run had become another start's (the database then answers Conflict, as expected).
     /// </summary>
-    private async Task CloseAsync(RunContext run, TrainingRunDbState state, string? errorCode)
+    private async Task<TrainingRunResult> CloseAsync(RunContext run, TrainingRunDbState state, string? errorCode, TrainingStatus status)
     {
-        var stateName = state == TrainingRunDbState.Cancelled ? "cancelled" : "failed";
-        _logger.TrainingEnded(run.TrainingRunId, run.ProjectId, stateName, errorCode);
-        if (Token(nameof(ITrainingRepository.FinishTrainingRunAsync)) is not { } token)
+        if (run.Lease.Lost)
         {
-            _logger.TrainingRunNotClosed(run.TrainingRunId, "signed out", null);
+            _logger.TrainingEnded(run.TrainingRunId, run.ProjectId, "superseded", null);
         }
         else
         {
-            try
+            _logger.TrainingEnded(run.TrainingRunId, run.ProjectId, state == TrainingRunDbState.Cancelled ? "cancelled" : "failed", errorCode);
+        }
+
+        try
+        {
+            var answer = await CloseCallAsync(
+                run,
+                nameof(ITrainingRepository.FinishTrainingRunAsync),
+                token => _training.FinishTrainingRunAsync(token, run.TrainingRunId, state, errorCode, ElapsedMs(run.Started), CancellationToken.None));
+
+            // A run that is another start's has nothing left to close: no answer is a failure then.
+            if (answer != DatasetDbStatus.Done && !run.Lease.Lost)
             {
-                var status = await _training.FinishTrainingRunAsync(token, run.TrainingRunId, state, errorCode, ElapsedMs(run.Started), CancellationToken.None);
-                if (status != DatasetDbStatus.Done)
-                {
-                    _logger.TrainingRunNotClosed(run.TrainingRunId, "status " + status, null);
-                }
+                _logger.TrainingRunNotClosed(run.TrainingRunId, answer is { } refusal ? "status " + refusal : "signed out", null);
             }
-            catch (DataAccessException ex)
-            {
-                _logger.TrainingRunNotClosed(run.TrainingRunId, "database error", ex);
-            }
-            finally
-            {
-                SessionContext.Zero(token);
-            }
+        }
+        catch (DataAccessException ex)
+        {
+            _logger.TrainingRunNotClosed(run.TrainingRunId, "database error", ex);
         }
 
         await DeleteFolderAsync(run.StorageKey, run.ModelKey);
+        return Ended(run.Lease.Lost ? TrainingStatus.Superseded : status);
+    }
+
+    /// <summary>
+    /// Sends one of the two calls that close a run (<c>_Complete</c>, <c>_Finish</c>) with the
+    /// session in use now; the token copy is zeroed as soon as the call has answered. When no
+    /// administrator is signed in, or the database refuses the session, the session may only have
+    /// ended under a training that outlived it: (a) if the session in use now is not the one the
+    /// refused call used (an unlock replaced it meanwhile), the call is repeated at once;
+    /// (b) otherwise the caller's <c>renewSession</c> is awaited: the user signing in again brings
+    /// another session, and the call is repeated with it; (c) otherwise the refusal stands. The
+    /// wait ends when the training is cancelled or the run becomes another start's. Meanwhile the
+    /// lease keeps being renewed and nothing is deleted. No hot loop: a call is repeated only with
+    /// a session other than the one just refused, which takes the user typing the password.
+    /// </summary>
+    /// <returns>
+    /// The answer of the database; <see cref="DatasetDbStatus.Unauthorized"/> when its refusal
+    /// stands; null when nothing was sent because no administrator is signed in.
+    /// </returns>
+    private async Task<DatasetDbStatus?> CloseCallAsync(RunContext run, string operation, Func<byte[], Task<DatasetDbStatus>> call)
+    {
+        while (true)
+        {
+            // SHA-256 of the session token the refused call used; null when there was no session.
+            byte[]? refused = null;
+            var token = Token(operation);
+            if (token is not null)
+            {
+                try
+                {
+                    var answer = await run.Lease.CloseAsync(() => call(token));
+                    if (answer != DatasetDbStatus.Unauthorized)
+                    {
+                        return answer;
+                    }
+
+                    refused = SHA256.HashData(token);
+                }
+                finally
+                {
+                    SessionContext.Zero(token);
+                }
+            }
+
+            if (SessionReplaced(refused))
+            {
+                continue;
+            }
+
+            // After the wait it is the session in use that decides, not the answer. An unlock that
+            // ended while the question was on its way brought a session the refused call never
+            // tried, whatever the answer; and an answer of "signed in again" without a session
+            // other than the refused one would only repeat the refused call, for ever.
+            await AwaitSessionAsync(run);
+            if (SessionReplaced(refused))
+            {
+                _logger.TrainingSessionRenewed(run.TrainingRunId);
+                continue;
+            }
+
+            return token is null ? null : DatasetDbStatus.Unauthorized;
+        }
+    }
+
+    /// <summary>True when an administrator session other than the refused one is in use now.</summary>
+    private bool SessionReplaced(byte[]? refusedTokenHash)
+    {
+        if (_session.CopySession() is not { } current)
+        {
+            return false;
+        }
+
+        try
+        {
+            return current.User.Role == Role.Admin
+                && (refusedTokenHash is null || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(current.Token), refusedTokenHash));
+        }
+        finally
+        {
+            SessionContext.Zero(current.Token);
+        }
+    }
+
+    /// <summary>
+    /// Waits until the user has signed in again or will not, when the caller of
+    /// <see cref="TrainAsync"/> offers that; returns at once when it does not, and when the
+    /// training was cancelled or its run is another start's. Never throws. Whether there is a new
+    /// session is read from the session itself afterwards (<see cref="SessionReplaced"/>).
+    /// </summary>
+    private async Task AwaitSessionAsync(RunContext run)
+    {
+        var token = run.Lease.JobToken;
+        if (run.RenewSession is not { } renewSession || token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _logger.TrainingAwaitsSession(run.TrainingRunId);
+        try
+        {
+            await renewSession(token);
+        }
+        catch (OperationCanceledException)
+        {
+            // The training was stopped, or its run became another start's: nobody is waited for.
+        }
+        catch (Exception ex)
+        {
+            // The callback is the caller's code, and it runs where a run is being closed, which
+            // must never throw: whatever it fails with, nobody signed in again.
+            _logger.TrainingSessionWaitFailed(run.TrainingRunId, ex);
+        }
     }
 
     private Task DeleteFolderAsync(Guid storageKey, Guid modelKey) => DeleteFoldersAsync(storageKey, [modelKey]);
@@ -980,7 +1147,174 @@ internal sealed class TrainingService : ITrainingService
         }
     }
 
-    private sealed record RunContext(long TrainingRunId, int ProjectId, Guid StorageKey, Guid ModelKey, long Started);
+    /// <param name="RenewSession">The caller's way of waiting for a new session; see <see cref="ITrainingService.TrainAsync"/>.</param>
+    private sealed record RunContext(
+        long TrainingRunId,
+        int ProjectId,
+        Guid StorageKey,
+        Guid ModelKey,
+        long Started,
+        RunLease Lease,
+        Func<CancellationToken, Task<bool>>? RenewSession);
+
+    /// <summary>
+    /// Renews the lease of one running run every <see cref="TrainingRules.LeaseRenewInterval"/>,
+    /// from the moment it is created until it is disposed. The renewing runs on the thread pool
+    /// and never on the context of whoever started the training (the UI thread), needs no session,
+    /// and never throws: a renewal that fails is logged once per streak of failures and tried
+    /// again at the next interval.
+    /// </summary>
+    /// <remarks>
+    /// When the database answers that there is no such running run with this lease, the run is no
+    /// longer this application's (its lease went stale and another start closed it):
+    /// <see cref="Lost"/> becomes true, the renewing stops and <see cref="JobToken"/> is cancelled.
+    /// A renewal and a call that closes the run (<see cref="CloseAsync"/>) never overlap, so a
+    /// renewal that arrives after the run was closed by this application is never taken for a
+    /// lost lease.
+    /// </remarks>
+    private sealed class RunLease : IAsyncDisposable
+    {
+        private readonly ITrainingRepository _training;
+        private readonly ILogger _logger;
+        private readonly long _runId;
+        private readonly int _projectId;
+        private readonly byte[] _leaseToken;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly CancellationTokenSource _job;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly PeriodicTimer _timer;
+        private readonly Task _renewing;
+        private volatile bool _lost;
+        private volatile bool _closed;
+
+        /// <param name="leaseToken">Owned by the caller, which zeroes it after this object was disposed.</param>
+        /// <param name="cancellationToken">The token of the training; <see cref="JobToken"/> follows it.</param>
+        public RunLease(ITrainingRepository training, TimeProvider time, ILogger logger, long runId, int projectId, byte[] leaseToken, CancellationToken cancellationToken)
+        {
+            _training = training;
+            _logger = logger;
+            _runId = runId;
+            _projectId = projectId;
+            _leaseToken = leaseToken;
+            _job = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+            // Captured once: CancellationTokenSource.Token throws after Dispose, the struct does not.
+            JobToken = _job.Token;
+
+            // Created here and not by the loop: the first renewal is due one interval after the
+            // start, whenever the thread pool gets to run the loop.
+            _timer = new PeriodicTimer(TrainingRules.LeaseRenewInterval, time);
+            _renewing = Task.Run(RenewAsync, CancellationToken.None);
+        }
+
+        /// <summary>Cancelled when the training is cancelled and when the lease is lost.</summary>
+        public CancellationToken JobToken { get; }
+
+        /// <summary>True once the database said the run is no longer running with this lease.</summary>
+        public bool Lost => _lost;
+
+        /// <summary>
+        /// Runs a call that closes the run while no renewal is in flight. An answer that leaves
+        /// the run as it was (a refused session, refused input) leaves the renewing as it was too:
+        /// another closing call follows, perhaps after a wait. Any other answer ends the renewing:
+        /// the run is closed, or is no longer this application's to close.
+        /// </summary>
+        public async Task<DatasetDbStatus> CloseAsync(Func<Task<DatasetDbStatus>> call)
+        {
+            await _gate.WaitAsync();
+            try
+            {
+                var answer = await call();
+                if (answer is not (DatasetDbStatus.Unauthorized or DatasetDbStatus.InvalidInput))
+                {
+                    _closed = true;
+                }
+
+                return answer;
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        /// <summary>Stops the renewing and waits for the renewal in flight, if any. Nothing is renewed after it returns.</summary>
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync().ConfigureAwait(false);
+            await _renewing.ConfigureAwait(false);
+            _timer.Dispose();
+            _gate.Dispose();
+            _job.Dispose();
+            _stop.Dispose();
+        }
+
+        private async Task RenewAsync()
+        {
+            // One log entry when renewals start failing and one when they work again, not one
+            // every interval for as long as the database cannot be reached.
+            var failing = false;
+            try
+            {
+                while (!_lost && await _timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
+                {
+                    await _gate.WaitAsync(_stop.Token).ConfigureAwait(false);
+                    try
+                    {
+                        if (_closed)
+                        {
+                            return;
+                        }
+
+                        var status = await _training.HeartbeatTrainingRunAsync(_runId, _leaseToken, _stop.Token).ConfigureAwait(false);
+                        if (status == DatasetDbStatus.Conflict)
+                        {
+                            _lost = true;
+                            _logger.TrainingLeaseLost(_runId, _projectId);
+                        }
+                        else if (status != DatasetDbStatus.Done)
+                        {
+                            if (!failing)
+                            {
+                                failing = true;
+                                _logger.TrainingLeaseNotRenewed(_runId, "status " + status, null);
+                            }
+                        }
+                        else if (failing)
+                        {
+                            failing = false;
+                            _logger.TrainingLeaseRenewedAgain(_runId);
+                        }
+                    }
+                    catch (Exception ex) when (!_stop.IsCancellationRequested)
+                    {
+                        // A database that cannot be reached, above all; but whatever a renewal
+                        // fails with, hours of training are not given up for it. If the lease goes
+                        // stale meanwhile, a later renewal or the closing call finds out.
+                        if (!failing)
+                        {
+                            failing = true;
+                            _logger.TrainingLeaseNotRenewed(_runId, "error", ex);
+                        }
+                    }
+                    finally
+                    {
+                        _gate.Release();
+                    }
+                }
+
+                if (_lost)
+                {
+                    // Outside the gate: whatever the cancellation sets in motion may want to close the run.
+                    await _job.CancelAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception) when (_stop.IsCancellationRequested)
+            {
+                // The training has ended: an interrupted wait or renewal is how the loop stops.
+            }
+        }
+    }
 
     /// <summary>Turns what the job reports into the stages the interface knows.</summary>
     private sealed class JobProgress(IProgress<TrainingProgress> target, long runId) : IProgress<MlJob>

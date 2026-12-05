@@ -54,6 +54,7 @@ public static class TextKeys
     public const string LockExplanation = "Lock_Explanation";
     public const string LockEmptyPassword = "Lock_EmptyPassword";
     public const string LockInvalidPassword = "Lock_InvalidPassword";
+    public const string LockSessionEnded = "Lock_SessionEnded";
 
     public const string DashboardWelcome = "Dashboard_Welcome";
     public const string DashboardMlIdleInfo = "Dashboard_Ml_IdleInfo";
@@ -321,6 +322,8 @@ public static class TextKeys
     public const string TrainingMessageCancelled = "Training_Msg_Cancelled";
     public const string TrainingMessageChampion = "Training_Msg_Champion";
     public const string TrainingErrorGateClosed = "Training_Err_GateClosed";
+    public const string TrainingErrorAlreadyRunning = "Training_Err_AlreadyRunning";
+    public const string TrainingErrorSuperseded = "Training_Err_Superseded";
     public const string TrainingErrorDatasetChanged = "Training_Err_DatasetChanged";
     public const string TrainingErrorInvalidSettings = "Training_Err_InvalidSettings";
     public const string TrainingErrorTooManyImages = "Training_Err_TooManyImages";
@@ -360,6 +363,7 @@ public static class TextKeys
     public const string TrainingRunStateCancelled = "Training_Run_State_Cancelled";
     public const string TrainingRunStateAbandoned = "Training_Run_State_Abandoned";
     public const string TrainingRunStateInterrupted = "Training_Run_State_Interrupted";
+    public const string TrainingRunStateRunningElsewhere = "Training_Run_State_RunningElsewhere";
     public const string TrainingRunStarted = "Training_Run_Started";
     public const string TrainingRunDuration = "Training_Run_Duration";
     public const string TrainingRunModel = "Training_Run_Model";

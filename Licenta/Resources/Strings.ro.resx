@@ -168,6 +168,9 @@
   <data name="Lock_InvalidPassword" xml:space="preserve">
     <value>Parolă incorectă.</value>
   </data>
+  <data name="Lock_SessionEnded" xml:space="preserve">
+    <value>Sesiunea s-a încheiat. Introdu parola ca să continui; lucrarea în curs nu a fost oprită.</value>
+  </data>
   <data name="Page_NotAvailableYet" xml:space="preserve">
     <value>Această secțiune nu este încă disponibilă. Va fi adăugată într-o versiune următoare a aplicației.</value>
   </data>
@@ -1332,6 +1335,12 @@
   <data name="Training_Err_GateClosed" xml:space="preserve">
     <value>Baza de date nu a permis antrenarea: datasetul nu are o evaluare actuală sau evaluarea este roșie. Evaluează din nou datasetul în pagina Dataset.</value>
   </data>
+  <data name="Training_Err_AlreadyRunning" xml:space="preserve">
+    <value>Proiectul este antrenat chiar acum din altă fereastră a aplicației. Așteaptă să se termine acea antrenare. Dacă fereastra aceea a fost închisă în timpul antrenării, încearcă din nou peste un minut.</value>
+  </data>
+  <data name="Training_Err_Superseded" xml:space="preserve">
+    <value>Antrenarea a fost oprită: aplicația nu a putut ajunge la baza de date mai mult de un minut, iar între timp proiectul a fost pornit din nou din altă fereastră.</value>
+  </data>
   <data name="Training_Err_DatasetChanged" xml:space="preserve">
     <value>Datasetul s-a schimbat în timp ce pornea antrenarea. Încearcă din nou.</value>
   </data>
@@ -1448,6 +1457,9 @@
   </data>
   <data name="Training_Run_State_Interrupted" xml:space="preserve">
     <value>Întreruptă (aplicația a fost închisă sau utilizatorul s-a deconectat)</value>
+  </data>
+  <data name="Training_Run_State_RunningElsewhere" xml:space="preserve">
+    <value>În curs, în altă fereastră</value>
   </data>
   <data name="Training_Run_Started" xml:space="preserve">
     <value>Pornită la {0} de {1}</value>

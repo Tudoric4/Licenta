@@ -12,13 +12,57 @@ internal sealed class FakeSessionGuard : ISessionGuard
     /// <summary>How many times <see cref="KeepSessionAlive"/> was called.</summary>
     public int KeepAliveRequests { get; private set; }
 
+    /// <summary>What <see cref="RenewSessionAsync"/> answers.</summary>
+    public bool RenewResult { get; set; }
+
+    /// <summary>When set, <see cref="RenewSessionAsync"/> answers only once the test completes it (or the token is cancelled).</summary>
+    public TaskCompletionSource? RenewGate { get; set; }
+
+    /// <summary>Thrown by <see cref="RenewSessionAsync"/>: what a guard that breaks its promise would do.</summary>
+    public Exception? RenewException { get; set; }
+
+    public int RenewCalls { get; private set; }
+
+    /// <summary>The thread each <see cref="RenewSessionAsync"/> call arrived on.</summary>
+    public List<int> RenewThreads { get; } = [];
+
+    public List<CancellationToken> RenewTokens { get; } = [];
+
+    /// <summary>Handles kept alive at the moment of each <see cref="RenewSessionAsync"/> call.</summary>
+    public List<int> KeptAliveAtRenew { get; } = [];
+
     public Task VerifySessionAsync(CancellationToken cancellationToken = default)
     {
         Calls++;
         return Task.CompletedTask;
     }
 
-    public Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+    public async Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default)
+    {
+        RenewCalls++;
+        RenewThreads.Add(Environment.CurrentManagedThreadId);
+        RenewTokens.Add(cancellationToken);
+        KeptAliveAtRenew.Add(KeptAlive);
+        if (RenewException is { } exception)
+        {
+            throw exception;
+        }
+
+        if (RenewGate is { } gate)
+        {
+            try
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // The real guard never throws: a cancelled wait is "no new session".
+                return false;
+            }
+        }
+
+        return RenewResult;
+    }
 
     public IDisposable KeepSessionAlive()
     {

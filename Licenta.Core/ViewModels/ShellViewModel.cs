@@ -16,6 +16,17 @@ namespace Licenta.Core.ViewModels;
 /// Locking is an interface feature: it hides the content and asks for the password again, but
 /// the session stays open on the server (docs/auth.md). Unlocking is a fresh login with the same
 /// username, subject to the same attempt limits, and it replaces the old session.
+/// <para>
+/// A session that ends (its absolute lifetime, or it was revoked) takes the user back to the
+/// login screen, which cancels everything the window was doing. The exception is work that holds
+/// <see cref="KeepSessionAlive"/> (a training): the window is then locked instead, the work goes
+/// on, and the next unlock, being a fresh login, gives it the session it needs to record its
+/// result (<see cref="RenewSessionAsync"/>).
+/// </para>
+/// <para>
+/// Everything here runs on the UI thread, except the count of keep-alive handles, which may be
+/// disposed from anywhere.
+/// </para>
 /// </remarks>
 public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IDisposable
 {
@@ -45,6 +56,19 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
 
     /// <summary>Counts the unlocks begun; lets a session check know that one overlapped it.</summary>
     private int _unlocks;
+
+    /// <summary>The unlock in progress, if any; completes when it has ended, however it ended.</summary>
+    private TaskCompletionSource? _unlock;
+
+    /// <summary>Counts the unlocks that brought a new session for the same account.</summary>
+    private int _sessions;
+
+    /// <summary>
+    /// Not null while the session has ended under work that held <see cref="KeepSessionAlive"/>:
+    /// the window is locked and there is no session until the user unlocks it. Completes with true
+    /// when the user did, with false when the window is left instead.
+    /// </summary>
+    private TaskCompletionSource<bool>? _renewal;
 
     public ShellViewModel(
         IAuthService auth,
@@ -164,6 +188,8 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
 
         IsBusy = true;
         _unlocks++;
+        var attempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _unlock = attempt;
         LockMessage = null;
         try
         {
@@ -184,12 +210,16 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
                     _inactivity.RecordActivity();
                     IsLocked = false;
                     _logger.ShellUnlocked(_user.UserId);
+
+                    // A new session is in use: work that waited for one goes on.
+                    _sessions++;
+                    EndRenewal(renewed: true);
                     return true;
 
                 case LoginStatus.Success:
                     // Same name but different account data (for example another role): the
                     // menu built for the old data must not stay on screen.
-                    _leaving = true;
+                    Leave();
                     _navigator.ShowShell();
                     return true;
 
@@ -216,6 +246,8 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         finally
         {
             IsBusy = false;
+            _unlock = null;
+            attempt.TrySetResult();
         }
     }
 
@@ -228,7 +260,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             return;
         }
 
-        _leaving = true;
+        Leave();
         IsBusy = true;
         try
         {
@@ -246,14 +278,16 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
     /// <summary>Ends the session without opening another screen; used when the window is closed.</summary>
     public async Task EndSessionAsync()
     {
-        _leaving = true;
+        Leave();
         await LogoutAsync();
     }
 
     /// <summary>
     /// Runs until cancelled: locks after inactivity and, once a minute while unlocked, asks the
     /// server whether the session is still valid (which also keeps it alive while the user works).
-    /// While locked it asks only as long as some work asked for it (<see cref="KeepSessionAlive"/>).
+    /// While locked it asks only as long as some work asked for it (<see cref="KeepSessionAlive"/>),
+    /// and not at all once the session has ended under such work: there is no session to ask about
+    /// until the user unlocks the window.
     /// </summary>
     public async Task RunWatchAsync(CancellationToken cancellationToken)
     {
@@ -264,6 +298,13 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             if (_leaving)
             {
                 return;
+            }
+
+            if (_renewal is not null)
+            {
+                // The window stays locked for as long as it takes, also when the work that held
+                // the session has ended meanwhile: nothing is left from a background path.
+                continue;
             }
 
             // While locked the server is not contacted: an abandoned session must be able to expire.
@@ -290,7 +331,8 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
 
     public async Task VerifySessionAsync(CancellationToken cancellationToken = default)
     {
-        if (_leaving)
+        // Nothing to ask while the window waits for a fresh login: there is no session.
+        if (_leaving || _renewal is not null)
         {
             return;
         }
@@ -308,7 +350,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             return;
         }
 
-        if (check == SessionCheck.Valid || _leaving)
+        if (check == SessionCheck.Valid || _leaving || _renewal is not null)
         {
             return;
         }
@@ -321,19 +363,94 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             return;
         }
 
-        _leaving = true;
+        if (Volatile.Read(ref _keepAlive) > 0)
+        {
+            // Leaving would cancel work that must not be stopped by a time limit (a training).
+            // The window is locked instead: unlocking it is a fresh login, and the work goes on.
+            _renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            IsLocked = true;
+            LockMessage = _localizer[TextKeys.LockSessionEnded];
+            _logger.ShellSessionEndedLocked(_user.UserId);
+            return;
+        }
+
+        Leave();
         _appearance.Apply(_appearance.Defaults);
         _navigator.ShowLogin(LoginNotice.SessionEnded);
     }
 
-    // CONTRACT STUB: see ISessionGuard.RenewSessionAsync.
-    public Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+    public async Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var sessions = _sessions;
+            while (true)
+            {
+                if (_leaving)
+                {
+                    return false;
+                }
 
-    public void Dispose() => _localizer.LanguageChanged -= OnLanguageChanged;
+                if (sessions != _sessions)
+                {
+                    // An unlock brought a new session after the question was put: that is the one to try with.
+                    return true;
+                }
+
+                if (_renewal is { } renewal)
+                {
+                    // The session has ended and the window is locked: until the user unlocks it.
+                    return await renewal.Task.WaitAsync(cancellationToken);
+                }
+
+                if (_unlock is { } unlock)
+                {
+                    // An unlock is replacing the session right now, so an answer about the session
+                    // would be ignored: first see how it ends.
+                    await unlock.Task.WaitAsync(cancellationToken);
+                    continue;
+                }
+
+                var unlocks = _unlocks;
+                await VerifySessionAsync(cancellationToken);
+                if (_renewal is null && unlocks == _unlocks)
+                {
+                    // Valid (the refusal was not about the session), unknown, or the window was left.
+                    return false;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _localizer.LanguageChanged -= OnLanguageChanged;
+
+        // The window is gone: nobody will unlock it any more.
+        EndRenewal(renewed: false);
+    }
 
     private bool CanLock() => !IsLocked && !_leaving;
 
     private bool CanSignOut() => !IsBusy && !_leaving;
+
+    /// <summary>The window is being left: nothing else may start, and whoever waits for a new session gets none.</summary>
+    private void Leave()
+    {
+        _leaving = true;
+        EndRenewal(renewed: false);
+    }
+
+    private void EndRenewal(bool renewed)
+    {
+        var renewal = _renewal;
+        _renewal = null;
+        renewal?.TrySetResult(renewed);
+    }
 
     private async Task LogoutAsync()
     {

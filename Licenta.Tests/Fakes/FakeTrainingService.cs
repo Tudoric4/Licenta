@@ -49,10 +49,20 @@ internal sealed class FakeTrainingService : ITrainingService
 
     public CancellationToken LastTrainToken { get; private set; }
 
+    /// <summary>The callback each <see cref="TrainAsync"/> call was given for waiting for a new session.</summary>
+    public List<Func<CancellationToken, Task<bool>>?> RenewCallbacks { get; } = [];
+
+    /// <summary>
+    /// Runs inside <see cref="TrainAsync"/> after the progress was reported, with the callback
+    /// and the token of the call: what the real service does when its result is refused.
+    /// </summary>
+    public Func<Func<CancellationToken, Task<bool>>?, CancellationToken, Task>? DuringTraining { get; set; }
+
     public async Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, Func<CancellationToken, Task<bool>>? renewSession = null, CancellationToken cancellationToken = default)
     {
         Calls.Add(nameof(TrainAsync));
         Trained.Add((projectId, settings));
+        RenewCallbacks.Add(renewSession);
         LastTrainToken = cancellationToken;
         if (Throws(nameof(TrainAsync)))
         {
@@ -63,6 +73,11 @@ internal sealed class FakeTrainingService : ITrainingService
         foreach (var step in ProgressScript)
         {
             progress?.Report(step);
+        }
+
+        if (DuringTraining is { } during)
+        {
+            await during(renewSession, cancellationToken);
         }
 
         TrainStarted.TrySetResult();

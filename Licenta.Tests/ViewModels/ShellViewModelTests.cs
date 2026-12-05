@@ -682,6 +682,382 @@ public sealed class ShellViewModelTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
     }
 
+    // ----- A session that ends under work that must not be stopped -----
+
+    private static async Task<T> Soon<T>(Task<T> task) => await task.WaitAsync(TimeSpan.FromSeconds(10));
+
+    /// <summary>Lets the watch loop see <paramref name="ticks"/> ticks, one at a time.</summary>
+    private async Task TickAsync(int ticks)
+    {
+        for (var i = 0; i < ticks; i++)
+        {
+            _time.Advance(ShellViewModel.WatchInterval);
+            await Task.Delay(15);
+        }
+    }
+
+    [Theory]
+    [InlineData(SessionCheck.Ended, false)]
+    [InlineData(SessionCheck.Ended, true)]
+    [InlineData(SessionCheck.NotSignedIn, false)]
+    public async Task A_session_that_ends_under_work_that_holds_it_locks_the_window_instead_of_leaving_it(SessionCheck check, bool alreadyLocked)
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        if (alreadyLocked)
+        {
+            vm.Lock();
+        }
+
+        _auth.CheckResult = check;
+
+        await vm.VerifySessionAsync();
+
+        Assert.True(vm.IsLocked);
+        Assert.Equal(TextKeys.LockSessionEnded, vm.LockMessage);
+        Assert.Empty(_navigator.LoginCalls);
+        Assert.Empty(_appearance.Applied);
+        Assert.Equal(0, _auth.LogoutCount);
+        Assert.False(vm.NavigateTo(AppPage.History));
+
+        // Logged with the user id only.
+        Assert.True(_logs.Contains(3013));
+        Assert.DoesNotContain(Admin.Username, _logs.AllText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Without_work_that_holds_the_session_an_ended_session_still_leaves_the_window()
+    {
+        var vm = Create();
+        var handle = vm.KeepSessionAlive();
+        handle.Dispose();
+        _auth.CheckResult = SessionCheck.Ended;
+
+        Assert.False(await Soon(vm.RenewSessionAsync()));
+
+        Assert.Equal(LoginNotice.SessionEnded, Assert.Single(_navigator.LoginCalls));
+        Assert.False(vm.IsLocked);
+        Assert.False(_logs.Contains(3013));
+    }
+
+    [Fact]
+    public async Task While_the_window_waits_for_a_fresh_login_the_server_is_not_asked_about_the_session()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+        _auth.CheckResult = SessionCheck.Ended;
+        await vm.VerifySessionAsync();
+        Assert.Equal(1, _auth.CheckSessionCount);
+
+        // Neither on request nor from the watch loop: there is no session to ask about.
+        await vm.VerifySessionAsync();
+        await TickAsync(3 * ShellViewModel.SessionCheckEveryTicks);
+
+        Assert.Equal(1, _auth.CheckSessionCount);
+        Assert.True(vm.IsLocked);
+        Assert.Empty(_navigator.LoginCalls);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task Unlocking_ends_the_wait_with_a_new_session_and_the_periodic_checks_resume()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+        _auth.CheckResult = SessionCheck.Ended;
+        await vm.VerifySessionAsync();
+
+        // Two pieces of work may wait for the same unlock.
+        var first = vm.RenewSessionAsync();
+        var second = ((ISessionGuard)vm).RenewSessionAsync();
+        await Task.Delay(50);
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(1, _auth.CheckSessionCount);
+
+        _auth.CheckResult = SessionCheck.Valid;
+        Assert.True(await vm.UnlockAsync(Password));
+
+        Assert.True(await Soon(first));
+        Assert.True(await Soon(second));
+        Assert.False(vm.IsLocked);
+        Assert.Null(vm.LockMessage);
+        Assert.Equal(("Admin.User", Password), Assert.Single(_auth.LoginCalls));
+        Assert.Empty(_navigator.LoginCalls);
+
+        // The new session is watched like any other.
+        var ticks = 0;
+        while (_auth.CheckSessionCount == 1 && ticks < 400)
+        {
+            vm.RecordActivity();
+            _time.Advance(ShellViewModel.WatchInterval);
+            ticks++;
+            await Task.Delay(15);
+        }
+
+        Assert.Equal(2, _auth.CheckSessionCount);
+
+        // And a later question about it is answered at once: it is valid.
+        Assert.False(await Soon(vm.RenewSessionAsync()));
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task RenewSessionAsync_finds_out_itself_that_the_session_ended_and_waits_for_the_unlock()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        _auth.CheckResult = SessionCheck.Ended;
+
+        var renewal = vm.RenewSessionAsync();
+        await Task.Delay(50);
+
+        Assert.False(renewal.IsCompleted);
+        Assert.True(vm.IsLocked);
+        Assert.Equal(TextKeys.LockSessionEnded, vm.LockMessage);
+        Assert.Empty(_navigator.LoginCalls);
+
+        Assert.True(await vm.UnlockAsync(Password));
+        Assert.True(await Soon(renewal));
+    }
+
+    [Fact]
+    public async Task RenewSessionAsync_is_false_at_once_when_the_session_is_valid()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+
+        Assert.False(await Soon(vm.RenewSessionAsync()));
+
+        Assert.Equal(1, _auth.CheckSessionCount);
+        Assert.False(vm.IsLocked);
+        Assert.Null(vm.LockMessage);
+    }
+
+    [Fact]
+    public async Task RenewSessionAsync_is_false_when_nothing_is_known_about_the_session()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        _auth.CheckSessionException = new DataAccessException("db", new InvalidOperationException());
+
+        Assert.False(await Soon(vm.RenewSessionAsync()));
+
+        Assert.False(vm.IsLocked);
+        Assert.Empty(_navigator.LoginCalls);
+    }
+
+    [Fact]
+    public async Task A_wrong_password_keeps_the_window_waiting_for_a_fresh_login()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        _auth.CheckResult = SessionCheck.Ended;
+        var renewal = vm.RenewSessionAsync();
+        await Task.Delay(20);
+
+        _auth.LoginResult = new LoginResult(LoginStatus.InvalidCredentials, null, null);
+        Assert.False(await vm.UnlockAsync("wrong"));
+        await Task.Delay(50);
+
+        Assert.False(renewal.IsCompleted);
+        Assert.True(vm.IsLocked);
+        Assert.Equal(1, _auth.CheckSessionCount);
+
+        _auth.LoginResult = new LoginResult(LoginStatus.Success, Admin, null);
+        Assert.True(await vm.UnlockAsync(Password));
+        Assert.True(await Soon(renewal));
+    }
+
+    [Theory]
+    [InlineData("sign out")]
+    [InlineData("window closed")]
+    [InlineData("account changed")]
+    [InlineData("disposed")]
+    public async Task Leaving_the_window_ends_the_wait_without_a_session(string how)
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        _auth.CheckResult = SessionCheck.Ended;
+        var renewal = vm.RenewSessionAsync();
+        await Task.Delay(20);
+        Assert.False(renewal.IsCompleted);
+
+        switch (how)
+        {
+            case "sign out":
+                await vm.SignOutAsync();
+                break;
+            case "window closed":
+                await vm.EndSessionAsync();
+                break;
+            case "account changed":
+                // The same name signs in, but as an operator now: the window is rebuilt.
+                _auth.LoginResult = new LoginResult(LoginStatus.Success, Admin with { Role = Role.Operator }, null);
+                Assert.True(await vm.UnlockAsync(Password));
+                Assert.Equal(1, _navigator.ShowShellCount);
+                break;
+            default:
+                vm.Dispose();
+                break;
+        }
+
+        Assert.False(await Soon(renewal));
+
+        // And nobody is made to wait afterwards.
+        if (how != "disposed")
+        {
+            Assert.False(await Soon(vm.RenewSessionAsync()));
+            Assert.Equal(1, _auth.CheckSessionCount);
+        }
+    }
+
+    [Fact]
+    public async Task RenewSessionAsync_after_sign_out_is_false_without_asking_the_server()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        await vm.SignOutAsync();
+
+        Assert.False(await Soon(vm.RenewSessionAsync()));
+
+        Assert.Equal(0, _auth.CheckSessionCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_cancelled_wait_for_a_new_session_is_false_and_never_throws(bool cancelledBefore)
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        _auth.CheckResult = SessionCheck.Ended;
+        await vm.VerifySessionAsync();
+        using var cts = new CancellationTokenSource();
+        if (cancelledBefore)
+        {
+            await cts.CancelAsync();
+        }
+
+        var renewal = vm.RenewSessionAsync(cts.Token);
+        await cts.CancelAsync();
+
+        Assert.False(await Soon(renewal));
+
+        // The window still waits for its user: a later unlock serves whoever asks then.
+        Assert.True(vm.IsLocked);
+        var later = vm.RenewSessionAsync();
+        Assert.True(await vm.UnlockAsync(Password));
+        Assert.True(await Soon(later));
+    }
+
+    [Fact]
+    public async Task When_the_work_ends_while_the_window_waits_it_stays_locked_until_the_user_decides()
+    {
+        var vm = Create();
+        var handle = vm.KeepSessionAlive();
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+        _auth.CheckResult = SessionCheck.Ended;
+        await vm.VerifySessionAsync();
+
+        // The training ended some other way: nothing holds the session any more.
+        handle.Dispose();
+        await TickAsync(3 * ShellViewModel.SessionCheckEveryTicks);
+
+        // Nothing leaves the window from a background path, and nothing asks the server.
+        Assert.True(vm.IsLocked);
+        Assert.Empty(_navigator.LoginCalls);
+        Assert.Equal(1, _auth.CheckSessionCount);
+
+        _auth.CheckResult = SessionCheck.Valid;
+        Assert.True(await vm.UnlockAsync(Password));
+        Assert.False(vm.IsLocked);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task RenewSessionAsync_waits_for_an_unlock_in_progress_and_takes_its_new_session()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        vm.Lock();
+        var gate = new TaskCompletionSource();
+        _auth.Gate = gate;
+        var unlock = vm.UnlockAsync(Password);
+
+        // The server would call the old session ended; asked now, the answer would be ignored
+        // (it overlaps the unlock) and the work would be told there is no session.
+        _auth.Gate = null;
+        _auth.CheckResult = SessionCheck.Ended;
+        var renewal = vm.RenewSessionAsync();
+        await Task.Delay(50);
+        Assert.False(renewal.IsCompleted);
+        Assert.Equal(0, _auth.CheckSessionCount);
+
+        _auth.CheckResult = SessionCheck.Valid;
+        gate.SetResult();
+        Assert.True(await unlock);
+
+        Assert.True(await Soon(renewal));
+        Assert.Equal(0, _auth.CheckSessionCount);
+        Assert.Empty(_navigator.LoginCalls);
+    }
+
+    [Fact]
+    public async Task RenewSessionAsync_asks_about_the_session_after_an_unlock_in_progress_failed()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        vm.Lock();
+        var gate = new TaskCompletionSource();
+        _auth.Gate = gate;
+        _auth.LoginResult = new LoginResult(LoginStatus.InvalidCredentials, null, null);
+        var unlock = vm.UnlockAsync("wrong");
+        _auth.Gate = null;
+        var renewal = vm.RenewSessionAsync();
+
+        gate.SetResult();
+        Assert.False(await unlock);
+
+        // The old session is still the one in use, and it is valid.
+        Assert.False(await Soon(renewal));
+        Assert.Equal(1, _auth.CheckSessionCount);
+        Assert.True(vm.IsLocked);
+    }
+
+    [Fact]
+    public async Task RenewSessionAsync_overlapped_by_an_unlock_answers_with_the_session_the_unlock_brought()
+    {
+        var vm = Create();
+        using var handle = vm.KeepSessionAlive();
+        vm.Lock();
+
+        // The question is about the old session; the unlock replaces it before the answer arrives.
+        var gate = new TaskCompletionSource();
+        _auth.Gate = gate;
+        _auth.CheckResult = SessionCheck.Ended;
+        var renewal = vm.RenewSessionAsync();
+        _auth.Gate = null;
+        Assert.True(await vm.UnlockAsync(Password));
+        gate.SetResult();
+
+        Assert.True(await Soon(renewal));
+        Assert.False(vm.IsLocked);
+        Assert.Empty(_navigator.LoginCalls);
+        Assert.Equal(1, _auth.CheckSessionCount);
+    }
+
     [Fact]
     public async Task A_session_check_that_overlapped_an_unlock_does_not_end_the_new_session()
     {

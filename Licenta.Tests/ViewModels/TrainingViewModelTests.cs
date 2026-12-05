@@ -20,6 +20,7 @@ public sealed class TrainingViewModelTests : IDisposable
     private readonly FakeDialogService _dialogs = new();
     private readonly FakeMlServerHost _server = new();
     private readonly FakeSessionGuard _guard = new();
+    private readonly FakeSystemAwake _awake = new();
     private readonly FakeLocalizer _localizer = new();
     private readonly ProjectSelection _selection = new();
     private readonly ManualTimeProvider _time = new();
@@ -29,8 +30,12 @@ public sealed class TrainingViewModelTests : IDisposable
 
     public TrainingViewModelTests()
     {
-        _vm = new TrainingViewModel(_projects, _evaluation, _training, _dialogs, _server, _guard, _selection, _time, _localizer, _scope, _logs.CreateLogger<TrainingViewModel>());
+        _vm = Create();
     }
+
+    /// <summary>A page over the fakes of the test; it keeps the synchronization context it is created under.</summary>
+    private TrainingViewModel Create() =>
+        new(_projects, _evaluation, _training, _dialogs, _server, _guard, _awake, _selection, _time, _localizer, _scope, _logs.CreateLogger<TrainingViewModel>());
 
     public void Dispose()
     {
@@ -56,8 +61,8 @@ public sealed class TrainingViewModelTests : IDisposable
     private static TrainingModelSummary Model(long id, int version, ModelState state, int tp = 16, int fn = 0, int fp = 1, int tn = 59, bool current = true) =>
         new(id, version, state, 100 + id, new DateTime(2026, 5, 1, 10, 0, 0, DateTimeKind.Utc), "Admin.User", TrainingMetrics.FromConfusion(tp, fn, fp, tn), 9990, "0.6.0", current);
 
-    private static TrainingRunSummary Run(long id, TrainingRunState state, string? error = null, int? version = null, EvaluationVerdict verdict = EvaluationVerdict.Green) =>
-        new(id, state, new DateTime(2026, 5, 1, 9, 0, 0, DateTimeKind.Utc), state == TrainingRunState.Running ? null : new DateTime(2026, 5, 1, 9, 30, 0, DateTimeKind.Utc), "Admin.User", verdict, verdict == EvaluationVerdict.Yellow ? 2 : 0, 1, 10, 240, 64, 60, 16, state == TrainingRunState.Running ? null : 1_834_200, error, version is null ? null : 500 + id, version);
+    private static TrainingRunSummary Run(long id, TrainingRunState state, string? error = null, int? version = null, EvaluationVerdict verdict = EvaluationVerdict.Green, bool live = false) =>
+        new(id, state, new DateTime(2026, 5, 1, 9, 0, 0, DateTimeKind.Utc), state == TrainingRunState.Running ? null : new DateTime(2026, 5, 1, 9, 30, 0, DateTimeKind.Utc), "Admin.User", verdict, verdict == EvaluationVerdict.Yellow ? 2 : 0, 1, 10, 240, 64, 60, 16, state == TrainingRunState.Running ? null : 1_834_200, error, version is null ? null : 500 + id, version, live);
 
     private void Models(params TrainingModelSummary[] models)
     {
@@ -415,6 +420,8 @@ public sealed class TrainingViewModelTests : IDisposable
 
     [Theory]
     [InlineData(TrainingStatus.GateClosed, TextKeys.TrainingErrorGateClosed)]
+    [InlineData(TrainingStatus.AlreadyRunning, TextKeys.TrainingErrorAlreadyRunning)]
+    [InlineData(TrainingStatus.Superseded, TextKeys.TrainingErrorSuperseded)]
     [InlineData(TrainingStatus.DatasetChanged, TextKeys.TrainingErrorDatasetChanged)]
     [InlineData(TrainingStatus.NotEnoughData, TextKeys.TrainingErrorNotEnoughData)]
     [InlineData(TrainingStatus.DatasetUnreadable, TextKeys.TrainingErrorDatasetUnreadable)]
@@ -504,6 +511,189 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.Equal(1, _guard.KeepAliveRequests);
         Assert.Equal(0, _guard.KeptAlive);
     }
+
+    // ===== a training is never stopped by a time limit =====
+
+    [Fact]
+    public async Task The_computer_is_kept_awake_exactly_while_the_training_runs()
+    {
+        await OpenAsync();
+        Assert.Equal(0, _awake.Requests);
+
+        var running = await StartHeldAsync();
+        Assert.Equal(1, _awake.Held);
+
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 1, ModelState.Champion, null);
+        _training.TrainGate!.SetResult();
+        await Within(running);
+
+        Assert.Equal(0, _awake.Held);
+        Assert.Equal(1, _awake.Requests);
+    }
+
+    [Fact]
+    public async Task A_training_that_fails_lets_the_computer_sleep_again()
+    {
+        await OpenAsync();
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.OutOfMemory, null, null, null, null);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, _awake.Requests);
+        Assert.Equal(0, _awake.Held);
+    }
+
+    [Fact]
+    public async Task A_training_that_is_stopped_lets_the_computer_sleep_again()
+    {
+        await OpenAsync();
+        var running = await StartHeldAsync();
+        Assert.Equal(1, _awake.Held);
+
+        _vm.CancelTrainingCommand.Execute(null);
+        await Within(running);
+
+        Assert.Equal(TextKeys.TrainingMessageCancelled, _vm.InfoMessage);
+        Assert.Equal(0, _awake.Held);
+        Assert.Equal(0, _guard.KeptAlive);
+    }
+
+    [Theory]
+    [InlineData("server")]
+    [InlineData("database")]
+    public async Task A_training_that_throws_lets_the_computer_sleep_again(string failure)
+    {
+        await OpenAsync();
+        _training.Exception = failure == "server"
+            ? new MlServerException(MlErrorKind.NotInstalled)
+            : new DataAccessException("x", new InvalidOperationException());
+        _training.ThrowOnCall = nameof(ITrainingService.TrainAsync);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, _awake.Requests);
+        Assert.Equal(0, _awake.Held);
+    }
+
+    [Fact]
+    public async Task A_training_that_does_not_start_asks_nothing_of_the_computer()
+    {
+        await OpenAsync(verdict: EvaluationVerdict.Yellow);
+        _dialogs.Answer = false;
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, _awake.Requests);
+        Assert.Equal(0, _guard.KeepAliveRequests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_training_is_given_a_way_to_wait_for_a_new_session_that_reaches_the_session_guard(bool renewed)
+    {
+        await OpenAsync();
+        _guard.RenewResult = renewed;
+        bool? answer = null;
+        CancellationToken trainingToken = default;
+        _training.DuringTraining = async (renewSession, token) =>
+        {
+            // What the service does when the database refuses its result for want of a session.
+            trainingToken = token;
+            answer = await renewSession!(token);
+        };
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.NotNull(Assert.Single(_training.RenewCallbacks));
+        Assert.Equal(renewed, answer);
+        Assert.Equal(1, _guard.RenewCalls);
+        Assert.Equal(trainingToken, Assert.Single(_guard.RenewTokens));
+
+        // Asked while the training still held the session and kept the computer awake.
+        Assert.Equal([1], _guard.KeptAliveAtRenew);
+        Assert.Equal(0, _guard.KeptAlive);
+    }
+
+    [Fact]
+    public async Task The_wait_for_a_new_session_ends_as_refused_when_the_training_is_stopped()
+    {
+        await OpenAsync();
+        _guard.RenewGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _guard.RenewResult = true;
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool? answer = null;
+        _training.DuringTraining = async (renewSession, token) =>
+        {
+            var wait = renewSession!(token);
+            waiting.TrySetResult();
+            answer = await wait;
+        };
+
+        var running = _vm.StartTrainingCommand.ExecuteAsync(null);
+        await Within(waiting.Task);
+        await Within(WaitForAsync(() => _guard.RenewCalls == 1));
+        _vm.CancelTrainingCommand.Execute(null);
+        await Within(running);
+
+        // Never an exception: a cancelled wait is "no new session".
+        Assert.False(answer);
+        Assert.False(_vm.IsTraining);
+    }
+
+    [Fact]
+    public async Task A_session_guard_that_throws_reaches_whoever_waits_for_the_answer()
+    {
+        await OpenAsync();
+        _guard.RenewException = new InvalidOperationException("broken promise");
+        Exception? seen = null;
+        _training.DuringTraining = async (renewSession, token) =>
+        {
+            try
+            {
+                await renewSession!(token);
+            }
+            catch (InvalidOperationException ex)
+            {
+                seen = ex;
+            }
+        };
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.NotNull(seen);
+    }
+
+    /// <summary>
+    /// The shell view-model, which is the session guard, belongs to the UI thread, and the
+    /// service may ask for a new session from a thread of the pool: the question is put on the
+    /// thread the page was created on.
+    /// </summary>
+    [Fact]
+    public void The_session_guard_is_asked_on_the_thread_of_the_page_whatever_thread_the_service_asks_from() => DispatcherLikeContext.Run(async () =>
+    {
+        var uiThread = Environment.CurrentManagedThreadId;
+        using var vm = Create();
+        _projects.ListResult = new ProjectListResult(DatasetStatus.Done, [TestData.Project(1)]);
+        Gate(EvaluationVerdict.Green);
+        await vm.OnNavigatedToAsync();
+        _guard.RenewResult = true;
+        bool? answer = null;
+        var askedFrom = 0;
+        _training.DuringTraining = (renewSession, token) => Task.Run(
+            async () =>
+            {
+                askedFrom = Environment.CurrentManagedThreadId;
+                answer = await renewSession!(token);
+            },
+            CancellationToken.None);
+
+        await vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.True(answer);
+        Assert.NotEqual(uiThread, askedFrom);
+        Assert.Equal([uiThread], _guard.RenewThreads);
+    });
 
     [Fact]
     public async Task A_history_that_cannot_be_refreshed_during_the_training_does_not_hide_its_result()
@@ -771,8 +961,64 @@ public sealed class TrainingViewModelTests : IDisposable
 
         var run = Assert.Single(_vm.Runs);
         Assert.True(run.IsInterrupted);
+        Assert.False(run.IsRunningElsewhere);
         Assert.Equal(TextKeys.TrainingRunStateInterrupted, run.StateText);
         Assert.Null(run.DurationText);
+    }
+
+    [Fact]
+    public async Task A_running_run_whose_application_is_alive_is_shown_as_running_in_another_window()
+    {
+        Runs(Run(5, TrainingRunState.Running, live: true));
+
+        await OpenAsync();
+
+        var run = Assert.Single(_vm.Runs);
+        Assert.True(run.IsRunningElsewhere);
+        Assert.False(run.IsInterrupted);
+        Assert.Equal(TextKeys.TrainingRunStateRunningElsewhere, run.StateText);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_run_this_window_is_running_is_shown_as_running_and_another_one_never_is(bool live)
+    {
+        await OpenAsync();
+        _training.ProgressScript.Add(new TrainingProgress(TrainingStage.PatchcoreFolds, 0.1, 5));
+
+        // Run 5 is the page's own; run 4 is still "running" in the database but not here.
+        Runs(Run(5, TrainingRunState.Running, live: true), Run(4, TrainingRunState.Running, live: live));
+
+        var running = await StartHeldAsync();
+        await Within(WaitForAsync(() => _vm.Runs.Count == 2));
+
+        Assert.Equal(TextKeys.TrainingRunStateRunning, _vm.Runs[0].StateText);
+        Assert.False(_vm.Runs[0].IsRunningElsewhere);
+        Assert.False(_vm.Runs[0].IsInterrupted);
+        Assert.Equal(live ? TextKeys.TrainingRunStateRunningElsewhere : TextKeys.TrainingRunStateInterrupted, _vm.Runs[1].StateText);
+
+        // Once this window no longer runs it, a run the database still has as running is not "running" here.
+        _training.TrainGate!.SetResult();
+        await Within(running);
+        Assert.Equal(TextKeys.TrainingRunStateRunningElsewhere, _vm.Runs[0].StateText);
+    }
+
+    [Theory]
+    [InlineData(TrainingRunState.Succeeded, TextKeys.TrainingRunStateSucceeded)]
+    [InlineData(TrainingRunState.Failed, TextKeys.TrainingRunStateFailed)]
+    [InlineData(TrainingRunState.Cancelled, TextKeys.TrainingRunStateCancelled)]
+    [InlineData(TrainingRunState.Abandoned, TextKeys.TrainingRunStateAbandoned)]
+    public void A_run_that_has_ended_is_shown_by_its_state_alone(TrainingRunState state, string expected)
+    {
+        foreach (var own in new[] { true, false })
+        {
+            var item = new TrainingRunItemViewModel(Run(5, state, live: true), own, _localizer);
+
+            Assert.Equal(expected, item.StateText);
+            Assert.False(item.IsInterrupted);
+            Assert.False(item.IsRunningElsewhere);
+        }
     }
 
     [Fact]

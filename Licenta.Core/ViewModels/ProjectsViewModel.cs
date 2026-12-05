@@ -61,6 +61,9 @@ public abstract partial class DatasetPageViewModel : PageViewModel
     /// <summary>See <see cref="ISessionGuard.KeepSessionAlive"/>.</summary>
     protected IDisposable KeepSessionAlive() => _guard.KeepSessionAlive();
 
+    /// <summary>See <see cref="ISessionGuard.RenewSessionAsync"/>. UI thread only, like the guard itself.</summary>
+    protected Task<bool> RenewSessionAsync(CancellationToken cancellationToken) => _guard.RenewSessionAsync(cancellationToken);
+
     protected void ClearMessages()
     {
         ErrorMessage = null;

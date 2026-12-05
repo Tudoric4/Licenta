@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Licenta.Core.Data;
 
 namespace Licenta.Tests.Fakes;
@@ -5,6 +6,12 @@ namespace Licenta.Tests.Fakes;
 /// <summary>In-memory <see cref="ITrainingRepository"/> with scripted answers and recorded calls.</summary>
 internal sealed class FakeTrainingRepository : ITrainingRepository
 {
+    /// <summary>
+    /// Every renewal, in order. Written from thread-pool threads (that is where renewals come
+    /// from), so it is read only through <see cref="Heartbeats"/> and <see cref="HeartbeatCount"/>.
+    /// </summary>
+    private readonly List<(long RunId, byte[] Received, byte[] Value, bool Cancellable)> _heartbeats = [];
+
     public FakeTrainingRepository(List<string>? journal = null) => Journal = journal ?? [];
 
     /// <summary>Can be shared with the other fakes to check the order of calls across them.</summary>
@@ -15,7 +22,19 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
 
     public DatasetDbStatus FinishResult { get; set; } = DatasetDbStatus.Done;
 
+    /// <summary>Answers of the next <c>_Finish</c> calls, one each; after them <see cref="FinishResult"/>.</summary>
+    public Queue<DatasetDbStatus> FinishScript { get; } = new();
+
     public CompleteTrainingRecord CompleteResult { get; set; } = new(DatasetDbStatus.Done, 9, 3, ModelDbState.Challenger, []);
+
+    /// <summary>Answers of the next <c>_Complete</c> calls, one each; after them <see cref="CompleteResult"/>.</summary>
+    public Queue<CompleteTrainingRecord> CompleteScript { get; } = new();
+
+    /// <summary>The answer of a renewal that <see cref="HeartbeatScript"/> does not script.</summary>
+    public DatasetDbStatus HeartbeatResult { get; set; } = DatasetDbStatus.Done;
+
+    /// <summary>What the next renewals do, one each: answer, or throw.</summary>
+    public ConcurrentQueue<Func<DatasetDbStatus>> HeartbeatScript { get; } = new();
 
     public TrainingRunListRecord RunsResult { get; set; } = new(DatasetDbStatus.Done, []);
 
@@ -33,6 +52,11 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
     /// <summary>Runs before a call answers, with the name of the call.</summary>
     public Action<string>? OnCall { get; set; }
 
+    /// <summary>When set, the call with this name does not answer until <see cref="HeldCallGate"/> is completed.</summary>
+    public string? HeldCall { get; set; }
+
+    public TaskCompletionSource HeldCallGate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public List<string> Calls { get; } = [];
 
     /// <summary>The token arrays exactly as received, so a test can check they were zeroed afterwards.</summary>
@@ -46,31 +70,79 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
 
     public List<NewTrainingRun> Started { get; } = [];
 
+    /// <summary>The lease token of each start: the array exactly as received, and a copy of its value on arrival.</summary>
+    public List<(byte[] Received, byte[] Value)> StartLeases { get; } = [];
+
     public List<(long RunId, TrainingRunDbState State, string? ErrorCode, int DurationMs)> Finished { get; } = [];
 
     public List<CompletedTraining> Completed { get; } = [];
 
     public List<long> ChampionRequests { get; } = [];
 
-    public Task<DatasetDbStatus> HeartbeatTrainingRunAsync(long trainingRunId, byte[] leaseToken, CancellationToken cancellationToken) =>
-        Task.FromResult(DatasetDbStatus.Done);
+    /// <summary>
+    /// Every renewal so far, in order: the run, the lease token array exactly as received, a copy
+    /// of its value on arrival, and whether the caller could still cancel the call.
+    /// </summary>
+    public IReadOnlyList<(long RunId, byte[] Received, byte[] Value, bool Cancellable)> Heartbeats
+    {
+        get
+        {
+            lock (_heartbeats)
+            {
+                return [.. _heartbeats];
+            }
+        }
+    }
+
+    public int HeartbeatCount
+    {
+        get
+        {
+            lock (_heartbeats)
+            {
+                return _heartbeats.Count;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Not written to <see cref="Calls"/> or to the journal: renewals come from another thread at
+    /// moments of their own, and those lists hold the order of what the training itself does.
+    /// </summary>
+    public Task<DatasetDbStatus> HeartbeatTrainingRunAsync(long trainingRunId, byte[] leaseToken, CancellationToken cancellationToken)
+    {
+        lock (_heartbeats)
+        {
+            _heartbeats.Add((trainingRunId, leaseToken, [.. leaseToken], cancellationToken.CanBeCanceled));
+        }
+
+        try
+        {
+            return Task.FromResult(HeartbeatScript.TryDequeue(out var scripted) ? scripted() : HeartbeatResult);
+        }
+        catch (DataAccessException ex)
+        {
+            return Task.FromException<DatasetDbStatus>(ex);
+        }
+    }
 
     public Task<StartTrainingRecord> StartTrainingRunAsync(byte[] sessionToken, NewTrainingRun run, byte[] leaseToken, CancellationToken cancellationToken)
     {
         Started.Add(run);
+        StartLeases.Add((leaseToken, [.. leaseToken]));
         return Run(nameof(StartTrainingRunAsync), sessionToken, () => StartResult, cancellationToken);
     }
 
     public Task<DatasetDbStatus> FinishTrainingRunAsync(byte[] sessionToken, long trainingRunId, TrainingRunDbState state, string? errorCode, int durationMs, CancellationToken cancellationToken)
     {
         Finished.Add((trainingRunId, state, errorCode, durationMs));
-        return Run(nameof(FinishTrainingRunAsync), sessionToken, () => FinishResult, cancellationToken);
+        return Run(nameof(FinishTrainingRunAsync), sessionToken, () => FinishScript.TryDequeue(out var scripted) ? scripted : FinishResult, cancellationToken);
     }
 
     public Task<CompleteTrainingRecord> CompleteTrainingRunAsync(byte[] sessionToken, CompletedTraining training, CancellationToken cancellationToken)
     {
         Completed.Add(training);
-        return Run(nameof(CompleteTrainingRunAsync), sessionToken, () => CompleteResult, cancellationToken);
+        return Run(nameof(CompleteTrainingRunAsync), sessionToken, () => CompleteScript.TryDequeue(out var scripted) ? scripted : CompleteResult, cancellationToken);
     }
 
     public Task<TrainingRunListRecord> ListTrainingRunsAsync(byte[] sessionToken, int projectId, CancellationToken cancellationToken) =>
@@ -101,6 +173,12 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
             return Task.FromException<T>(exception);
         }
 
-        return Task.FromResult(answer());
+        return HeldCall == call ? HeldAsync(answer) : Task.FromResult(answer());
+    }
+
+    private async Task<T> HeldAsync<T>(Func<T> answer)
+    {
+        await HeldCallGate.Task;
+        return answer();
     }
 }

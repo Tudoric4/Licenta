@@ -114,6 +114,117 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.All(tokens, token => Assert.All(token, b => Assert.Equal(0, b)));
     }
 
+    /// <summary>Every lease token array the repository received holds only zeros now.</summary>
+    private void AssertLeaseTokensZeroed()
+    {
+        var leases = _training.StartLeases.Select(l => l.Received).Concat(_training.Heartbeats.Select(h => h.Received)).ToList();
+        Assert.NotEmpty(leases);
+        Assert.All(leases, lease => Assert.All(lease, b => Assert.Equal(0, b)));
+    }
+
+    /// <summary>
+    /// Starts a training whose job does not end until the test completes <see cref="FakeMlClient.JobGate"/>
+    /// (or the job is cancelled), and returns once the job is running.
+    /// </summary>
+    private async Task<Task<TrainingRunResult>> StartHeldAsync(Func<CancellationToken, Task<bool>>? renewSession = null, CancellationToken cancellationToken = default)
+    {
+        FilesAppearWithTheJob();
+        _ml.JobGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var training = _service.TrainAsync(ProjectId, Settings, null, renewSession, cancellationToken);
+        await WaitUntilAsync(() => _ml.Calls.Count > 0);
+        return training;
+    }
+
+    /// <summary>Moves the clock by whole renewal intervals, one at a time, and waits for the renewal each one brings.</summary>
+    private async Task RenewAsync(int times = 1)
+    {
+        for (var i = 0; i < times; i++)
+        {
+            var before = _training.HeartbeatCount;
+            _time.Advance(TrainingRules.LeaseRenewInterval);
+            await WaitUntilAsync(() => _training.HeartbeatCount == before + 1);
+        }
+    }
+
+    /// <summary>Moves the clock by whole renewal intervals and gives a renewal that should not come the time to come.</summary>
+    private async Task AdvanceAsync(int intervals)
+    {
+        for (var i = 0; i < intervals; i++)
+        {
+            _time.Advance(TrainingRules.LeaseRenewInterval);
+            await Task.Delay(40);
+        }
+    }
+
+    private static async Task<T> Soon<T>(Task<T> task) => await task.WaitAsync(TimeSpan.FromSeconds(20));
+
+    private static async Task Soon(Task task) => await task.WaitAsync(TimeSpan.FromSeconds(20));
+
+    /// <summary>The <c>renewSession</c> of a training, answered by the test when it chooses.</summary>
+    private sealed class Renewal
+    {
+        private readonly TaskCompletionSource<bool> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        /// <summary>Completed when the training asked for the first time.</summary>
+        public Task Asked => _asked.Task;
+
+        /// <summary>The token the training asked with.</summary>
+        public CancellationToken Token { get; private set; }
+
+        /// <summary>Does not look at the token: the answer comes when the test gives it.</summary>
+        public Task<bool> AskAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _calls);
+            Token = cancellationToken;
+            _asked.TrySetResult();
+            return _answer.Task;
+        }
+
+        public void Answer(bool renewed) => _answer.TrySetResult(renewed);
+    }
+
+    /// <summary>A <c>renewSession</c> that waits for a login that never comes, for as long as the training lets it.</summary>
+    private static async Task<bool> NobodySignsInAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        return true;
+    }
+
+    /// <summary>The model files appear with the job, and the session changes as the test says at the calls it names.</summary>
+    private void FilesAppearAnd(string call, Action then)
+    {
+        var done = false;
+        _training.OnCall = name =>
+        {
+            if (name == nameof(ITrainingRepository.StartTrainingRunAsync))
+            {
+                WriteModelFiles(_training.Started[^1].ModelKey);
+            }
+
+            if (name == call && !done)
+            {
+                done = true;
+                then();
+            }
+        };
+    }
+
+    private void TheJobFails()
+    {
+        _ml.JobStates.Clear();
+        _ml.JobStates.Add(Failed(MlApi.ErrorOutOfMemory));
+    }
+
+    private int Logged(int eventId) => _logs.Entries.Count(e => e.EventId.Id == eventId);
+
+    private static DataAccessException Unreachable() => new("connection lost", new InvalidOperationException());
+
+    private static CompleteTrainingRecord Refused(DatasetDbStatus status) => new(status, null, null, null, []);
+
     private void AssertClosed(TrainingRunDbState state, string? code)
     {
         var finished = Assert.Single(_training.Finished);
@@ -323,6 +434,7 @@ public sealed class TrainingServiceTests : IDisposable
     [InlineData((int)DatasetDbStatus.Unauthorized, TrainingStatus.NotAuthorized)]
     [InlineData((int)DatasetDbStatus.NotFound, TrainingStatus.NotFound)]
     [InlineData((int)DatasetDbStatus.Archived, TrainingStatus.Archived)]
+    [InlineData((int)DatasetDbStatus.InUse, TrainingStatus.AlreadyRunning)]
     [InlineData((int)DatasetDbStatus.InvalidInput, TrainingStatus.Failed)]
     public async Task A_start_the_database_refuses_runs_nothing(int refusalCode, TrainingStatus expected)
     {
@@ -336,6 +448,35 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Empty(_training.Finished);
         Assert.Empty(_store.DeletedModelFolders);
         AssertTokensZeroed();
+        AssertLeaseTokensZeroed();
+    }
+
+    [Fact]
+    public async Task A_project_that_is_being_trained_elsewhere_is_not_started_and_nothing_of_it_is_touched()
+    {
+        _training.StartResult = new StartTrainingRecord(DatasetDbStatus.InUse, null, null, null, []);
+        _store.ModelFoldersOnDisk.Add(Guid.NewGuid());
+        var renewal = new Renewal();
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+
+        Assert.Equal(TrainingStatus.AlreadyRunning, result.Status);
+        Assert.Null(result.ModelId);
+        Assert.Equal(0, renewal.Calls);
+
+        // No job, nothing closed, and above all no folder swept: the other training owns one of them.
+        Assert.Empty(_ml.Calls);
+        Assert.Empty(_training.Finished);
+        Assert.Empty(_training.Completed);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.DoesNotContain("training:ListModelsAsync", _journal);
+
+        // No lease is renewed for a run that does not exist.
+        await AdvanceAsync(3);
+        Assert.Equal(0, _training.HeartbeatCount);
+
+        // Logged like the other reasons a training did not start.
+        Assert.Contains(_logs.Entries, e => e.EventId.Id == 5043 && e.Text.Contains("another running application", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -582,7 +723,7 @@ public sealed class TrainingServiceTests : IDisposable
     [InlineData((int)DatasetDbStatus.Unauthorized, TrainingStatus.NotAuthorized)]
     [InlineData((int)DatasetDbStatus.NotFound, TrainingStatus.NotFound)]
     [InlineData((int)DatasetDbStatus.Archived, TrainingStatus.Archived)]
-    [InlineData((int)DatasetDbStatus.Conflict, TrainingStatus.Failed)]
+    [InlineData((int)DatasetDbStatus.Conflict, TrainingStatus.Superseded)]
     public async Task A_completion_the_database_refuses_leaves_no_files(int refusalCode, TrainingStatus expected)
     {
         var refusal = (DatasetDbStatus)refusalCode;
@@ -729,6 +870,669 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.NotEmpty(_logs.Entries);
         Assert.DoesNotContain(token, _logs.AllText, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(Convert.ToBase64String(Convert.FromHexString(token)), _logs.AllText, StringComparison.Ordinal);
+    }
+
+    // ===== the lease: one training per project, for as long as it takes =====
+
+    [Fact]
+    public void The_lease_is_renewed_four_times_within_the_minute_the_database_keeps_it()
+    {
+        // Migration 006 calls a run live for 60 seconds after its last renewal.
+        Assert.Equal(TimeSpan.FromSeconds(15), TrainingRules.LeaseRenewInterval);
+        Assert.Equal(32, TrainingRules.LeaseTokenLength);
+    }
+
+    [Fact]
+    public async Task The_lease_token_is_32_random_bytes_sent_with_the_start_and_every_renewal_and_wiped_at_the_end()
+    {
+        var training = await StartHeldAsync();
+        await RenewAsync(2);
+        _ml.JobGate!.SetResult();
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        var start = Assert.Single(_training.StartLeases);
+        Assert.Equal(32, start.Value.Length);
+        Assert.True(start.Value.Distinct().Count() > 8);
+
+        var renewals = _training.Heartbeats;
+        Assert.Equal(2, renewals.Count);
+        Assert.All(renewals, renewal =>
+        {
+            Assert.Equal(RunId, renewal.RunId);
+            Assert.Equal(start.Value, renewal.Value);
+
+            // A renewal on its way is given up when the training ends.
+            Assert.True(renewal.Cancellable);
+        });
+        AssertLeaseTokensZeroed();
+        AssertTokensZeroed();
+    }
+
+    [Fact]
+    public async Task Each_training_has_a_lease_token_of_its_own()
+    {
+        FilesAppearWithTheJob();
+
+        await _service.TrainAsync(ProjectId, Settings);
+        await _service.TrainAsync(ProjectId, Settings);
+
+        Assert.Equal(2, _training.StartLeases.Count);
+        Assert.NotEqual(_training.StartLeases[0].Value, _training.StartLeases[1].Value);
+        AssertLeaseTokensZeroed();
+    }
+
+    [Theory]
+    [InlineData("start fails")]
+    [InlineData("job fails")]
+    [InlineData("server unusable")]
+    [InlineData("completion unknown")]
+    public async Task The_lease_token_is_wiped_however_the_training_ends(string ending)
+    {
+        FilesAppearWithTheJob();
+        switch (ending)
+        {
+            case "start fails":
+                _training.Exception = Unreachable();
+                _training.ThrowOnCall = nameof(ITrainingRepository.StartTrainingRunAsync);
+                break;
+            case "job fails":
+                TheJobFails();
+                break;
+            case "server unusable":
+                _ml.JobFailure = new MlServerException(MlErrorKind.NotInstalled);
+                break;
+            default:
+                _training.Exception = Unreachable();
+                _training.ThrowOnCall = nameof(ITrainingRepository.CompleteTrainingRunAsync);
+                break;
+        }
+
+        await Record.ExceptionAsync(() => _service.TrainAsync(ProjectId, Settings));
+
+        Assert.Single(_training.StartLeases);
+        AssertLeaseTokensZeroed();
+    }
+
+    [Fact]
+    public async Task The_lease_is_renewed_every_interval_while_the_job_runs_and_never_after_the_training_ended()
+    {
+        var training = await StartHeldAsync();
+
+        // Not before a whole interval has passed since the start.
+        _time.Advance(TrainingRules.LeaseRenewInterval - TimeSpan.FromSeconds(1));
+        await Task.Delay(60);
+        Assert.Equal(0, _training.HeartbeatCount);
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await WaitUntilAsync(() => _training.HeartbeatCount == 1);
+
+        // Then one at every interval, for as long as the job takes: nothing ends it but the job.
+        await RenewAsync(40);
+        Assert.Equal(41, _training.HeartbeatCount);
+        Assert.False(training.IsCompleted);
+
+        _ml.JobGate!.SetResult();
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        await AdvanceAsync(3);
+        Assert.Equal(41, _training.HeartbeatCount);
+    }
+
+    /// <summary>
+    /// The page starts the training on the UI thread, which may be busy for longer than the
+    /// lease lasts; a renewal that waited for it would lose the run.
+    /// </summary>
+    [Fact]
+    public void Renewals_do_not_need_the_thread_that_started_the_training() => DispatcherLikeContext.Run(async () =>
+    {
+        FilesAppearWithTheJob();
+        _ml.JobGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await WaitUntilAsync(() => _ml.Calls.Count > 0);
+
+        // Nothing is run on this thread while it spins here, and the renewal still arrives.
+        _time.Advance(TrainingRules.LeaseRenewInterval);
+        Assert.True(SpinWait.SpinUntil(() => _training.HeartbeatCount == 1, TimeSpan.FromSeconds(10)));
+
+        _ml.JobGate.SetResult();
+        Assert.Equal(TrainingStatus.Done, (await training).Status);
+    });
+
+    [Theory]
+    [InlineData("database unreachable")]
+    [InlineData("unexpected status")]
+    [InlineData("unexpected error")]
+    public async Task A_renewal_that_fails_does_not_stop_the_training_and_is_logged_once_per_streak(string failure)
+    {
+        Func<DatasetDbStatus> failing = failure switch
+        {
+            "database unreachable" => () => throw Unreachable(),
+            "unexpected status" => () => DatasetDbStatus.NotFound,
+            _ => () => throw new NotSupportedException("Not there yet."),
+        };
+        for (var i = 0; i < 3; i++)
+        {
+            _training.HeartbeatScript.Enqueue(failing);
+        }
+
+        var training = await StartHeldAsync();
+
+        // Three failures in a row: one entry.
+        await RenewAsync(3);
+        await WaitUntilAsync(() => Logged(5054) == 1);
+        Assert.Equal(0, Logged(5055));
+
+        // Working again: one entry, however many renewals follow.
+        await RenewAsync(2);
+        await WaitUntilAsync(() => Logged(5055) == 1);
+
+        // A new streak is logged again.
+        _training.HeartbeatScript.Enqueue(failing);
+        await RenewAsync();
+        await WaitUntilAsync(() => Logged(5054) == 2);
+
+        _ml.JobGate!.SetResult();
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal(6, _training.HeartbeatCount);
+        Assert.Equal((2, 1, 0), (Logged(5054), Logged(5055), Logged(5056)));
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.Empty(_training.Finished);
+    }
+
+    [Fact]
+    public async Task A_lease_the_database_no_longer_knows_stops_the_job_and_the_training_ends_as_superseded()
+    {
+        // What the database answers to everything about a run that another start closed.
+        _training.FinishResult = DatasetDbStatus.Conflict;
+        var training = await StartHeldAsync();
+        await RenewAsync();
+
+        _training.HeartbeatResult = DatasetDbStatus.Conflict;
+        _time.Advance(TrainingRules.LeaseRenewInterval);
+
+        // Nobody completed the job: it was stopped.
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Superseded, result.Status);
+        Assert.Null(result.ModelId);
+        Assert.Empty(_training.Completed);
+        Assert.Equal(TrainingRunDbState.Cancelled, Assert.Single(_training.Finished).State);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+
+        // Said once, as what it is; the refusal of the closing is what was expected, not a run left open.
+        Assert.Equal(1, Logged(5056));
+        Assert.Equal(0, Logged(5046));
+        Assert.Contains(_logs.Entries, e => e.EventId.Id == 5042 && e.Text.Contains("superseded", StringComparison.Ordinal));
+
+        // The run is not this application's: nothing is renewed any more.
+        await AdvanceAsync(3);
+        Assert.Equal(2, _training.HeartbeatCount);
+        AssertTokensZeroed();
+        AssertLeaseTokensZeroed();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_renewal_never_overlaps_the_call_that_closes_the_run_and_none_is_sent_after_it(bool modelRecorded)
+    {
+        FilesAppearWithTheJob();
+        if (!modelRecorded)
+        {
+            TheJobFails();
+        }
+
+        var closing = modelRecorded ? nameof(ITrainingRepository.CompleteTrainingRunAsync) : nameof(ITrainingRepository.FinishTrainingRunAsync);
+        _training.HeldCall = closing;
+
+        // What the database answers to a renewal for a run that is no longer running: were one
+        // sent after the closing, the run would be taken for another start's.
+        _training.HeartbeatResult = DatasetDbStatus.Conflict;
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await WaitUntilAsync(() => _training.Calls.Contains(closing));
+
+        // Renewals fall due while the call is on its way: they wait for it.
+        await AdvanceAsync(2);
+        Assert.Equal(0, _training.HeartbeatCount);
+        Assert.False(training.IsCompleted);
+
+        _training.HeldCallGate.SetResult();
+        var result = await Soon(training);
+
+        Assert.Equal(modelRecorded ? TrainingStatus.Done : TrainingStatus.OutOfMemory, result.Status);
+        await AdvanceAsync(2);
+        Assert.Equal(0, _training.HeartbeatCount);
+        Assert.Equal(0, Logged(5056));
+    }
+
+    [Fact]
+    public async Task The_lease_is_still_renewed_between_a_result_refused_as_invalid_and_the_closing_of_its_run()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteResult = Refused(DatasetDbStatus.InvalidInput);
+        _training.FinishScript.Enqueue(DatasetDbStatus.Unauthorized);
+        var renewal = new Renewal();
+        var training = _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+        await Soon(renewal.Asked);
+
+        // The run is still running in the database, and still this application's to close.
+        await RenewAsync(2);
+
+        _session.SignIn(Admin, FakeAuthRepository.NewToken());
+        renewal.Answer(true);
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.ResultRejected, result.Status);
+        Assert.Equal(2, _training.Finished.Count);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        await AdvanceAsync(2);
+        Assert.Equal(2, _training.HeartbeatCount);
+    }
+
+    // ===== a session that ended under the training =====
+
+    [Fact]
+    public async Task A_result_refused_for_its_session_waits_for_a_new_login_and_is_recorded_with_the_new_session()
+    {
+        var fresh = FakeAuthRepository.NewToken();
+        var freshCopy = fresh.ToArray();
+        _training.CompleteScript.Enqueue(Refused(DatasetDbStatus.Unauthorized));
+        var renewal = new Renewal();
+        var training = await StartHeldAsync(renewal.AskAsync);
+        _ml.JobGate!.SetResult();
+        await Soon(renewal.Asked);
+
+        // While the user is waited for: the files stay, the run stays open and its lease is renewed.
+        await RenewAsync(2);
+        Assert.False(training.IsCompleted);
+        Assert.Single(_training.Completed);
+        Assert.Empty(_training.Finished);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.True(renewal.Token.CanBeCanceled);
+        Assert.Equal((1, 0), (Logged(5057), Logged(5058)));
+
+        // The user types the password: the window is unlocked with a new session.
+        _session.SignIn(Admin, fresh);
+        renewal.Answer(true);
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal((9L, 3, ModelState.Challenger), (result.ModelId, result.Version, result.State));
+        Assert.Equal(1, renewal.Calls);
+        Assert.Equal(2, _training.Completed.Count);
+        Assert.Equal(freshCopy, _training.TokenValues[^1]);
+        Assert.Empty(_training.Finished);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.Equal(1, Logged(5058));
+
+        // The wait is part of how long the run lasted.
+        Assert.True(_training.Completed[1].DurationMs >= _training.Completed[0].DurationMs + 30_000);
+
+        // Recorded: nothing is renewed any more.
+        await AdvanceAsync(2);
+        Assert.Equal(2, _training.HeartbeatCount);
+        AssertTokensZeroed();
+        AssertLeaseTokensZeroed();
+    }
+
+    [Fact]
+    public async Task A_result_is_recorded_after_a_new_login_even_when_no_session_was_left_at_all()
+    {
+        var fresh = FakeAuthRepository.NewToken();
+        var freshCopy = fresh.ToArray();
+
+        // The session ends under the job, and the application finds out and drops it.
+        FilesAppearAnd(nameof(ITrainingRepository.StartTrainingRunAsync), () => _session.SignOut());
+        var asked = 0;
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, _ =>
+        {
+            asked++;
+            _session.SignIn(Admin, fresh);
+            return Task.FromResult(true);
+        });
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal(1, asked);
+        Assert.Single(_training.Completed);
+        Assert.Equal(freshCopy, _training.TokenValues[^1]);
+        Assert.Empty(_store.DeletedModelFolders);
+        AssertTokensZeroed();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Without_a_new_login_the_refusal_of_the_result_stands_and_the_files_are_deleted(bool sessionRefused)
+    {
+        if (sessionRefused)
+        {
+            FilesAppearWithTheJob();
+            _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+        }
+        else
+        {
+            FilesAppearAnd(nameof(ITrainingRepository.StartTrainingRunAsync), () => _session.SignOut());
+        }
+
+        var renewal = new Renewal();
+        renewal.Answer(false);
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+
+        // Asked once, sent at most once: a refusal is not tried again with the session it refused.
+        Assert.Equal(TrainingStatus.NotAuthorized, result.Status);
+        Assert.Equal(1, renewal.Calls);
+        Assert.Equal(sessionRefused ? 1 : 0, _training.Completed.Count);
+        Assert.Empty(_training.Finished);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        Assert.Equal((1, 0, 1), (Logged(5057), Logged(5058), Logged(5046)));
+    }
+
+    [Fact]
+    public async Task A_session_replaced_while_the_result_was_on_its_way_is_used_at_once_without_asking_the_user()
+    {
+        var fresh = FakeAuthRepository.NewToken();
+        var freshCopy = fresh.ToArray();
+        _training.CompleteScript.Enqueue(Refused(DatasetDbStatus.Unauthorized));
+
+        // The user unlocks the window at the very moment the result is being refused.
+        FilesAppearAnd(nameof(ITrainingRepository.CompleteTrainingRunAsync), () => _session.SignIn(Admin, fresh));
+        var renewal = new Renewal();
+        renewal.Answer(false);
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal(0, renewal.Calls);
+        Assert.Equal(2, _training.Completed.Count);
+        Assert.Equal(freshCopy, _training.TokenValues[^1]);
+        Assert.Empty(_store.DeletedModelFolders);
+        AssertTokensZeroed();
+    }
+
+    [Fact]
+    public async Task A_new_session_that_is_refused_too_is_tried_once_and_the_user_asked_once()
+    {
+        _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+        FilesAppearAnd(nameof(ITrainingRepository.CompleteTrainingRunAsync), () => _session.SignIn(Admin, FakeAuthRepository.NewToken()));
+        var renewal = new Renewal();
+        renewal.Answer(false);
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+
+        Assert.Equal(TrainingStatus.NotAuthorized, result.Status);
+        Assert.Equal(2, _training.Completed.Count);
+        Assert.Equal(1, renewal.Calls);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+    }
+
+    [Fact]
+    public async Task An_answer_of_a_new_login_that_brought_no_new_session_does_not_repeat_the_refused_call()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+        var renewal = new Renewal();
+        renewal.Answer(true);
+
+        var result = await Soon(_service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync));
+
+        Assert.Equal(TrainingStatus.NotAuthorized, result.Status);
+        Assert.Single(_training.Completed);
+        Assert.Equal(1, renewal.Calls);
+        Assert.Equal(0, Logged(5058));
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+    }
+
+    [Fact]
+    public async Task A_session_that_arrived_while_the_user_was_asked_is_used_whatever_the_answer()
+    {
+        var fresh = FakeAuthRepository.NewToken();
+        var freshCopy = fresh.ToArray();
+        FilesAppearWithTheJob();
+        _training.CompleteScript.Enqueue(Refused(DatasetDbStatus.Unauthorized));
+
+        // The unlock ends between the refusal and the question: asked now, the window says
+        // "valid session, nothing to wait for", which is not "signed in again".
+        var result = await _service.TrainAsync(ProjectId, Settings, null, _ =>
+        {
+            _session.SignIn(Admin, fresh);
+            return Task.FromResult(false);
+        });
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal(2, _training.Completed.Count);
+        Assert.Equal(freshCopy, _training.TokenValues[^1]);
+        Assert.Empty(_store.DeletedModelFolders);
+    }
+
+    [Fact]
+    public async Task Stopping_the_training_ends_the_wait_for_a_new_login_and_the_refusal_stands()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+        using var cancellation = new CancellationTokenSource();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var training = _service.TrainAsync(
+            ProjectId,
+            Settings,
+            null,
+            token =>
+            {
+                asked.TrySetResult();
+                return NobodySignsInAsync(token);
+            },
+            cancellation.Token);
+        await Soon(asked.Task);
+        Assert.False(training.IsCompleted);
+        await cancellation.CancelAsync();
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.NotAuthorized, result.Status);
+        Assert.Single(_training.Completed);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        AssertLeaseTokensZeroed();
+    }
+
+    [Fact]
+    public async Task A_wait_for_a_new_login_that_fails_leaves_the_refusal_standing_and_is_logged()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, _ => throw new InvalidOperationException("The window is gone."));
+
+        Assert.Equal(TrainingStatus.NotAuthorized, result.Status);
+        Assert.Single(_training.Completed);
+        Assert.Equal(1, Logged(5059));
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+    }
+
+    [Fact]
+    public async Task A_lease_lost_while_waiting_for_a_new_login_ends_the_wait_and_the_training_as_superseded()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+        _training.HeartbeatResult = DatasetDbStatus.Conflict;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var training = _service.TrainAsync(ProjectId, Settings, null, token =>
+        {
+            asked.TrySetResult();
+            return NobodySignsInAsync(token);
+        });
+        await Soon(asked.Task);
+        _time.Advance(TrainingRules.LeaseRenewInterval);
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Superseded, result.Status);
+        Assert.Single(_training.Completed);
+        Assert.Empty(_training.Finished);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        Assert.Equal((1, 0), (Logged(5056), Logged(5046)));
+    }
+
+    [Fact]
+    public async Task A_result_is_never_recorded_once_the_lease_was_lost_even_after_a_new_login()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteScript.Enqueue(Refused(DatasetDbStatus.Unauthorized));
+        var renewal = new Renewal();
+        var training = _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+        await Soon(renewal.Asked);
+
+        // The lease goes stale during the wait and another start takes the project.
+        _training.HeartbeatResult = DatasetDbStatus.Conflict;
+        _time.Advance(TrainingRules.LeaseRenewInterval);
+        await WaitUntilAsync(() => Logged(5056) == 1);
+        Assert.True(renewal.Token.IsCancellationRequested);
+
+        // The user signs in after all: too late, and the database is not even asked.
+        _session.SignIn(Admin, FakeAuthRepository.NewToken());
+        renewal.Answer(true);
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Superseded, result.Status);
+        Assert.Null(result.ModelId);
+        Assert.Single(_training.Completed);
+        Assert.Empty(_training.Finished);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+    }
+
+    [Fact]
+    public async Task A_run_that_could_not_be_closed_for_its_session_is_closed_after_a_new_login_and_only_then_is_its_folder_deleted()
+    {
+        var fresh = FakeAuthRepository.NewToken();
+        var freshCopy = fresh.ToArray();
+        TheJobFails();
+        _training.FinishScript.Enqueue(DatasetDbStatus.Unauthorized);
+        var renewal = new Renewal();
+        var training = _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+        await Soon(renewal.Asked);
+
+        await RenewAsync(2);
+        Assert.Single(_training.Finished);
+        Assert.Empty(_store.DeletedModelFolders);
+
+        _session.SignIn(Admin, fresh);
+        renewal.Answer(true);
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.OutOfMemory, result.Status);
+        Assert.Equal(2, _training.Finished.Count);
+        Assert.All(_training.Finished, f => Assert.Equal((TrainingRunDbState.Failed, MlApi.ErrorOutOfMemory), (f.State, f.ErrorCode)));
+        Assert.Equal(freshCopy, _training.TokenValues[^1]);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        Assert.Equal(0, Logged(5046));
+        await AdvanceAsync(2);
+        Assert.Equal(2, _training.HeartbeatCount);
+        AssertTokensZeroed();
+    }
+
+    [Theory]
+    [InlineData(true, "status Unauthorized")]
+    [InlineData(false, "signed out")]
+    public async Task A_run_left_open_without_a_new_login_is_logged_and_its_folder_is_deleted(bool sessionRefused, string reason)
+    {
+        TheJobFails();
+        if (sessionRefused)
+        {
+            _training.FinishResult = DatasetDbStatus.Unauthorized;
+        }
+        else
+        {
+            FilesAppearAnd(nameof(ITrainingRepository.StartTrainingRunAsync), () => _session.SignOut());
+        }
+
+        var renewal = new Renewal();
+        renewal.Answer(false);
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+
+        Assert.Equal(TrainingStatus.OutOfMemory, result.Status);
+        Assert.Equal(1, renewal.Calls);
+        Assert.Equal(sessionRefused ? 1 : 0, _training.Finished.Count);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        Assert.Contains(_logs.Entries, e => e.EventId.Id == 5046 && e.Text.Contains(reason, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Closing_a_run_uses_at_once_a_session_replaced_meanwhile()
+    {
+        var fresh = FakeAuthRepository.NewToken();
+        var freshCopy = fresh.ToArray();
+        TheJobFails();
+        _training.FinishScript.Enqueue(DatasetDbStatus.Unauthorized);
+        FilesAppearAnd(nameof(ITrainingRepository.FinishTrainingRunAsync), () => _session.SignIn(Admin, fresh));
+        var renewal = new Renewal();
+        renewal.Answer(false);
+
+        var result = await _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+
+        Assert.Equal(TrainingStatus.OutOfMemory, result.Status);
+        Assert.Equal(0, renewal.Calls);
+        Assert.Equal(2, _training.Finished.Count);
+        Assert.Equal(freshCopy, _training.TokenValues[^1]);
+        Assert.Equal(0, Logged(5046));
+    }
+
+    [Fact]
+    public async Task A_training_the_user_stopped_does_not_wait_for_a_new_login_to_close_its_run()
+    {
+        _training.FinishResult = DatasetDbStatus.Unauthorized;
+        var renewal = new Renewal();
+        using var cancellation = new CancellationTokenSource();
+        var training = await StartHeldAsync(renewal.AskAsync, cancellation.Token);
+
+        await cancellation.CancelAsync();
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.Cancelled, result.Status);
+        Assert.Equal(0, renewal.Calls);
+        Assert.Single(_training.Finished);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_log_holds_neither_a_session_token_nor_the_lease_token_whatever_the_training_went_through(bool superseded)
+    {
+        var first = _session.CopyToken()!;
+        var fresh = FakeAuthRepository.NewToken();
+        var freshCopy = fresh.ToArray();
+        _training.HeartbeatScript.Enqueue(() => throw Unreachable());
+        _training.CompleteScript.Enqueue(Refused(DatasetDbStatus.Unauthorized));
+        var renewal = new Renewal();
+        var training = await StartHeldAsync(renewal.AskAsync);
+        await RenewAsync(2);
+        _ml.JobGate!.SetResult();
+        await Soon(renewal.Asked);
+        if (superseded)
+        {
+            _training.HeartbeatResult = DatasetDbStatus.Conflict;
+            _time.Advance(TrainingRules.LeaseRenewInterval);
+            await WaitUntilAsync(() => Logged(5056) == 1);
+        }
+
+        _session.SignIn(Admin, fresh);
+        renewal.Answer(true);
+        var result = await Soon(training);
+
+        Assert.Equal(superseded ? TrainingStatus.Superseded : TrainingStatus.Done, result.Status);
+        Assert.True(_logs.Entries.Count >= 6);
+        var lease = Assert.Single(_training.StartLeases).Value;
+        Assert.All(new[] { first, freshCopy, lease }, secret =>
+        {
+            Assert.DoesNotContain(Convert.ToHexString(secret), _logs.AllText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(Convert.ToBase64String(secret), _logs.AllText, StringComparison.Ordinal);
+        });
     }
 
     // ===== lists, details, champion =====

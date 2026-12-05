@@ -32,10 +32,15 @@ internal static class TrainingTexts
         _ => TextKeys.TrainingModelStateArchived,
     };
 
-    /// <param name="interrupted">A run the database still has as running but this window is not running.</param>
-    public static string RunState(TrainingRunState state, bool interrupted) => state switch
+    /// <param name="own">The run this window is running right now.</param>
+    /// <param name="live">A running run whose application is alive (it renews the lease of the run).</param>
+    public static string RunState(TrainingRunState state, bool own, bool live) => state switch
     {
-        TrainingRunState.Running => interrupted ? TextKeys.TrainingRunStateInterrupted : TextKeys.TrainingRunStateRunning,
+        // Running in the database but not here: in another window while that one is alive,
+        // interrupted once it went away.
+        TrainingRunState.Running => own ? TextKeys.TrainingRunStateRunning
+            : live ? TextKeys.TrainingRunStateRunningElsewhere
+            : TextKeys.TrainingRunStateInterrupted,
         TrainingRunState.Succeeded => TextKeys.TrainingRunStateSucceeded,
         TrainingRunState.Failed => TextKeys.TrainingRunStateFailed,
         TrainingRunState.Cancelled => TextKeys.TrainingRunStateCancelled,
@@ -46,6 +51,8 @@ internal static class TrainingTexts
     public static string? Failure(TrainingStatus status) => status switch
     {
         TrainingStatus.GateClosed => TextKeys.TrainingErrorGateClosed,
+        TrainingStatus.AlreadyRunning => TextKeys.TrainingErrorAlreadyRunning,
+        TrainingStatus.Superseded => TextKeys.TrainingErrorSuperseded,
         TrainingStatus.DatasetChanged => TextKeys.TrainingErrorDatasetChanged,
         TrainingStatus.NotEnoughData => TextKeys.TrainingErrorNotEnoughData,
         TrainingStatus.DatasetUnreadable => TextKeys.TrainingErrorDatasetUnreadable,

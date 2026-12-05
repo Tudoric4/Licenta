@@ -106,6 +106,9 @@ internal static partial class CoreLog
     [LoggerMessage(EventId = 3012, Level = LogLevel.Warning, Message = "Unlock failed (user {UserId}).")]
     public static partial void ShellUnlockFailed(this ILogger logger, int userId);
 
+    [LoggerMessage(EventId = 3013, Level = LogLevel.Warning, Message = "The session ended while work was in progress; the application was locked instead of being left, and the work goes on (user {UserId}).")]
+    public static partial void ShellSessionEndedLocked(this ILogger logger, int userId);
+
     // ML server. Never pass the token, an Authorization header or a request body here.
     [LoggerMessage(EventId = 4001, Level = LogLevel.Information, Message = "Starting the ML server.")]
     public static partial void MlServerStarting(this ILogger logger);
@@ -267,4 +270,24 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 5053, Level = LogLevel.Warning, Message = "The leftover model folders of project {ProjectId} could not be looked for ({Reason}).")]
     public static partial void ModelFoldersNotSwept(this ILogger logger, int projectId, string reason, Exception? exception);
+
+    // The lease of a running training and the wait for a new session. Never pass the lease token
+    // or a session token here.
+    [LoggerMessage(EventId = 5054, Level = LogLevel.Warning, Message = "The lease of training run {TrainingRunId} could not be renewed ({Reason}); the training goes on and the renewal is tried again.")]
+    public static partial void TrainingLeaseNotRenewed(this ILogger logger, long trainingRunId, string reason, Exception? exception);
+
+    [LoggerMessage(EventId = 5055, Level = LogLevel.Information, Message = "The lease of training run {TrainingRunId} is renewed again.")]
+    public static partial void TrainingLeaseRenewedAgain(this ILogger logger, long trainingRunId);
+
+    [LoggerMessage(EventId = 5056, Level = LogLevel.Warning, Message = "Training run {TrainingRunId} of project {ProjectId} is no longer this application's: its lease went stale and another start closed it. Its job is stopped.")]
+    public static partial void TrainingLeaseLost(this ILogger logger, long trainingRunId, int projectId);
+
+    [LoggerMessage(EventId = 5057, Level = LogLevel.Information, Message = "Training run {TrainingRunId} could not be closed for want of a valid session; asking whether the user signs in again. Its files are kept meanwhile.")]
+    public static partial void TrainingAwaitsSession(this ILogger logger, long trainingRunId);
+
+    [LoggerMessage(EventId = 5058, Level = LogLevel.Information, Message = "Training run {TrainingRunId} goes on with a new session.")]
+    public static partial void TrainingSessionRenewed(this ILogger logger, long trainingRunId);
+
+    [LoggerMessage(EventId = 5059, Level = LogLevel.Error, Message = "Asking for a new session for training run {TrainingRunId} failed; the run is treated as if the user had not signed in again.")]
+    public static partial void TrainingSessionWaitFailed(this ILogger logger, long trainingRunId, Exception exception);
 }

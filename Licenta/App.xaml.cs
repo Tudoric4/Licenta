@@ -247,6 +247,9 @@ public partial class App : Application
         services.AddSingleton<IFilePicker, FilePicker>();
         services.AddSingleton<ICameraService, OpenCvCameraService>();
 
+        // A training runs as long as it needs: the computer does not go to sleep under it.
+        services.AddSingleton<ISystemAwake, SystemAwake>();
+
         services.AddSingleton<Localizer>();
         services.AddSingleton<ILocalizer>(static sp => sp.GetRequiredService<Localizer>());
         services.AddSingleton<IAppearanceService, AppearanceService>();
