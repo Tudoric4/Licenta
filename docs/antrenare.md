@@ -205,16 +205,21 @@ Fiecare fișier are cel mult 2 GiB. SHA-256 și mărimea fiecăruia sunt întoar
 recalculate de aplicație din fișierele de pe disc și păstrate în bază; la Pasul 7 serverul
 compară hash-ul înainte de a încărca ceva.
 
-## Baza de date (migrarea 005)
+## Baza de date (migrările 005 și 006)
+
+Migrarea `005_training.sql` aduce tabelele și procedurile; `006_training_lease.sql` adaugă
+**lease-ul** unei rulări (mai jos, „O singură antrenare pe proiect”) și recreează `_Start` și
+`_List`. Textul curent al acestor două proceduri este deci cel din 006.
 
 Regulile comune sunt cele din `docs/dataset.md` și `docs/evaluare-dataset.md`: schema `app`,
 `@SessionToken binary(32)` ca prim parametru, sesiune de **Admin** verificată în bază, un
 rând cu `Status tinyint` (0 Done, 1 Unauthorized, 2 InvalidInput, 4 NotFound, 5 Conflict,
-6 Archived), procedurile de listare întorc rândurile în al doilea set de rezultate, parametrii
-text sunt declarați cu un caracter mai lungi decât coloana, nicio procedură nu rulează într-o
-tranzacție a apelantului, token-ul devine hash în primele instrucțiuni. Ordinea verificărilor:
-1, 2, 4, 6, 5. Ordinea blocărilor: rândul din `dbo.Projects` (blocare de actualizare) înaintea
-oricărui alt rând.
+6 Archived, 7 InUse), procedurile de listare întorc rândurile în al doilea set de rezultate,
+parametrii text sunt declarați cu un caracter mai lungi decât coloana, nicio procedură nu
+rulează într-o tranzacție a apelantului, token-ul devine hash în primele instrucțiuni. Ordinea
+verificărilor: 1, 2, 4, 6, 5, 7. Ordinea blocărilor: rândul din `dbo.Projects` (blocare de
+actualizare) înaintea oricărui alt rând. Singura procedură fără `@SessionToken` este
+`usp_TrainingRuns_Heartbeat`.
 
 ### Tabele
 
@@ -239,6 +244,8 @@ oricărui alt rând.
 | `DurationMs` | int NULL ≥ 0 | Setat exact la `succeeded`, `failed`, `cancelled` (o rulare `abandoned` nu are durată) |
 | `ErrorCode` | varchar(40) NULL | Cod stabil (litere mici ASCII, cifre, `_`), doar la `failed`; niciun text liber |
 | `EngineVersion` | varchar(20) NULL | Versiunea `licenta_ml`, la `succeeded` |
+| `LeaseHash` | binary(32) NULL | SHA-256 al token-ului de lease ales de aplicația care a pornit rularea (006). `NULL` doar la rulările dinainte de 006 |
+| `HeartbeatAt` | datetime2(3) NULL | Ultima reînnoire a lease-ului; la pornire = `StartedAt`. `NULL` exact când `LeaseHash` este `NULL` |
 
 Un proiect are cel mult o rulare `running` (index unic filtrat). Se păstrează cele mai noi 50
 de rulări ale fiecărui proiect; cele care au un model nu se șterg cât există modelul.
@@ -272,10 +279,11 @@ cheile lor pentru ca aplicația să le șteargă folderele.
 
 | Procedură | Parametri | Rezultat | 5 = Conflict înseamnă |
 |---|---|---|---|
-| `usp_TrainingRuns_Start` | `@ProjectId int, @DatasetStamp binary(32), @ModelKey uniqueidentifier, @Seed int, @MaxMissRatePermille smallint` | `Status, TrainingRunId, EvaluationVerdict, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount`; apoi (doar la 0) cheile `ModelKey` ale rulărilor abandonate de această pornire | **Poarta este închisă**: proiectul nu are nicio evaluare; cea mai nouă evaluare are altă ștampilă decât cea curentă; verdictul ei este `red`; sau `@DatasetStamp` diferă de ștampila curentă |
+| `usp_TrainingRuns_Start` | `@ProjectId int, @DatasetStamp binary(32), @ModelKey uniqueidentifier, @Seed int, @MaxMissRatePermille smallint, @LeaseToken binary(32)` | `Status, TrainingRunId, EvaluationVerdict, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount`; apoi (doar la 0) cheile `ModelKey` ale rulărilor abandonate de această pornire | **Poarta este închisă**: proiectul nu are nicio evaluare; cea mai nouă evaluare are altă ștampilă decât cea curentă; verdictul ei este `red`; sau `@DatasetStamp` diferă de ștampila curentă. **7 = InUse**: proiectul are o rulare vie |
+| `usp_TrainingRuns_Heartbeat` | **fără `@SessionToken`**: `@TrainingRunId bigint, @LeaseToken binary(32)` | `Status`: 0 lease reînnoit, 2 parametru `NULL`, 5 | Nu există o rulare `running` cu acest identificator și acest lease (identificator necunoscut, token greșit, rulare închisă sau abandonată; nu se deosebesc) |
 | `usp_TrainingRuns_Finish` | `@TrainingRunId bigint, @State varchar(10), @ErrorCode nvarchar(41), @DurationMs int` | `Status` | Rularea nu mai este `running` |
 | `usp_TrainingRuns_Complete` | `@TrainingRunId bigint, @TruePositives int, @FalseNegatives int, @FalsePositives int, @TrueNegatives int, @AurocPermyriad smallint, @PatchcoreSha256 binary(32), @PatchcoreSize bigint, @SegformerSha256 binary(32), @SegformerSize bigint, @UnetppSha256 binary(32), @UnetppSize bigint, @MetaSha256 binary(32), @MetaSize bigint, @DurationMs int, @EngineVersion nvarchar(21), @Report nvarchar(max)` | `Status, ModelId, Version, State`; apoi (doar la 0) cheile `ModelKey` ale modelelor șterse | Rularea nu mai este `running` |
-| `usp_TrainingRuns_List` | `@ProjectId int` | `Status`; apoi cel mult 50 de rânduri, cele mai noi întâi: `TrainingRunId, State, StartedAt, FinishedAt, StartedBy` (numele contului), `EvaluationVerdict, EvaluationWarningCount, Seed, MaxMissRatePermille, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount, DurationMs, ErrorCode, ModelId, ModelVersion` (ultimele două `NULL` fără model) | — |
+| `usp_TrainingRuns_List` | `@ProjectId int` | `Status`; apoi cel mult 50 de rânduri, cele mai noi întâi: `TrainingRunId, State, StartedAt, FinishedAt, StartedBy` (numele contului), `EvaluationVerdict, EvaluationWarningCount, Seed, MaxMissRatePermille, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount, DurationMs, ErrorCode, ModelId, ModelVersion` (ultimele două `NULL` fără model), `IsLive bit` (rulare vie) | — |
 | `usp_Models_List` | `@ProjectId int` | `Status`; apoi modelele proiectului, versiunea cea mai mare întâi: `ModelId, Version, State, ModelKey, TrainingRunId, CreatedAt, CreatedBy, TestOkCount, TestDefectCount, TruePositives, FalseNegatives, FalsePositives, TrueNegatives, AurocPermyriad, EngineVersion, DatasetIsCurrent bit` | — |
 | `usp_Models_Get` | `@ModelId bigint` | `Status`; apoi un rând cu aceleași coloane plus `ProjectId`, cele patru hash-uri, cele patru mărimi și `Report` | — |
 | `usp_Models_SetChampion` | `@ModelId bigint` | `Status`; apoi (doar la 0) cheile `ModelKey` ale modelelor șterse | — |
@@ -288,10 +296,26 @@ Precizări:
   evaluări a proiectului (cel mai mare `EvaluationId`) și cere verdict diferit de `red`.
   Copiază în rulare identificatorul, verdictul și numărul de avertismente ale evaluării și
   numără ea însăși pozele (`ok` / `defect` × `train` / `test`). Proiect arhivat → 6.
-- `_Start` cu o rulare `running` existentă a aceluiași proiect o trece în `abandoned`
-  (`FinishedAt` = acum) și îi întoarce cheia: o rulare rămasă `running` înseamnă o aplicație
-  închisă în timpul antrenării; fișierele ei nu mai sunt ale nimănui. O rulare abandonată nu
-  mai poate fi terminată (`_Finish` și `_Complete` întorc 5).
+- **O singură antrenare pe proiect (lease).** Aplicația care pornește o rulare alege 32 de
+  octeți aleatori, token-ul de lease; baza păstrează doar SHA-256 al lui. Cât rulează
+  antrenarea, aplicația reînnoiește lease-ul la 15 secunde cu `_Heartbeat`. O rulare `running`
+  este **vie** dacă lease-ul ei a fost reînnoit în ultimele **60 de secunde**. `_Start` pe un
+  proiect cu o rulare vie întoarce 7 și nu scrie nimic. O rulare `running` cu lease mai vechi
+  (aplicația a fost închisă sau s-a oprit în timpul antrenării) este trecută în `abandoned`
+  (`FinishedAt` = acum), iar cheia ei este întoarsă: fișierele ei nu mai sunt ale nimănui. O
+  rulare abandonată nu mai poate fi terminată (`_Finish` și `_Complete` întorc 5, `_Heartbeat`
+  la fel). După o aplicație închisă în timpul antrenării, proiectul poate fi antrenat din nou
+  după cel mult un minut.
+- **`_Heartbeat` nu cere sesiune**, intenționat: o antrenare trăiește mai mult decât sesiunea
+  în care a fost pornită (mai jos, „O antrenare nu este oprită de nicio limită de timp”), iar
+  dovada că apelul vine de la aplicația care a pornit rularea este token-ul de lease. Cine nu
+  îl are nu poate schimba nimic. Procedura modifică o singură coloană a unui rând existent:
+  tabelul nu poate crește prin ea și nu se scrie nimic în jurnal. Tot ce poate face deținătorul
+  token-ului este să-și țină propria rulare neabandonată; înregistrarea rezultatului
+  (`_Complete`, `_Finish`) cere în continuare o sesiune validă de Admin. Token-ul de lease
+  urmează regula secretelor: devine hash în primele instrucțiuni și nu apare în nicio
+  interogare. `_Heartbeat` nu ia blocarea proiectului: ține o singură blocare de rând, luată
+  prin cheia primară, și nu așteaptă nimic altceva, deci nu poate închide un cerc.
 - `_Start`: `@ModelKey` zero sau deja folosită (în `TrainingRuns`; cheia unui model este
   mereu cheia rulării lui, care există cât există modelul), `@Seed`
   negativ, `@MaxMissRatePermille` în afara 0–200, orice parametru `NULL` → 2. Cheia deja
@@ -338,13 +362,16 @@ Precizări:
   ales ca victimă a unei interblocări. Varianta fără blocare de interval (cheia unică și
   tratarea erorii de duplicat) a fost încercată și retrasă: producea ea însăși interblocări
   la porniri simultane cu aceeași cheie.
-- `_Start` presupune că o rulare rămasă `running` nu mai are proprietar. Două aplicații
-  pornite în același timp pe aceeași bază, care antrenează același proiect, își abandonează
-  una alteia rulările (a doua pornire câștigă, prima primește 5 la înregistrare și își șterge
-  fișierele). Antrenarea aceluiași proiect din două locuri deodată nu este un caz susținut.
+- **Limita lease-ului.** Dacă aplicația care antrenează nu poate ajunge la bază mai mult de
+  un minut (serverul SQL repornit, rețea căzută, calculator în repaus), rularea ei pare
+  părăsită; nimic nu se întâmplă cât timp nimeni nu pornește același proiect din altă parte, iar
+  la revenire lease-ul se reînnoiește și rezultatul se înregistrează normal. Doar dacă în acel
+  interval o altă aplicație pornește același proiect, rularea este abandonată: prima aplicație
+  află la următoarea reînnoire (5), își oprește jobul și își șterge fișierele.
 
 **Ce garantează baza și ce nu.** Garantează că doar un Admin poate porni și înregistra o
-antrenare, că o antrenare nu pornește fără o evaluare actuală care nu este roșie, că
+antrenare, că un proiect nu are două antrenări vii în același timp, că o antrenare nu pornește
+fără o evaluare actuală care nu este roșie, că
 avertismentul unei porniri pe galben rămâne scris, că numerele de pe setul de test ale unui
 model se potrivesc cu mărimea setului de test numărată de ea însăși la pornire și că un
 proiect are un singur champion. Nu poate verifica faptul că predicțiile au fost făcute cinstit:
@@ -364,9 +391,16 @@ Drumul din `TrainingService.TrainAsync`:
 
 1. Citește ștampila, datasetul și tipurile de defecte, apoi ștampila din nou (ca la evaluare;
    dacă diferă, citește din nou, de cel mult 3 ori).
-2. Generează `ModelKey` și apelează `usp_TrainingRuns_Start`. La 5: poarta este închisă,
-   pagina arată starea (`TrainingReadiness`). Numerele întoarse de bază trebuie să fie egale
-   cu cele ale datasetului citit; altfel rularea este închisă ca `failed`.
+2. Generează `ModelKey` și token-ul de lease (32 de octeți aleatori, ținuți doar în memorie
+   și șterși la sfârșit) și apelează `usp_TrainingRuns_Start`. La 5: poarta este închisă,
+   pagina arată starea (`TrainingReadiness`). La 7: proiectul este antrenat chiar acum din altă
+   fereastră a aplicației (`TrainingStatus.AlreadyRunning`); nu se șterge și nu se pornește
+   nimic. Numerele întoarse de bază trebuie să fie egale cu cele ale datasetului citit; altfel
+   rularea este închisă ca `failed`. De la o pornire reușită și până la întoarcerea din
+   `TrainAsync`, lease-ul este reînnoit la `TrainingRules.LeaseRenewInterval` (15 s), pe un fir
+   de fundal. O reînnoire care nu ajunge la bază este scrisă o dată în log și se încearcă din
+   nou; răspunsul 5 înseamnă că rularea a fost abandonată de altă pornire: jobul este oprit,
+   folderul șters, rezultatul este `TrainingStatus.Superseded`.
 3. Șterge folderele rulărilor abandonate întoarse de `_Start`, apoi **orice alt folder de
    model al proiectului care nu are rând în `Models`** și nu este al rulării abia pornite
    (întâi listează folderele de pe disc, apoi, doar dacă a găsit vreunul, citește lista
@@ -385,6 +419,13 @@ Drumul din `TrainingService.TrainAsync`:
    a ecranului în timpul antrenării îl înlocuiește.
 6. La eșec, anulare sau raport respins: `usp_TrainingRuns_Finish` și ștergerea folderului de
    ieșire. Apelul `_Finish` / `_Complete` nu se anulează odată cu jobul.
+   **Dacă sesiunea s-a încheiat între timp** (nu mai există sesiune de citit sau baza răspunde
+   1 la `_Complete` / `_Finish`): dacă token-ul curent este altul decât cel folosit (o
+   deblocare l-a înlocuit chiar atunci), apelul se repetă pe loc; altfel serviciul așteaptă
+   prin `renewSession` ca utilizatorul să se autentifice din nou și repetă apelul cu sesiunea
+   nouă. Fișierele modelului rămân pe disc și lease-ul este reînnoit în tot acest timp. Refuzul
+   rămâne refuz (fișiere șterse, `NotAuthorized`) doar când sesiunea este validă și tot nu are
+   dreptul (contul nu mai este Admin) sau când fereastra este părăsită.
 7. Șterge folderele modelelor întoarse ca șterse.
 
 `SetChampionAsync`: apelul către bază nu se anulează odată trimis (răspunsul spune dacă s-a
@@ -392,15 +433,31 @@ schimbat championul și ce foldere se șterg); dacă după un răspuns reușit f
 găsite sau șterse, rezultatul rămâne reușit, iar folderele sunt luate de curățenia de la
 pasul 3 al următoarei antrenări.
 
-Blocarea ecranului nu oprește antrenarea. Cât rulează antrenarea, pagina ține sesiunea în
-viață (`ISessionGuard.KeepSessionAlive`, `docs/auth.md`): fără asta, o antrenare lăsată să
-ruleze cu ecranul blocat mai mult de `SessionIdleMinutes` (60) ar găsi sesiunea expirată
-exact când are de înregistrat modelul, iar modelul s-ar pierde. **Limită cunoscută:** durata
-totală a unei sesiuni (`SessionAbsoluteHours`, 12 ore de la autentificare) nu se prelungește;
-o antrenare care nu se termină până atunci este anulată odată cu ieșirea la ecranul de
-login. O antrenare lungă se pornește deci după o autentificare proaspătă; o deblocare a
-ecranului în timpul ei este o autentificare nouă și aduce alte 12 ore.
+### O antrenare nu este oprită de nicio limită de timp
 
-Deconectarea și închiderea ferestrei o anulează;
-rularea rămâne `running` în bază și este arătată ca „întreruptă” până la următoarea pornire,
-care o trece în `abandoned`.
+Cerința utilizatorului: antrenarea rulează cât are nevoie. O opresc doar butonul de oprire,
+deconectarea și închiderea ferestrei (serverul Python este un proces al aplicației).
+
+- **Blocarea ecranului** nu o oprește.
+- **Inactivitatea sesiunii** (`SessionIdleMinutes`, 60): cât rulează antrenarea, pagina ține
+  sesiunea în viață (`ISessionGuard.KeepSessionAlive`, `docs/auth.md`), deci modelul se
+  înregistrează imediat ce antrenarea se termină, chiar cu ecranul blocat.
+- **Durata totală a sesiunii** (`SessionAbsoluteHours`, 12 ore) și **o sesiune revocată** nu
+  se prelungesc și nu se ocolesc: regulile de autentificare rămân neschimbate. Când sesiunea
+  se încheie sub o antrenare, fereastra **se blochează** în loc să iasă la ecranul de login,
+  iar antrenarea merge mai departe. Dacă se termină înainte ca utilizatorul să revină,
+  fișierele modelului așteaptă pe disc; la deblocare (o autentificare nouă, cu parola)
+  rezultatul este înregistrat cu sesiunea nouă. Baza nu primește nimic fără o sesiune validă
+  de Admin.
+- **Repausul calculatorului:** cât rulează antrenarea, aplicația cere sistemului să nu intre
+  singur în repaus (`ISystemAwake`; ecranul se poate stinge). Un repaus cerut de utilizator
+  (capacul închis, butonul de pornire) nu poate fi împiedicat; antrenarea continuă la trezire.
+
+Ce nu se poate: o antrenare nu supraviețuiește închiderii aplicației. Rularea rămâne atunci
+`running` în bază, cu lease-ul nereînnoit: este arătată ca „întreruptă”, iar următoarea
+pornire (după cel mult un minut) o trece în `abandoned`. O rulare `running` cu lease proaspăt
+care nu este a acestei ferestre este arătată ca „în curs, în altă fereastră”.
+
+Dacă aplicația este închisă cât un model terminat așteaptă deblocarea, modelul se pierde
+(fișierele lui sunt șterse la următoarea pornire a unei antrenări). Contul dezactivat în
+timpul antrenării nu se mai poate debloca: rezultatul nu mai poate fi înregistrat.

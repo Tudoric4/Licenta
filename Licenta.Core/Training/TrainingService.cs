@@ -1232,6 +1232,13 @@ internal sealed class TrainingService : ITrainingService
 
                 return answer;
             }
+            catch
+            {
+                // The outcome is unknown: the run may be closed already, and a renewal answered
+                // "no such running run" would then be taken for a lost lease. The training ends here anyway.
+                _closed = true;
+                throw;
+            }
             finally
             {
                 _gate.Release();

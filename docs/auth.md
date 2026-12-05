@@ -256,6 +256,21 @@ la sfârșitul lucrării. Ecranul rămâne blocat, iar durata totală a sesiunii
 deblocare înlocuiește sesiunea este ignorat (poate fi despre sesiunea veche); următoarea
 întrebare îl confirmă sau nu.
 
+**Sesiunea se poate încheia și sub o astfel de lucrare** (a atins durata totală sau a fost
+revocată). Regulile din bază nu se schimbă: sesiunea este încheiată și nimic nu mai trece cu
+token-ul ei. Se schimbă doar ce face interfața: cât o lucrare ține `KeepSessionAlive`,
+fereastra **se blochează** în loc să iasă la ecranul de login (ieșirea ar anula lucrarea), cu
+mesajul că sesiunea s-a încheiat și că lucrarea nu a fost oprită. Deblocarea este, ca
+întotdeauna, un login nou cu parola. Lucrarea care a fost refuzată între timp așteaptă
+deblocarea prin `ISessionGuard.RenewSessionAsync` și își repetă apelul cu sesiunea nouă
+(`docs/antrenare.md`, „O antrenare nu este oprită de nicio limită de timp”). Cât fereastra
+este în această stare, serverul nu mai este întrebat nimic. Fără nicio lucrare în curs,
+comportamentul este cel dinainte: ieșire la ecranul de login.
+
+Singurul apel către bază care nu cere sesiune, în afara celor de autentificare, este
+`usp_TrainingRuns_Heartbeat`: reînnoiește lease-ul unei antrenări în curs și se autentifică
+prin token-ul de lease al rulării (`docs/antrenare.md`).
+
 Blocarea la inactivitate din interfață nu închide sesiunea de pe server. Deblocarea este un
 login nou cu parola utilizatorului curent (aceleași limite de încercări), care înlocuiește
 sesiunea veche.

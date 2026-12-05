@@ -514,6 +514,16 @@ jobului este în `docs/api.md`, „Tipul `training`”.
 - Cât rulează o antrenare, sesiunea este verificată în continuare o dată pe minut, chiar cu
   ecranul blocat (`ISessionGuard.KeepSessionAlive`, `docs/auth.md`): altfel o antrenare mai
   lungă de o oră, lăsată cu ecranul blocat, își pierdea modelul la înregistrare.
+- **O antrenare nu este oprită de nicio limită de timp** (cerut de utilizator pe 2026-12-05).
+  Când sesiunea se încheie sub ea (12 ore de la autentificare sau revocare), fereastra se
+  blochează în loc să iasă la login, antrenarea continuă, iar rezultatul este înregistrat după
+  deblocare, cu sesiunea nouă. Aplicația cere sistemului să nu intre singur în repaus cât
+  durează antrenarea.
+- **Un proiect se antrenează o singură dată în același timp** (cerut de utilizator pe
+  2026-12-05; migrarea 006). O rulare are un lease, reînnoit de aplicație la 15 secunde fără
+  sesiune; pornirea pe un proiect cu o rulare vie este refuzată (7), iar o rulare al cărei
+  lease are peste 60 de secunde este abandonată ca înainte. Planul inițial abandona orice
+  rulare rămasă `running`.
 
 ---
 
