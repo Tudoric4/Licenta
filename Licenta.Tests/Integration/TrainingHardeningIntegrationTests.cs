@@ -11,19 +11,25 @@ using Xunit.Abstractions;
 namespace Licenta.Tests.Integration;
 
 /// <summary>
-/// Attacks on migration 005: authorization, privileges, the constraints that hold whoever
-/// writes, races between starts, completions, champion changes and dataset changes, and
-/// secrets in plans. Races call the procedures directly, as the low-privilege login: the
-/// repository retries a deadlock once, which would hide exactly what these tests look for.
+/// Attacks on migrations 005 and 006: authorization, privileges, the constraints that hold
+/// whoever writes, the heartbeat that needs no session, races between starts, heartbeats,
+/// completions, champion changes and dataset changes, and secrets in plans. Races call the
+/// procedures directly, as the low-privilege login: the repository retries a deadlock once,
+/// which would hide exactly what these tests look for.
 /// </summary>
 [Collection(SqlServerTests.Name)]
 public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixture, ITestOutputHelper output)
 {
     private const string AdminPassword = "training admin pass 1";
 
+    private const int InsideTransaction = 50002;
+
     private const string Start = "app.usp_TrainingRuns_Start";
+    private const string Finish = "app.usp_TrainingRuns_Finish";
     private const string Complete = "app.usp_TrainingRuns_Complete";
+    private const string List = "app.usp_TrainingRuns_List";
     private const string SetChampion = "app.usp_Models_SetChampion";
+    private const string Heartbeat = TrainingTestKit.Heartbeat;
 
     private TrainingTestKit Kit { get; } = new(fixture.Database);
 
@@ -83,7 +89,7 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
 
         // Through the repository too: a refusal is a status, never an exception.
         var op = callers[2].Token!;
-        Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.StartTrainingRunAsync(op, TrainingTestKit.Run(projectId, stamp), new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.StartTrainingRunAsync(op, TrainingTestKit.Run(projectId, stamp), TrainingTestKit.NewLease(), None)).Status);
         Assert.Equal(DatasetDbStatus.Unauthorized, await Repo.FinishTrainingRunAsync(expired, runId, TrainingRunDbState.Cancelled, null, 1, None));
         Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.CompleteTrainingRunAsync(disabled, TrainingTestKit.Completed(runId, TrainingTestKit.TrainableCounts), None)).Status);
         Assert.Equal(DatasetDbStatus.Unauthorized, (await Repo.ListTrainingRunsAsync(op, projectId, None)).Status);
@@ -93,10 +99,11 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.Equal(before, await Kit.SnapshotAsync());
 
         // Sanity: the same parameters with the admin's token do go through. Finish and Complete
-        // each get a run of their own (a start abandons the one before).
+        // each get a run of their own, and a start goes through only over a stale lease.
         foreach (var procedure in TrainingTestKit.Procedures)
         {
-            var running = procedure is "app.usp_TrainingRuns_Finish" or Complete ? (await Kit.StartAsync(admin, projectId)).TrainingRunId!.Value : runId;
+            await Kit.AgeRunningLeaseAsync(projectId);
+            var running = procedure is Finish or Complete ? (await Kit.StartAsync(admin, projectId)).TrainingRunId!.Value : runId;
             var current = await Kit.StampAsync(admin, projectId);
             Assert.Equal((byte)0, await Kit.Dataset.StatusAsync(procedure, TrainingTestKit.WellFormedParameters(procedure, admin, projectId, running, modelId, current)));
         }
@@ -115,6 +122,9 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
             "SELECT COUNT(*) FROM dbo.TrainingRuns;",
             "DELETE FROM dbo.TrainingRuns;",
             "UPDATE dbo.TrainingRuns SET State = 'succeeded';",
+            "SELECT LeaseHash FROM dbo.TrainingRuns;",
+            "UPDATE dbo.TrainingRuns SET HeartbeatAt = SYSUTCDATETIME();",
+            "UPDATE dbo.TrainingRuns SET LeaseHash = 0x00, HeartbeatAt = SYSUTCDATETIME() WHERE State = 'running';",
             "INSERT INTO dbo.TrainingRuns (ProjectId, State, ModelKey, DatasetStamp, EvaluationId, EvaluationVerdict, EvaluationWarningCount, Seed, MaxMissRatePermille, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount, StartedByUserId, StartedAt) VALUES (1, 'running', NEWID(), 0x01, 1, 'green', 0, 0, 0, 0, 0, 0, 0, 1, SYSUTCDATETIME());",
             "SELECT TOP (1) * FROM dbo.Models;",
             "SELECT Report FROM dbo.Models;",
@@ -192,6 +202,11 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
             ("CK_TrainingRuns_Seed", "UPDATE dbo.TrainingRuns SET Seed = -1 WHERE TrainingRunId = @RunId;", running),
             ("CK_TrainingRuns_ModelKey", "UPDATE dbo.TrainingRuns SET ModelKey = '00000000-0000-0000-0000-000000000000' WHERE TrainingRunId = @RunId;", running),
 
+            // A lease is whole: a hash and the time of its last renewal, or neither.
+            ("CK_TrainingRuns_Lease", "UPDATE dbo.TrainingRuns SET LeaseHash = NULL WHERE TrainingRunId = @RunId;", running),
+            ("CK_TrainingRuns_Lease", "UPDATE dbo.TrainingRuns SET HeartbeatAt = NULL WHERE TrainingRunId = @RunId;", running),
+            ("CK_TrainingRuns_Lease", "UPDATE dbo.TrainingRuns SET LeaseHash = NULL WHERE TrainingRunId = @RunId;", championRunId),
+
             // A model is tied to its run: project, key, stamp and test counts; the matrix covers the test set.
             ("FK_Models_TrainingRuns", "UPDATE dbo.Models SET TestOkCount = TestOkCount + 1, TrueNegatives = TrueNegatives + 1 WHERE TrainingRunId = @RunId;", championRunId),
             ("FK_Models_TrainingRuns", "UPDATE dbo.Models SET ModelKey = NEWID() WHERE TrainingRunId = @RunId;", championRunId),
@@ -242,48 +257,145 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
             """;
     }
 
+    // ----- The heartbeat: no session, and still nothing to hold on to -----
+
+    /// <summary>
+    /// The one procedure without a session is guarded like every other: it does not run inside a
+    /// caller's transaction (so nobody can keep the lock on a run's row), it leaves none open,
+    /// and it writes no audit row, whether it renews or refuses.
+    /// </summary>
+    [SqlFact]
+    public async Task Heartbeat_refuses_to_run_inside_a_callers_transaction_leaves_none_open_and_writes_no_audit_row()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var projectId = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var lease = TrainingTestKit.NewLease();
+        var runId = (await Kit.StartAsync(token, projectId, lease)).TrainingRunId!.Value;
+        await Kit.AgeLeaseAsync(runId, 30);
+        var before = await Kit.SnapshotAsync();
+        var audit = await Db.CountAuditRowsAsync();
+
+        // Inside a transaction: refused, and the lease, although valid, is not renewed.
+        var connection = new SqlConnection(Db.AppConnectionString);
+        await using (connection.ConfigureAwait(false))
+        {
+            await connection.OpenAsync();
+            var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await using (transaction.ConfigureAwait(false))
+            {
+                using var command = new SqlCommand(Heartbeat, connection, transaction) { CommandType = CommandType.StoredProcedure };
+                command.Parameters.AddRange(TrainingTestKit.HeartbeatArgs(runId, lease));
+
+                var ex = await Assert.ThrowsAsync<SqlException>(() => command.ExecuteNonQueryAsync());
+                Assert.Equal(InsideTransaction, ex.Number);
+            }
+        }
+
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // With SET IMPLICIT_TRANSACTIONS ON its UPDATE would open a transaction that survives
+        // the procedure and keeps the row locked: it renews, and no transaction is left open.
+        connection = new SqlConnection(Db.AppConnectionString);
+        await using (connection.ConfigureAwait(false))
+        {
+            await connection.OpenAsync();
+            using (var set = new SqlCommand("SET IMPLICIT_TRANSACTIONS ON;", connection))
+            {
+                await set.ExecuteNonQueryAsync();
+            }
+
+            foreach (var (candidate, expected) in new[] { (lease, (byte)0), (TrainingTestKit.NewLease(), (byte)5) })
+            {
+                using var command = new SqlCommand(Heartbeat, connection) { CommandType = CommandType.StoredProcedure };
+                command.Parameters.AddRange(TrainingTestKit.HeartbeatArgs(runId, candidate));
+                Assert.Equal(expected, (byte)(await command.ExecuteScalarAsync())!);
+
+                using var count = new SqlCommand("SELECT @@TRANCOUNT;", connection);
+                Assert.Equal(0, (int)(await count.ExecuteScalarAsync())!);
+            }
+        }
+
+        // The renewal is there, committed; another connection finishes the run without waiting.
+        Assert.NotEqual(before, await Kit.SnapshotAsync());
+        Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, runId, TrainingRunDbState.Cancelled, null, 1, None));
+
+        // No audit row for a call nobody is signed in for, renewed or refused.
+        Assert.Equal(audit, await Db.CountAuditRowsAsync());
+    }
+
     // ----- Races -----
 
     /// <summary>
-    /// Several admins start on one project at once. Every start is accepted, exactly one run is
-    /// left running, and every other run was abandoned by exactly one start, which returned its key.
+    /// Several admins start on one project at the same moment. One training per project at a
+    /// time: at most one start is accepted and every other one is told the project is in use
+    /// (7), with no error and no deadlock. The first round finds no run and the rounds after it
+    /// find, in turn, the run of the round before with a stale lease (exactly one start is
+    /// accepted; it closes that run and returns its key, once) or still live (every start is
+    /// refused and nothing is written).
     /// </summary>
     [SqlFact]
-    public async Task Concurrent_starts_leave_one_running_run_and_return_each_abandoned_key_once()
+    public async Task Concurrent_starts_on_one_project_start_one_run_and_refuse_every_other_start()
     {
-        const int rounds = 5;
+        const int rounds = 9;
         const int starters = 6;
         var token = await Kit.Dataset.AdminTokenAsync();
         var projectId = (await Kit.OpenProjectAsync(token)).ProjectId;
         var stamp = await Kit.StampAsync(token, projectId);
         var failures = new ConcurrentBag<string>();
+        Guid? runningKey = null;   // the run the rounds so far left running
 
         for (var round = 0; round < rounds; round++)
         {
             var roundNumber = round;
+            var stale = round % 2 == 1;
+            var live = round > 0 && !stale;
+            if (stale)
+            {
+                await Kit.AgeRunningLeaseAsync(projectId);
+            }
+
+            var before = live ? await Kit.SnapshotAsync() : null;
+            var runsBefore = await Kit.CountRunsAsync(projectId);
             var keys = Enumerable.Range(0, starters).Select(_ => Guid.NewGuid()).ToArray();
-            var results = new ConcurrentBag<(byte Status, Guid[] Abandoned)>();
+            var results = new ConcurrentBag<(Guid Key, byte Status, int Sets, Guid[] Abandoned)>();
             await RaceAsync(failures, roundNumber, keys.Select<Guid, (string, Func<Task>)>(key => ($"start {key}", async () =>
             {
                 var sets = await Db.CallAsAppAllAsync(Start, new StartArgs(token, projectId, stamp) { ModelKey = key }.ToParameters());
-                results.Add(((byte)sets[0][0]["Status"]!, sets.Count > 1 ? sets[1].Select(r => (Guid)r["ModelKey"]!).ToArray() : []));
+                results.Add((key, (byte)sets[0][0]["Status"]!, sets.Count, sets.Count > 1 ? sets[1].Select(r => (Guid)r["ModelKey"]!).ToArray() : []));
             })).ToArray());
 
-            if (results.Any(r => r.Status != 0))
+            // One accepted start, unless the run of the round before is live; every other one is 7,
+            // with the status row alone.
+            var accepted = results.Where(r => r.Status == 0).ToList();
+            var refused = results.Where(r => r.Status == 7).ToList();
+            var expectedAccepted = live ? 0 : 1;
+            if (results.Count != starters || accepted.Count != expectedAccepted || refused.Count != starters - expectedAccepted || refused.Any(r => r.Sets != 1))
             {
-                failures.Add($"round {round}: statuses {string.Join(",", results.Select(r => r.Status))}");
+                failures.Add($"round {round}: statuses {string.Join(",", results.Select(r => r.Status))}, result sets {string.Join(",", results.Select(r => r.Sets))}");
             }
 
-            var states = await Kit.Dataset.RowsAsAdminAsync(
-                "SELECT ModelKey, State FROM dbo.TrainingRuns WHERE ProjectId = @ProjectId AND ModelKey IN (SELECT value FROM OPENJSON(@Keys) WITH (value uniqueidentifier '$'));",
-                DatasetTestKit.Int("@ProjectId", projectId),
-                DatasetTestKit.NVarChar("@Keys", "[" + string.Join(",", keys.Select(k => $"\"{k}\"")) + "]"));
-            var runningKeys = states.Where(s => (string)s[1]! == "running").Select(s => (Guid)s[0]!).ToList();
-            var abandoned = results.SelectMany(r => r.Abandoned).Where(keys.Contains).ToList();
-            if (states.Count != starters || runningKeys.Count != 1 || abandoned.Count != starters - 1 || abandoned.Distinct().Count() != starters - 1 || abandoned.Contains(runningKeys[0]))
+            // The accepted start closed the stale run, if there was one, and returned its key.
+            Guid[] expectedAbandoned = stale ? [runningKey!.Value] : [];
+            if (accepted.Count == 1 && !accepted[0].Abandoned.SequenceEqual(expectedAbandoned))
             {
-                failures.Add($"round {round}: {states.Count} runs, {runningKeys.Count} running, {abandoned.Count} abandoned keys returned");
+                failures.Add($"round {round}: abandoned {string.Join(",", accepted[0].Abandoned)}, expected {string.Join(",", expectedAbandoned)}");
             }
+
+            // One running run: the accepted one, or the live one the round found. One new row at most.
+            var states = await Kit.Dataset.RowsAsAdminAsync("SELECT ModelKey, State FROM dbo.TrainingRuns WHERE ProjectId = @ProjectId;", DatasetTestKit.Int("@ProjectId", projectId));
+            var running = states.Where(s => (string)s[1]! == "running").Select(s => (Guid)s[0]!).ToList();
+            var expectedRunning = accepted.Count == 1 ? accepted[0].Key : runningKey;
+            if (states.Count != runsBefore + expectedAccepted || running.Count != 1 || running[0] != expectedRunning)
+            {
+                failures.Add($"round {round}: {states.Count} runs after {runsBefore}, running {string.Join(",", running)}, expected {expectedRunning}");
+            }
+
+            if (before is not null && before != await Kit.SnapshotAsync())
+            {
+                failures.Add($"round {round}: refused starts wrote something");
+            }
+
+            runningKey = running.Count == 1 ? running[0] : runningKey;
         }
 
         Report(failures);
@@ -291,32 +403,41 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     }
 
     /// <summary>
-    /// Completions, champion changes and starts on one project at once. Whatever the order, the
-    /// project never has two champions, two challengers or two running runs, a run completes at
-    /// most once, and a start abandons the running run exactly when the completion did not win.
+    /// Completions, champion changes and a start on one project at once. Whatever the order, the
+    /// project never has two champions, two challengers or two running runs, and a run completes
+    /// at most once. While the run's lease is live (even rounds) the start never abandons it:
+    /// the completion always wins, and the start is accepted only if it came after it. With a
+    /// stale lease (odd rounds) the rule of 005 holds: the start is always accepted, and it
+    /// abandons the run exactly when the completion did not win.
     /// </summary>
     [SqlFact]
     public async Task Concurrent_completions_champion_changes_and_starts_keep_one_champion_and_one_challenger()
     {
-        const int rounds = 15;
+        const int rounds = 20;
         var token = await Kit.Dataset.AdminTokenAsync();
         var projectId = (await Kit.OpenProjectAsync(token)).ProjectId;
         var stamp = await Kit.StampAsync(token, projectId);
         await Kit.TrainAsync(token, projectId);
         await Kit.TrainAsync(token, projectId);
         var failures = new ConcurrentBag<string>();
-        int completedRounds = 0, abandonedRounds = 0;
+        int startedAfter = 0, refusedBefore = 0, completedFirst = 0, abandonedFirst = 0;
 
         for (var round = 0; round < rounds; round++)
         {
             var roundNumber = round;
+            var stale = round % 2 == 1;
             var run = await Kit.StartAsync(token, projectId);
             var runId = run.TrainingRunId!.Value;
             var runKey = (Guid)(await Kit.RunAsAdminAsync(runId))["ModelKey"]!;
             var models = (await Repo.ListModelsAsync(token, projectId, None)).Models.Select(m => m.ModelId).ToArray();
+            if (stale)
+            {
+                await Kit.AgeLeaseAsync(runId);
+            }
 
             var completes = new ConcurrentBag<byte>();
             var champions = new ConcurrentBag<byte>();
+            byte startStatus = byte.MaxValue;
             Guid[] abandoned = [];
             var startKey = Guid.NewGuid();
             var racers = new List<(string, Func<Task>)>
@@ -326,12 +447,8 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
                 ("start", async () =>
                 {
                     var sets = await Db.CallAsAppAllAsync(Start, new StartArgs(token, projectId, stamp) { ModelKey = startKey }.ToParameters());
-                    if ((byte)sets[0][0]["Status"]! != 0)
-                    {
-                        failures.Add($"round {roundNumber}: start returned {sets[0][0]["Status"]}");
-                    }
-
                     abandoned = sets.Count > 1 ? sets[1].Select(r => (Guid)r["ModelKey"]!).ToArray() : [];
+                    startStatus = (byte)sets[0][0]["Status"]!;
                 }),
             };
             racers.AddRange(models.Select<long, (string, Func<Task>)>(m => ($"champion {m}", async () =>
@@ -350,14 +467,30 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
                 failures.Add($"round {round}: completions returned {string.Join(",", completes)}");
             }
 
-            // The completion won exactly when the start found nothing to abandon.
-            if (done == 1 ? abandoned.Length != 0 : !abandoned.SequenceEqual([runKey]))
+            if (stale)
             {
-                failures.Add($"round {round}: {done} completions, abandoned {string.Join(",", abandoned)}");
-            }
+                // The start is accepted either way; the completion won exactly when the start
+                // found nothing to abandon.
+                if (startStatus != 0 || (done == 1 ? abandoned.Length != 0 : !abandoned.SequenceEqual([runKey])))
+                {
+                    failures.Add($"round {round} (stale): start {startStatus}, {done} completions, abandoned {string.Join(",", abandoned)}");
+                }
 
-            completedRounds += done;
-            abandonedRounds += 1 - done;
+                completedFirst += done;
+                abandonedFirst += 1 - done;
+            }
+            else
+            {
+                // A live run is never abandoned: it completes, and the start is accepted (it came
+                // after the completion) or refused (it came before).
+                if (done != 1 || startStatus is not (0 or 7) || abandoned.Length != 0)
+                {
+                    failures.Add($"round {round} (live): start {startStatus}, {done} completions, abandoned {string.Join(",", abandoned)}");
+                }
+
+                startedAfter += startStatus == 0 ? 1 : 0;
+                refusedBefore += startStatus == 7 ? 1 : 0;
+            }
 
             var counts = await Kit.Dataset.RowsAsAdminAsync(
                 """
@@ -370,19 +503,274 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
                 DatasetTestKit.Int("@ProjectId", projectId),
                 DatasetTestKit.BigInt("@RunId", runId));
             var c = counts[0].Select(v => (int)v!).ToArray();
-            if (c[0] != 1 || c[1] > 1 || c[2] > 3 || c[3] != 1 || c[4] != done)
+            var expectedRunning = startStatus == 0 ? 1 : 0;
+            if (c[0] != 1 || c[1] > 1 || c[2] > 3 || c[3] != expectedRunning || c[4] != done)
             {
-                failures.Add($"round {round}: champions {c[0]}, challengers {c[1]}, archived {c[2]}, running {c[3]}, models of the run {c[4]}");
+                failures.Add($"round {round}: champions {c[0]}, challengers {c[1]}, archived {c[2]}, running {c[3]} (expected {expectedRunning}), models of the run {c[4]}");
             }
 
-            // The run started in this round is closed before the next one starts its own.
-            var next = await Kit.Dataset.ScalarAsAdminAsync<long>("SELECT TrainingRunId FROM dbo.TrainingRuns WHERE ModelKey = @Key;", DatasetTestKit.UniqueIdentifier("@Key", startKey));
-            Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, next, TrainingRunDbState.Cancelled, null, 1, None));
+            // The run started in this round, if one was, is closed before the next one starts its own.
+            if (startStatus == 0)
+            {
+                var next = await Kit.Dataset.ScalarAsAdminAsync<long>("SELECT TrainingRunId FROM dbo.TrainingRuns WHERE ModelKey = @Key;", DatasetTestKit.UniqueIdentifier("@Key", startKey));
+                Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, next, TrainingRunDbState.Cancelled, null, 1, None));
+            }
         }
 
-        output.WriteLine($"completed first in {completedRounds} rounds, abandoned first in {abandonedRounds}");
+        output.WriteLine($"live lease: start accepted after the completion in {startedAfter} rounds, refused before it in {refusedBefore}");
+        output.WriteLine($"stale lease: completed first in {completedFirst} rounds, abandoned first in {abandonedFirst}");
         Report(failures);
         Assert.Empty(failures);
+    }
+
+    /// <summary>
+    /// Heartbeats hammer a run while starts, the run's completion or finish and list calls work
+    /// on the same project. The heartbeat takes no project lock: it must never be part of a
+    /// deadlock (no heartbeat, start or close may fail, and no list read through the repository),
+    /// and what it answers must agree with what happened to the run. Once a heartbeat was refused, no later one of the same caller is accepted; a run
+    /// that some heartbeat renewed is not abandoned (it is closed by its owner); a run that a
+    /// start abandoned was never renewed in that round. In odd rounds the lease is stale when
+    /// the race begins, so the heartbeats and the starts race for the run itself; a heartbeat is
+    /// much cheaper than a start and would win every time, so in half of those rounds the
+    /// heartbeats begin a moment later and it is the run's own close that races the starts (or,
+    /// in half of these, the close is late too: the owner was gone and comes back to a run that
+    /// a start has abandoned).
+    /// </summary>
+    [SqlFact]
+    public async Task Heartbeats_do_not_deadlock_with_starts_closes_and_lists_and_agree_with_what_happened_to_the_run()
+    {
+        const int rounds = 32;
+        const int hammers = 4;
+        const int beatsPerHammer = 20;
+        const int listsPerLister = 10;
+        const int headStartMs = 150;
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var projectId = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await Kit.StampAsync(token, projectId);
+        await Kit.TrainAsync(token, projectId);
+        var failures = new ConcurrentBag<string>();
+        int keptWhenStale = 0, abandonedWhenStale = 0, abandonedBeforeAnyBeat = 0;
+
+        for (var round = 0; round < rounds; round++)
+        {
+            var roundNumber = round;
+            var stale = round % 2 == 1;
+            var completes = round % 4 < 2;
+            var startsGetAHeadStart = stale && round % 8 >= 4;
+            var ownerIsLateToo = startsGetAHeadStart && round % 16 >= 8;
+
+            // Closes whatever the round before left running, and starts this round's run.
+            var lease = TrainingTestKit.NewLease();
+            var runId = (await Kit.SupersedeAsync(token, projectId, lease)).TrainingRunId!.Value;
+            var runKey = (Guid)(await Kit.RunAsAdminAsync(runId))["ModelKey"]!;
+            if (stale)
+            {
+                await Kit.AgeLeaseAsync(runId);
+            }
+
+            var beats = new ConcurrentBag<byte[]>();
+            var strangers = new ConcurrentBag<byte>();
+            var starts = new ConcurrentBag<(byte Status, Guid[] Abandoned)>();
+            var closes = new ConcurrentBag<byte>();
+            var lists = new ConcurrentBag<byte>();
+            var racers = new List<(string, Func<Task>)>();
+            racers.AddRange(Enumerable.Range(0, hammers).Select<int, (string, Func<Task>)>(h => ($"heartbeat {h}", async () =>
+            {
+                if (startsGetAHeadStart)
+                {
+                    await Task.Delay(headStartMs);
+                }
+
+                var sequence = new byte[beatsPerHammer];
+                for (var i = 0; i < sequence.Length; i++)
+                {
+                    sequence[i] = await Kit.Dataset.StatusAsync(Heartbeat, TrainingTestKit.HeartbeatArgs(runId, lease));
+                }
+
+                beats.Add(sequence);
+            })));
+            racers.Add(("heartbeat with a wrong token", async () =>
+            {
+                for (var i = 0; i < beatsPerHammer; i++)
+                {
+                    strangers.Add(await Kit.Dataset.StatusAsync(Heartbeat, TrainingTestKit.HeartbeatArgs(runId, TrainingTestKit.NewLease())));
+                }
+            }));
+            racers.AddRange(Enumerable.Range(0, 2).Select<int, (string, Func<Task>)>(s => ($"start {s}", async () =>
+            {
+                var sets = await Db.CallAsAppAllAsync(Start, new StartArgs(token, projectId, stamp).ToParameters());
+                starts.Add(((byte)sets[0][0]["Status"]!, sets.Count > 1 ? sets[1].Select(r => (Guid)r["ModelKey"]!).ToArray() : []));
+            })));
+            racers.Add((completes ? "complete" : "finish", async () =>
+            {
+                if (ownerIsLateToo)
+                {
+                    await Task.Delay(headStartMs);
+                }
+
+                closes.Add(completes
+                    ? await Kit.Dataset.StatusAsync(Complete, new CompleteArgs(token, runId).ToParameters())
+                    : await Kit.Dataset.StatusAsync(Finish, TrainingTestKit.WellFormedParameters(Finish, token, runId: runId)));
+            }));
+            // The lists go through the repository, as the application's do: it reads every row
+            // (a call that reads only the status row never sees an error raised while the rows
+            // are read) and it retries a deadlock victim once. That retry is needed, and not
+            // because of the heartbeat: usp_TrainingRuns_List holds the lock of the run row it is
+            // at while it looks up the run's model, and a completion that has just inserted that
+            // model wants the run row. The reader is the victim, as 005 left it.
+            racers.AddRange(Enumerable.Range(0, 2).Select<int, (string, Func<Task>)>(l => ($"list {l}", async () =>
+            {
+                for (var i = 0; i < listsPerLister; i++)
+                {
+                    try
+                    {
+                        var listed = await Repo.ListTrainingRunsAsync(token, projectId, None);
+                        var row = listed.Runs.SingleOrDefault(r => r.TrainingRunId == runId);
+
+                        // The run of this round is listed, and while it runs on a fresh lease it is live.
+                        var wrong = listed.Status != DatasetDbStatus.Done || row is null
+                            || (!stale && row.State == TrainingRunDbState.Running && !row.IsLive);
+                        lists.Add(wrong ? byte.MaxValue : (byte)0);
+                    }
+                    catch (DataAccessException)
+                    {
+                        failures.Add($"round {roundNumber}, list {l}: the repository could not read the list");
+                    }
+                }
+            })));
+            await RaceAsync(failures, roundNumber, racers.ToArray());
+
+            // A heartbeat renews (0) or finds no running run with its lease (5); after the first 5
+            // of a caller, never 0 again. A wrong token is always 5. A list always answers, with
+            // this round's run in it.
+            var renewed = beats.Any(sequence => sequence.Contains((byte)0));
+            if (beats.Count != hammers
+                || beats.Any(sequence => sequence.Any(status => status is not (0 or 5)) || sequence.SkipWhile(status => status == 0).Any(status => status == 0))
+                || strangers.Count != beatsPerHammer || strangers.Any(status => status != 5)
+                || lists.Count != 2 * listsPerLister || lists.Any(status => status != 0))
+            {
+                failures.Add($"round {round}: heartbeats {string.Join(" ", beats.Select(s => string.Concat(s)))}, wrong token {string.Concat(strangers)}, lists {string.Concat(lists)}");
+            }
+
+            // One training at a time: at most one start is accepted, the others are 7. Only the
+            // run of this round can be abandoned, only when its lease was stale, and only once.
+            var abandoned = starts.SelectMany(s => s.Abandoned).ToList();
+            var wasAbandoned = abandoned.Count == 1;
+            var closed = closes.SingleOrDefault(byte.MaxValue);
+            if (starts.Count != 2 || starts.Any(s => s.Status is not (0 or 7)) || starts.Count(s => s.Status == 0) > 1
+                || abandoned.Count > 1 || abandoned.Any(key => key != runKey) || (wasAbandoned && !stale))
+            {
+                failures.Add($"round {round}: starts {string.Join(",", starts.Select(s => s.Status))}, abandoned {string.Join(",", abandoned)}");
+            }
+
+            // The run ended in exactly one way: closed by its owner (0) or abandoned by a start
+            // (then its close is refused, 5). A run that was renewed is not the abandoned one.
+            if (closed is not (0 or 5) || (closed == 0) == wasAbandoned || (wasAbandoned && renewed))
+            {
+                failures.Add($"round {round} ({(stale ? "stale" : "live")}): close {closed}, abandoned {wasAbandoned}, renewed {renewed}");
+            }
+
+            var state = await Kit.RunStateAsync(runId);
+            var expectedState = wasAbandoned ? "abandoned" : completes ? "succeeded" : "failed";
+            var runningNow = await Kit.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.TrainingRuns WHERE ProjectId = @ProjectId AND State = 'running';", DatasetTestKit.Int("@ProjectId", projectId));
+            if (state != expectedState || runningNow != starts.Count(s => s.Status == 0))
+            {
+                failures.Add($"round {round}: the run is {state}, expected {expectedState}; {runningNow} running");
+            }
+
+            if (stale)
+            {
+                keptWhenStale += wasAbandoned ? 0 : 1;
+                abandonedWhenStale += wasAbandoned ? 1 : 0;
+                abandonedBeforeAnyBeat += wasAbandoned && startsGetAHeadStart ? 1 : 0;
+            }
+        }
+
+        output.WriteLine($"stale lease: renewed or closed by its owner first in {keptWhenStale} rounds, abandoned by a start first in {abandonedWhenStale} ({abandonedBeforeAnyBeat} of them in rounds where the starts had a head start)");
+        Report(failures);
+        Assert.Empty(failures);
+
+        // Both ways a stale run can end were seen, or the checks above proved only one of them.
+        Assert.True(keptWhenStale > 0, "no stale run was renewed or closed by its owner before a start");
+        Assert.True(abandonedWhenStale > 0, "no stale run was abandoned by a start");
+    }
+
+    /// <summary>
+    /// One heartbeat and one start race for a run whose lease is stale, many times. Exactly one
+    /// of them wins: the heartbeat renews the run and the start is refused (7), or the start
+    /// abandons the run and the heartbeat is refused (5). A heartbeat that was answered 0 and a
+    /// start that abandoned the run all the same would mean the start decided on a lease it had
+    /// read before the renewal: it reads the run under an update lock so that it cannot. The
+    /// heartbeat is sent a moment after the start, and that moment follows the outcome of the
+    /// round before, so the two keep meeting where the outcome turns.
+    /// </summary>
+    [SqlFact]
+    public async Task A_heartbeat_and_a_start_that_race_for_a_stale_run_never_both_win()
+    {
+        const int rounds = 400;
+        const long stepTicks = TimeSpan.TicksPerMillisecond / 20;
+        const long maxLeadTicks = 20 * TimeSpan.TicksPerMillisecond;
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var projectId = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await Kit.StampAsync(token, projectId);
+        var failures = new ConcurrentBag<string>();
+        int renewed = 0, abandoned = 0;
+        long leadTicks = 0;
+
+        for (var round = 0; round < rounds; round++)
+        {
+            var lease = TrainingTestKit.NewLease();
+            var runId = (await Kit.SupersedeAsync(token, projectId, lease)).TrainingRunId!.Value;
+            var runKey = (Guid)(await Kit.RunAsAdminAsync(runId))["ModelKey"]!;
+            await Kit.AgeLeaseAsync(runId);
+
+            var lead = TimeSpan.FromTicks(Math.Max(0, leadTicks + Random.Shared.NextInt64(-2 * stepTicks, (2 * stepTicks) + 1)));
+            var beat = byte.MaxValue;
+            var startStatus = byte.MaxValue;
+            Guid[] abandonedKeys = [];
+            await RaceAsync(failures, round,
+            [
+                ("heartbeat", async () =>
+                {
+                    // Busy waiting: a timer is far too coarse for a lead of a fraction of a millisecond.
+                    var waited = System.Diagnostics.Stopwatch.StartNew();
+                    while (waited.Elapsed < lead)
+                    {
+                        Thread.SpinWait(20);
+                    }
+
+                    beat = await Kit.Dataset.StatusAsync(Heartbeat, TrainingTestKit.HeartbeatArgs(runId, lease));
+                }),
+                ("start", async () =>
+                {
+                    var sets = await Db.CallAsAppAllAsync(Start, new StartArgs(token, projectId, stamp).ToParameters());
+                    startStatus = (byte)sets[0][0]["Status"]!;
+                    abandonedKeys = sets.Count > 1 ? sets[1].Select(r => (Guid)r["ModelKey"]!).ToArray() : [];
+                }),
+            ]);
+
+            var state = await Kit.RunStateAsync(runId);
+            var heartbeatWon = beat == 0 && startStatus == 7 && abandonedKeys.Length == 0 && state == "running";
+            var startWon = beat == 5 && startStatus == 0 && abandonedKeys is [var key] && key == runKey && state == "abandoned";
+            if (!heartbeatWon && !startWon)
+            {
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"round {round}: heartbeat {beat}, start {startStatus}, abandoned {abandonedKeys.Length}, the run is {state}"));
+            }
+
+            renewed += heartbeatWon ? 1 : 0;
+            abandoned += startWon ? 1 : 0;
+
+            // The heartbeat won: send the next one later. The start won: send it earlier.
+            leadTicks = Math.Clamp(leadTicks + (beat == 0 ? stepTicks : -stepTicks), 0, maxLeadTicks);
+        }
+
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"the heartbeat won {renewed} rounds, the start {abandoned}; the last lead was {leadTicks / (double)TimeSpan.TicksPerMillisecond:F2} ms"));
+        Report(failures);
+        Assert.Empty(failures);
+
+        // Both outcomes were seen, or the two never met.
+        Assert.True(renewed > 0, "the heartbeat never won");
+        Assert.True(abandoned > 0, "the start never won");
     }
 
     /// <summary>Two projects start with one ModelKey at once: one run is created, the other start gets 2, never an error.</summary>
@@ -399,6 +787,10 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
 
         for (var round = 0; round < rounds; round++)
         {
+            // The run a project still has from the round before must not decide this one (7).
+            await Kit.AgeRunningLeaseAsync(first);
+            await Kit.AgeRunningLeaseAsync(second);
+
             var key = Guid.NewGuid();
             var statuses = new ConcurrentBag<byte>();
             await RaceAsync(failures, round, Enumerable.Range(0, 2).Select<int, (string, Func<Task>)>(i => ($"project {i}", async () =>
@@ -421,20 +813,22 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     }
 
     /// <summary>
-    /// Two projects at once: starts in one while runs of the other are completed, with a third
-    /// project changing its champion. The procedures of one project must not wait in a circle on
+    /// Several projects at once: starts in two of them while a run of a third is completed and a
+    /// fourth changes its champion. The procedures of one project must not wait in a circle on
     /// rows of another (a start once scanned every project's runs and locked a key range of
     /// dbo.Models that another project's completion needed): no call may be a deadlock victim.
+    /// Each starting project gets two starts over a run with a stale lease: one closes that run
+    /// and inserts its own, the other is told the project is in use.
     /// </summary>
     [SqlFact]
     public async Task Starts_completions_and_champion_changes_of_different_projects_do_not_deadlock()
     {
         const int rounds = 40;
         var token = await Kit.Dataset.AdminTokenAsync();
-        var starting = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var starting = new[] { (await Kit.OpenProjectAsync(token)).ProjectId, (await Kit.OpenProjectAsync(token)).ProjectId };
         var completing = (await Kit.OpenProjectAsync(token)).ProjectId;
         var switching = (await Kit.OpenProjectAsync(token)).ProjectId;
-        var startingStamp = await Kit.StampAsync(token, starting);
+        var startingStamps = new[] { await Kit.StampAsync(token, starting[0]), await Kit.StampAsync(token, starting[1]) };
         await Kit.TrainAsync(token, switching);
         await Kit.TrainAsync(token, switching);
         var failures = new ConcurrentBag<string>();
@@ -442,6 +836,11 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         for (var round = 0; round < rounds; round++)
         {
             var roundNumber = round;
+            foreach (var project in starting)
+            {
+                await Kit.AgeRunningLeaseAsync(project);
+            }
+
             var runId = (await Kit.StartAsync(token, completing)).TrainingRunId!.Value;
             var challenger = (await Repo.ListModelsAsync(token, switching, None)).Models.Single(m => m.State == ModelDbState.Challenger).ModelId;
             var statuses = new ConcurrentBag<(string Call, byte Status)>();
@@ -451,11 +850,15 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
                 ("champion", async () => statuses.Add(("champion", await Kit.Dataset.StatusAsync(
                     SetChampion, DatasetTestKit.Token(token), DatasetTestKit.BigInt("@ModelId", challenger))))),
             };
-            racers.AddRange(Enumerable.Range(0, 3).Select<int, (string, Func<Task>)>(i => ($"start {i}", async () =>
-                statuses.Add(("start", await Kit.Dataset.StatusAsync(Start, new StartArgs(token, starting, startingStamp) { ModelKey = Guid.NewGuid() }.ToParameters()))))));
+            racers.AddRange(Enumerable.Range(0, 4).Select<int, (string, Func<Task>)>(i => ($"start {i}", async () =>
+                statuses.Add(($"start {i % 2}", await Kit.Dataset.StatusAsync(Start, new StartArgs(token, starting[i % 2], startingStamps[i % 2]).ToParameters()))))));
             await RaceAsync(failures, roundNumber, racers.ToArray());
 
-            if (statuses.Count != racers.Count || statuses.Any(s => s.Status != 0))
+            // The completion and the champion change go through; in each starting project one
+            // start is accepted and the other one refused because of it.
+            if (statuses.Count != racers.Count
+                || statuses.Any(s => !s.Call.StartsWith("start", StringComparison.Ordinal) && s.Status != 0)
+                || Enumerable.Range(0, 2).Any(p => statuses.Where(s => s.Call == $"start {p}").Select(s => s.Status).Order().ToArray() is not [0, 7]))
             {
                 failures.Add($"round {round}: {string.Join(", ", statuses.Select(s => $"{s.Call} {s.Status}"))}");
             }
@@ -469,10 +872,11 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     }
 
     /// <summary>
-    /// Two projects that already keep the full 50 runs start at once, so every start also deletes
-    /// its project's oldest run. A start once held a key range of the ModelKey index, which runs
-    /// into rows of other projects: two such starts could each wait for a row the other was
-    /// about to delete. No call may be a deadlock victim.
+    /// Two projects that already keep the full 50 runs start at once, so every accepted start
+    /// also deletes its project's oldest run. A start once held a key range of the ModelKey
+    /// index, which runs into rows of other projects: two such starts could each wait for a row
+    /// the other was about to delete. No call may be a deadlock victim. Each project gets two
+    /// starts over a run with a stale lease: one is accepted, the other finds the project in use.
     /// </summary>
     [SqlFact]
     public async Task Starts_of_two_projects_that_prune_old_runs_do_not_deadlock()
@@ -486,18 +890,21 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         // Interleaved, so that neighbours in the key index belong to different projects.
         for (var i = 0; i < kept + 2; i++)
         {
-            await Kit.StartAsync(token, projects[0]);
-            await Kit.StartAsync(token, projects[1]);
+            await Kit.SupersedeAsync(token, projects[0]);
+            await Kit.SupersedeAsync(token, projects[1]);
         }
 
         var failures = new ConcurrentBag<string>();
         for (var round = 0; round < rounds; round++)
         {
-            var statuses = new ConcurrentBag<byte>();
-            await RaceAsync(failures, round, Enumerable.Range(0, 4).Select<int, (string, Func<Task>)>(i => ($"project {i % 2}", async () =>
-                statuses.Add(await Kit.Dataset.StatusAsync(Start, new StartArgs(token, projects[i % 2], stamps[i % 2]) { ModelKey = Guid.NewGuid() }.ToParameters())))).ToArray());
+            await Kit.AgeRunningLeaseAsync(projects[0]);
+            await Kit.AgeRunningLeaseAsync(projects[1]);
 
-            if (statuses.Count != 4 || statuses.Any(status => status != 0))
+            var statuses = new ConcurrentBag<(int Project, byte Status)>();
+            await RaceAsync(failures, round, Enumerable.Range(0, 4).Select<int, (string, Func<Task>)>(i => ($"project {i % 2}", async () =>
+                statuses.Add((i % 2, await Kit.Dataset.StatusAsync(Start, new StartArgs(token, projects[i % 2], stamps[i % 2]).ToParameters()))))).ToArray());
+
+            if (statuses.Count != 4 || Enumerable.Range(0, 2).Any(p => statuses.Where(s => s.Project == p).Select(s => s.Status).Order().ToArray() is not [0, 7]))
             {
                 failures.Add($"round {round}: statuses {string.Join(",", statuses)}");
             }
@@ -521,7 +928,9 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     /// Every run that was accepted must describe a state that existed when it was committed and
     /// that its evaluation described: the run's stamp is its evaluation's stamp and the stamp of
     /// the dataset with exactly the images it counted (rebuilt afterwards by removing the added
-    /// images one by one, newest first). No call may fail (deadlock or otherwise).
+    /// images one by one, newest first). No call may fail (deadlock or otherwise). A starter
+    /// closes its run as soon as it has one (one training per project at a time), so most starts
+    /// are decided by the gate; one that meets another starter's run for that moment gets 7.
     /// </summary>
     [SqlFact]
     public async Task Concurrent_starts_and_dataset_changes_never_start_a_run_on_an_unevaluated_state()
@@ -564,14 +973,24 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         {
             for (var m = 0; m < startsPerStarter; m++)
             {
-                statuses.Add(await Kit.Dataset.StatusAsync(Start, new StartArgs(token, projectId, await StampDirectAsync()).ToParameters()));
+                var started = await Db.CallAsAppAsync(Start, new StartArgs(token, projectId, await StampDirectAsync()).ToParameters());
+                var status = (byte)started!["Status"]!;
+                statuses.Add(status);
+                if (status == 0)
+                {
+                    var finished = await Kit.Dataset.StatusAsync(Finish, TrainingTestKit.WellFormedParameters(Finish, token, runId: (long)started["TrainingRunId"]!));
+                    if (finished != 0)
+                    {
+                        failures.Add($"finish {finished}");
+                    }
+                }
             }
 
             Interlocked.Decrement(ref startersLeft);
         })));
         await RaceAsync(failures, 0, racers.ToArray());
 
-        if (statuses.Any(s => s is not (0 or 5)))
+        if (statuses.Any(s => s is not (0 or 5 or 7)))
         {
             failures.Add($"statuses {string.Join(",", statuses)}");
         }
@@ -618,7 +1037,7 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
             }
         }
 
-        output.WriteLine($"started {statuses.Count(s => s == 0)}, refused {statuses.Count(s => s == 5)}");
+        output.WriteLine($"started {statuses.Count(s => s == 0)}, gate closed {statuses.Count(s => s == 5)}, in use {statuses.Count(s => s == 7)}");
         Report(failures);
         Assert.Empty(failures);
 
@@ -630,7 +1049,7 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     // ----- Secrets never reach plans -----
 
     [SqlFact]
-    public async Task Session_tokens_used_by_the_training_procedures_never_reach_query_store_or_cached_plans()
+    public async Task Session_and_lease_tokens_used_by_the_training_procedures_never_reach_query_store_or_cached_plans()
     {
         await using var database = await SqlTestDatabase.CreateAsync(workFactor: 10);
         await database.EnableQueryStoreAsync();
@@ -649,8 +1068,8 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         // Every procedure, with the success path and the refused paths.
         var projectId = (await kit.OpenProjectAsync(admin)).ProjectId;
         var stamp = await kit.StampAsync(admin, projectId);
-        Assert.Equal(DatasetDbStatus.Conflict, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, RandomNumberGenerator.GetBytes(32)), new byte[32], None)).Status);
-        Assert.Equal(DatasetDbStatus.InvalidInput, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp) with { Seed = -1 }, new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.Conflict, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, RandomNumberGenerator.GetBytes(32)), TrainingTestKit.NewLease(), None)).Status);
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp) with { Seed = -1 }, TrainingTestKit.NewLease(), None)).Status);
         var (_, champion) = await kit.TrainAsync(admin, projectId);
         var (_, challenger) = await kit.TrainAsync(admin, projectId);
         var failed = await kit.StartAsync(admin, projectId);
@@ -662,9 +1081,22 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.Equal(DatasetDbStatus.Done, (await repo.GetModelAsync(admin, champion.ModelId!.Value, None)).Status);
         Assert.Equal(DatasetDbStatus.Done, (await repo.SetChampionAsync(admin, challenger.ModelId!.Value, None)).Status);
         Assert.Equal(DatasetDbStatus.Done, (await repo.SetChampionAsync(admin, challenger.ModelId!.Value, None)).Status);
-        var running = await kit.StartAsync(admin, projectId);
+
+        // The lease token is a secret too: a start that stores its hash, a start refused because
+        // of it, and heartbeats that renew, are refused and are malformed.
+        var lease = TrainingTestKit.NewLease();
+        var refusedLease = TrainingTestKit.NewLease();
+        var wrongLease = TrainingTestKit.NewLease();
+        var running = await kit.StartAsync(admin, projectId, lease);
+        Assert.Equal(DatasetDbStatus.InUse, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp), refusedLease, None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, await repo.HeartbeatTrainingRunAsync(running.TrainingRunId!.Value, lease, None));
+        Assert.Equal(DatasetDbStatus.Done, await repo.HeartbeatTrainingRunAsync(running.TrainingRunId!.Value, lease, None));
+        Assert.Equal(DatasetDbStatus.Conflict, await repo.HeartbeatTrainingRunAsync(running.TrainingRunId!.Value, wrongLease, None));
+        Assert.Equal(DatasetDbStatus.Conflict, await repo.HeartbeatTrainingRunAsync(long.MaxValue, lease, None));
+        Assert.Equal((byte)2, await kit.Dataset.StatusAsync(TrainingTestKit.Heartbeat, TrainingTestKit.HeartbeatArgs(null, lease)));
+        Assert.Equal(DatasetDbStatus.Done, (await repo.ListTrainingRunsAsync(admin, projectId, None)).Status);
         Assert.Equal(DatasetDbStatus.Done, await kit.Dataset.Repository.SetProjectArchivedAsync(admin, projectId, true, None));
-        Assert.Equal(DatasetDbStatus.Archived, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp), new byte[32], None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp), TrainingTestKit.NewLease(), None)).Status);
         Assert.Equal(DatasetDbStatus.Archived, await repo.FinishTrainingRunAsync(admin, running.TrainingRunId!.Value, TrainingRunDbState.Cancelled, null, 1, None));
         Assert.Equal(DatasetDbStatus.Archived, (await repo.CompleteTrainingRunAsync(admin, TrainingTestKit.Completed(running.TrainingRunId!.Value, running.Counts!), None)).Status);
         Assert.Equal(DatasetDbStatus.Archived, (await repo.SetChampionAsync(admin, champion.ModelId!.Value, None)).Status);
@@ -683,9 +1115,19 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning TrainingRuns.");
         Assert.True(table.CachedPlans > 0, "The plan cache has no plan mentioning TrainingRuns.");
         Assert.True(procedureText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Start.");
+        var heartbeatText = await database.SearchPlansAsync("usp_TrainingRuns_Heartbeat");
+        var leaseColumn = await database.SearchPlansAsync("LeaseHash");
+        output.WriteLine($"sanity (lease): {heartbeatText} / {leaseColumn}");
+        Assert.True(heartbeatText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Heartbeat.");
+        Assert.True(leaseColumn.QueryStorePlans > 0, "Query Store has no plan mentioning LeaseHash.");
+        Assert.True(leaseColumn.CachedPlans > 0, "The plan cache has no plan mentioning LeaseHash.");
 
         var leaks = new List<string>();
-        foreach (var (kind, token) in new[] { ("admin token", admin), ("operator token", op) })
+        foreach (var (kind, token) in new[]
+        {
+            ("admin token", admin), ("operator token", op),
+            ("lease token", lease), ("lease token of a refused start", refusedLease), ("wrong lease token", wrongLease),
+        })
         {
             var found = await database.SearchPlansAsync(Convert.ToHexString(token));
             if (found.Total > 0)

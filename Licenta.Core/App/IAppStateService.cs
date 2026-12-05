@@ -26,5 +26,5 @@ public interface IAppStateService
 public static class SchemaInfo
 {
     /// <summary>Highest migration in db/migrations that this build was written against.</summary>
-    public const int ExpectedVersion = 5;
+    public const int ExpectedVersion = 6;
 }
