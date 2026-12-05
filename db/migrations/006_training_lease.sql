@@ -31,15 +31,29 @@
       was started in (sessions expire; a training has no time limit), so the proof is the lease
       token: the caller must present the 32 bytes whose SHA-256 the start stored in the run's
       row. Why that is safe:
-        - a caller without the lease token changes nothing: the only statement is an UPDATE
-          whose WHERE clause requires the run's id, the state 'running' and the lease hash;
+        - a caller without the lease token changes nothing and learns nothing: every statement
+          that looks at the run requires the run's id, the state 'running' and the lease hash;
         - it updates one column (HeartbeatAt) of one existing row and inserts nothing, so no
           table can grow through it, and it writes no audit row;
         - the most it can do is keep its own run from being closed as abandoned. It cannot
           start, finish or complete a run, read anything, or touch another run;
-        - every refusal is the same status (5): an unknown id, a wrong token and a closed run
-          cannot be told apart, so it says nothing about which runs exist.
+        - every refusal is the same status (5): an unknown id, a wrong token, a closed run and
+          a starter who may no longer train (below) cannot be told apart, so it says nothing
+          about which runs exist or about any account.
       The token is 32 random bytes: it cannot be guessed, and the database never stores it.
+    - The lease is not a right of its own: it lasts only as long as the right of the account
+      that started the run (dbo.TrainingRuns.StartedByUserId). A heartbeat renews only while
+      that account is active and has the Admin role: the two conditions on the account that
+      every Admin procedure applies through the session (IsActive = 1 in
+      internal.tvf_ValidSession, Role = 'Admin' in internal.usp_Session_RequireAdmin and in
+      the checks under the locks), without the conditions on the session. So a training
+      outlives its session (an expired, idle or revoked session does not stop renewals), but
+      not its starter's account: once the starter is deactivated (app.usp_Users_SetActive) or
+      is no longer an Admin, the heartbeats are refused, the lease goes stale within the lease
+      time, and the next start of another administrator closes the run as abandoned. Without
+      this, the application of a deactivated account could hold a project for ever. The
+      account is read just before the renewal, not under one lock with it: a renewal that
+      slips through while the account is being deactivated extends the lease by one interval.
     - Every other procedure still requires a valid session with the Admin role
       (internal.usp_Session_RequireAdmin); write procedures check it again inside their
       transaction and under their locks.
@@ -64,12 +78,14 @@
     the start commits and then sees the outcome: still running (the start was refused, the lease
     is renewed) or abandoned (status 5).
     usp_TrainingRuns_Heartbeat does not take the project lock, and cannot close a circle of
-    waiting transactions: it is a single statement in its own transaction that locks a single
-    row of dbo.TrainingRuns, found through the primary key, and waits for nothing after it has
-    that lock. A transaction that holds only the lock everybody may be waiting for, and wants no
-    other, is never part of a deadlock. This relies on HeartbeatAt being in no non-clustered
-    index (an update of an indexed column would also lock index rows, which the procedures of
-    005 take in the other order: index row first, then the table row). It must stay that way.
+    waiting transactions: it runs three statements, each in its own transaction, and each
+    locks a single row found through a primary key (the run's row, to read who started it;
+    that account's row in dbo.Users; the run's row again, to renew). No statement waits for a
+    lock while it holds another one, and nothing is held from one statement to the next. A
+    transaction that holds only the lock everybody may be waiting for, and wants no other, is
+    never part of a deadlock. This relies on HeartbeatAt being in no non-clustered index (an
+    update of an indexed column would also lock index rows, which the procedures of 005 take
+    in the other order: index row first, then the table row). It must stay that way.
 
     Two things about the locks of 005 that the tests of this migration brought out:
     - The retention delete of usp_TrainingRuns_Start carried a bare FORCESEEK, which a seek on
@@ -78,11 +94,17 @@
       (about one test run in six). The hint now names IX_TrainingRuns_Project, so a start
       reads only rows of its own project. What is left is the rare case the header of 005
       describes (each start holding the key range next to the row the other one deletes).
-    - Not changed here: usp_TrainingRuns_List reads without a transaction, but under READ
-      COMMITTED it still holds the lock of the run row it is at while it looks up that run's
-      model. A completion that has inserted the model and now wants the run row closes the
-      circle; the reader is chosen as the victim (error 1205) and the repository retries it
-      once. The header of 005 says a list cannot be part of a deadlock: it can, as the victim.
+    - usp_TrainingRuns_List read the runs and their models in one statement. It runs without a
+      transaction, but under READ COMMITTED such a statement still holds the lock of the run
+      row it is at while it looks up that run's model. A completion that had inserted the
+      model and then wanted the run row closed the circle, and the reader was the victim
+      (error 1205; the header of 005 says a list cannot be part of a deadlock). The list now
+      reads in two statements: the runs into a table variable, then the models of those runs.
+      The statement that reads dbo.Models holds no lock on any row of dbo.TrainingRuns, so it
+      waits holding nothing and cannot be in that circle. The two statements see two moments,
+      so a model is attached only to a run the first statement saw as succeeded: a run that
+      is completed between the two is listed as it was read, running and without a model.
+      usp_TrainingRuns_Complete is not changed.
 */
 
 IF OBJECT_ID(N'dbo.SchemaVersion', N'U') IS NULL
@@ -329,7 +351,8 @@ GO
 -- Renews the lease of a running run. NO session token, by design: see the header for why the
 -- lease token is the proof and why that is safe.
 -- Status: 0 renewed; 2 a NULL parameter; 5 there is no running run with this id and this lease
--- (an unknown id, a wrong token, a run that was closed or abandoned: not told apart).
+-- that may still be renewed (an unknown id, a wrong token, a run that was closed or abandoned,
+-- a run whose starter is no longer an active Admin: not told apart).
 CREATE PROCEDURE app.usp_TrainingRuns_Heartbeat
     @TrainingRunId bigint,
     @LeaseToken    binary(32)
@@ -356,23 +379,47 @@ BEGIN
         RETURN;
     END;
 
-    -- One statement, its own transaction, no project lock (header, "Lock order"): it locks the
-    -- one row it finds through the primary key and waits for nothing else, so it cannot be part
-    -- of a deadlock. The hint keeps that true whatever the statistics say: the row is always
-    -- reached through PK_TrainingRuns, never through an index that other projects' rows are in.
-    -- A row that is not running, or has another lease (NULL included), is not changed.
-    UPDATE r
-    SET HeartbeatAt = @Now
+    -- Three statements, no transaction around them, no project lock (header, "Lock order").
+    -- Each one locks the one row it finds through a primary key and waits for nothing else
+    -- while it holds that lock, so the procedure cannot be part of a deadlock. The hints keep
+    -- that true whatever the statistics say: a row is always reached through its primary key,
+    -- never through an index that other projects' rows are in.
+
+    -- 1. The account that started the run this lease belongs to. A caller without the lease
+    --    token of a running run gets no further than this.
+    DECLARE @StarterId int = NULL;
+    SELECT @StarterId = r.StartedByUserId
     FROM dbo.TrainingRuns AS r WITH (FORCESEEK (PK_TrainingRuns (TrainingRunId)))
     WHERE r.TrainingRunId = @RunId AND r.State = 'running' AND r.LeaseHash = @LeaseHash;
 
-    DECLARE @Renewed int = @@ROWCOUNT;
+    -- 2. May that account still train: is it active, and is it an Admin? The same two
+    --    conditions on the account as internal.tvf_ValidSession (IsActive = 1) and the Admin
+    --    check of every write procedure (Role = 'Admin'), without the ones on the session: a
+    --    training outlives its session, not the right of the account that started it.
+    DECLARE @StarterMayTrain bit = 0;
+    SELECT @StarterMayTrain = 1
+    FROM dbo.Users AS u WITH (FORCESEEK (PK_Users (UserId)))
+    WHERE u.UserId = @StarterId AND u.IsActive = 1 AND u.Role = 'Admin';
+
+    -- 3. The renewal. The run is checked again under the lock of this statement: a row that is
+    --    no longer running, or has another lease (NULL included), is not changed. (Who started
+    --    a run never changes.)
+    DECLARE @Renewed int = 0;
+    IF @StarterMayTrain = 1
+    BEGIN
+        UPDATE r
+        SET HeartbeatAt = @Now
+        FROM dbo.TrainingRuns AS r WITH (FORCESEEK (PK_TrainingRuns (TrainingRunId)))
+        WHERE r.TrainingRunId = @RunId AND r.State = 'running' AND r.LeaseHash = @LeaseHash;
+
+        SET @Renewed = @@ROWCOUNT;
+    END;
 
     SELECT CAST(CASE WHEN @Renewed = 1 THEN 0 ELSE 5 END AS tinyint) AS Status;
 END;
 GO
 
--- Body of 005, plus IsLive after the existing columns.
+-- As in 005, plus IsLive after the existing columns, and read in two statements (below).
 ALTER PROCEDURE app.usp_TrainingRuns_List
     @SessionToken binary(32),
     @ProjectId    int
@@ -418,21 +465,61 @@ BEGIN
         RETURN;
     END;
 
-    SELECT CAST(0 AS tinyint) AS Status;
+    -- Two statements (header, "Two things about the locks of 005"): the runs first, into a table
+    -- variable, and only then their models. A single statement holds the lock of the run row it
+    -- is at while it waits for that run's model row, which a completion has just inserted and
+    -- still holds while it wants the run row: a deadlock, with the reader as the victim.
+    -- The columns keep the types and collations of dbo.TrainingRuns and dbo.Users, so the rows
+    -- returned below look as they did when they came from the tables.
+    DECLARE @Runs TABLE (
+        TrainingRunId          bigint       NOT NULL PRIMARY KEY,
+        State                  varchar(9)   COLLATE Latin1_General_100_BIN2 NOT NULL,
+        StartedAt              datetime2(3) NOT NULL,
+        FinishedAt             datetime2(3) NULL,
+        StartedBy              nvarchar(50) COLLATE DATABASE_DEFAULT NOT NULL,
+        EvaluationVerdict      varchar(6)   COLLATE Latin1_General_100_BIN2 NOT NULL,
+        EvaluationWarningCount int          NOT NULL,
+        Seed                   int          NOT NULL,
+        MaxMissRatePermille    smallint     NOT NULL,
+        TrainOkCount           int          NOT NULL,
+        TrainDefectCount       int          NOT NULL,
+        TestOkCount            int          NOT NULL,
+        TestDefectCount        int          NOT NULL,
+        DurationMs             int          NULL,
+        ErrorCode              varchar(40)  COLLATE Latin1_General_100_BIN2 NULL,
+        IsLive                 bit          NOT NULL);
 
     -- IsLive: running, with a lease renewed within the lease time. What a start would decide at
-    -- this moment; a start decides again, under its locks. The lease hash is never returned.
+    -- this moment; a start decides again, under its locks. The lease hash is never read out.
+    INSERT INTO @Runs (TrainingRunId, State, StartedAt, FinishedAt, StartedBy,
+                       EvaluationVerdict, EvaluationWarningCount, Seed, MaxMissRatePermille,
+                       TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount,
+                       DurationMs, ErrorCode, IsLive)
     SELECT TOP (50)
-           r.TrainingRunId, r.State, r.StartedAt, r.FinishedAt, u.Username AS StartedBy,
+           r.TrainingRunId, r.State, r.StartedAt, r.FinishedAt, u.Username,
            r.EvaluationVerdict, r.EvaluationWarningCount, r.Seed, r.MaxMissRatePermille,
            r.TrainOkCount, r.TrainDefectCount, r.TestOkCount, r.TestDefectCount,
-           r.DurationMs, r.ErrorCode, m.ModelId, m.Version AS ModelVersion,
-           CAST(CASE WHEN r.State = 'running' AND r.HeartbeatAt > @LiveSince THEN 1 ELSE 0 END AS bit) AS IsLive
+           r.DurationMs, r.ErrorCode,
+           CAST(CASE WHEN r.State = 'running' AND r.HeartbeatAt > @LiveSince THEN 1 ELSE 0 END AS bit)
     FROM dbo.TrainingRuns AS r
     JOIN dbo.Users AS u ON u.UserId = r.StartedByUserId
-    LEFT JOIN dbo.Models AS m ON m.TrainingRunId = r.TrainingRunId
     WHERE r.ProjectId = @TargetId
     ORDER BY r.TrainingRunId DESC;
+
+    SELECT CAST(0 AS tinyint) AS Status;
+
+    -- The models of those runs. This statement holds no lock on dbo.TrainingRuns: where it waits
+    -- for a model row, it waits holding nothing. It runs at a later moment than the read above,
+    -- so a model is attached only to a run that was already succeeded then; a run completed in
+    -- between stays as it was read (running, no model) and gets its model in the next list. A
+    -- succeeded run whose model was pruned meanwhile has none, as it always could.
+    SELECT x.TrainingRunId, x.State, x.StartedAt, x.FinishedAt, x.StartedBy,
+           x.EvaluationVerdict, x.EvaluationWarningCount, x.Seed, x.MaxMissRatePermille,
+           x.TrainOkCount, x.TrainDefectCount, x.TestOkCount, x.TestDefectCount,
+           x.DurationMs, x.ErrorCode, m.ModelId, m.Version AS ModelVersion, x.IsLive
+    FROM @Runs AS x
+    LEFT JOIN dbo.Models AS m ON m.TrainingRunId = x.TrainingRunId AND x.State = 'succeeded'
+    ORDER BY x.TrainingRunId DESC;
 END;
 GO
 

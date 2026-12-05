@@ -260,6 +260,92 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     // ----- The heartbeat: no session, and still nothing to hold on to -----
 
     /// <summary>
+    /// The lease lasts only as long as the right of the account that started the run. A session
+    /// that expired does not stop the renewals (a training outlives its session), and what
+    /// happens to another administrator's account does not matter; but once the starter is
+    /// deactivated, or is no longer an Admin, every heartbeat is refused like any other (5) and
+    /// writes nothing, so the lease goes stale and another administrator's start closes the run.
+    /// Without this, the application of a deactivated account could hold a project for ever.
+    /// </summary>
+    [SqlFact]
+    public async Task Heartbeat_renews_only_while_the_account_that_started_the_run_is_an_active_admin()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (starterName, starterId) = await CreateAdminAsync();
+        var (_, bystanderId) = await CreateAdminAsync();
+        var starter = await Kit.Dataset.TokenAsync(starterName, AdminPassword);
+        var projectId = (await Kit.OpenProjectAsync(admin)).ProjectId;
+        var lease = TrainingTestKit.NewLease();
+        var runId = (await Kit.StartAsync(starter, projectId, lease)).TrainingRunId!.Value;
+        Assert.Equal(starterId, (int)(await Kit.RunAsAdminAsync(runId))["StartedByUserId"]!);
+
+        Task<DatasetDbStatus> BeatAsync() => Repo.HeartbeatTrainingRunAsync(runId, lease, None);
+        async Task<DateTime> BeatAtAsync() => (DateTime)(await Kit.RunAsAdminAsync(runId))["HeartbeatAt"]!;
+        Task<byte> SetActiveAsync(int userId, bool active) => Kit.Dataset.StatusAsync(
+            "app.usp_Users_SetActive", DatasetTestKit.Token(admin), DatasetTestKit.Int("@UserId", userId), new SqlParameter("@IsActive", SqlDbType.Bit) { Value = active });
+        Task SetRoleAsync(string role) => Kit.Dataset.ExecuteAsAdminAsync(
+            "UPDATE dbo.Users SET Role = @Role WHERE UserId = @UserId;",
+            new SqlParameter("@Role", SqlDbType.VarChar, 20) { Value = role }, DatasetTestKit.Int("@UserId", starterId));
+
+        // Renewed, and the lease is as old as the test says before every step, so that a renewal shows.
+        async Task AssertRenewsAsync()
+        {
+            await Kit.AgeLeaseAsync(runId, 30);
+            var aged = await BeatAtAsync();
+            Assert.Equal(DatasetDbStatus.Done, await BeatAsync());
+            Assert.True(await BeatAtAsync() > aged.AddSeconds(20));
+        }
+
+        // Refused with the status of every other refusal, and nothing at all is written.
+        async Task AssertRefusedAsync()
+        {
+            await Kit.AgeLeaseAsync(runId, 30);
+            var before = await Kit.SnapshotAsync();
+            Assert.Equal(DatasetDbStatus.Conflict, await BeatAsync());
+            Assert.Equal(5, await Kit.Dataset.StatusAsync(Heartbeat, TrainingTestKit.HeartbeatArgs(runId, lease)));
+            Assert.Equal(before, await Kit.SnapshotAsync());
+        }
+
+        await AssertRenewsAsync();
+
+        // The starter's sessions are over: the starter can no longer close the run, the lease is still renewed.
+        await Db.ExpireSessionsAbsoluteAsync(starterId);
+        Assert.Equal(DatasetDbStatus.Unauthorized, await Repo.FinishTrainingRunAsync(starter, runId, TrainingRunDbState.Cancelled, null, 1, None));
+        await AssertRenewsAsync();
+
+        // Another administrator's account is not the starter's.
+        Assert.Equal(0, await SetActiveAsync(bystanderId, false));
+        await AssertRenewsAsync();
+
+        // Deactivated through the application's own procedure: refused. Reactivated: renewed again.
+        Assert.Equal(0, await SetActiveAsync(starterId, false));
+        await AssertRefusedAsync();
+        Assert.Equal(0, await SetActiveAsync(starterId, true));
+        await AssertRenewsAsync();
+
+        // No longer an Admin (no procedure changes a role, so through the administrator's
+        // connection): refused. An Admin again: renewed again.
+        await SetRoleAsync("Operator");
+        await AssertRefusedAsync();
+        await SetRoleAsync("Admin");
+        await AssertRenewsAsync();
+
+        // Deactivated for good. While the last renewal is recent the project is still in use;
+        // once the lease time has passed, another administrator's start closes the run.
+        Assert.Equal(0, await SetActiveAsync(starterId, false));
+        Assert.Equal(DatasetDbStatus.Conflict, await BeatAsync());
+        var stamp = await Kit.StampAsync(admin, projectId);
+        Assert.Equal(DatasetDbStatus.InUse, (await Repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp), TrainingTestKit.NewLease(), None)).Status);
+        await Kit.AgeLeaseAsync(runId, 75);
+        Assert.Equal(DatasetDbStatus.Conflict, await BeatAsync());
+        var next = await Repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp), TrainingTestKit.NewLease(), None);
+        Assert.Equal(DatasetDbStatus.Done, next.Status);
+        Assert.Single(next.AbandonedModelKeys);
+        Assert.Equal("abandoned", await Kit.RunStateAsync(runId));
+        Assert.Equal(DatasetDbStatus.Conflict, await BeatAsync());
+    }
+
+    /// <summary>
     /// The one procedure without a session is guarded like every other: it does not run inside a
     /// caller's transaction (so nobody can keep the lock on a run's row), it leaves none open,
     /// and it writes no audit row, whether it renews or refuses.
@@ -526,8 +612,8 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     /// <summary>
     /// Heartbeats hammer a run while starts, the run's completion or finish and list calls work
     /// on the same project. The heartbeat takes no project lock: it must never be part of a
-    /// deadlock (no heartbeat, start or close may fail, and no list read through the repository),
-    /// and what it answers must agree with what happened to the run. Once a heartbeat was refused, no later one of the same caller is accepted; a run
+    /// deadlock (no call may fail, and the lists are read to their last row), and what it
+    /// answers must agree with what happened to the run. Once a heartbeat was refused, no later one of the same caller is accepted; a run
     /// that some heartbeat renewed is not abandoned (it is closed by its owner); a run that a
     /// start abandoned was never renewed in that round. In odd rounds the lease is stale when
     /// the race begins, so the heartbeats and the starts race for the run itself; a heartbeat is
@@ -612,30 +698,25 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
                     ? await Kit.Dataset.StatusAsync(Complete, new CompleteArgs(token, runId).ToParameters())
                     : await Kit.Dataset.StatusAsync(Finish, TrainingTestKit.WellFormedParameters(Finish, token, runId: runId)));
             }));
-            // The lists go through the repository, as the application's do: it reads every row
-            // (a call that reads only the status row never sees an error raised while the rows
-            // are read) and it retries a deadlock victim once. That retry is needed, and not
-            // because of the heartbeat: usp_TrainingRuns_List holds the lock of the run row it is
-            // at while it looks up the run's model, and a completion that has just inserted that
-            // model wants the run row. The reader is the victim, as 005 left it.
+            // The lists are called directly too, and every result set is read to the end: a call
+            // that stops at the status row never sees an error raised while the rows are read
+            // (that is how a list that was a deadlock victim of a completion went unnoticed).
             racers.AddRange(Enumerable.Range(0, 2).Select<int, (string, Func<Task>)>(l => ($"list {l}", async () =>
             {
                 for (var i = 0; i < listsPerLister; i++)
                 {
-                    try
-                    {
-                        var listed = await Repo.ListTrainingRunsAsync(token, projectId, None);
-                        var row = listed.Runs.SingleOrDefault(r => r.TrainingRunId == runId);
+                    var sets = await Db.CallAsAppAllAsync(List, DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", projectId));
+                    var row = sets.Count == 2 ? sets[1].SingleOrDefault(r => (long)r["TrainingRunId"]! == runId) : null;
 
-                        // The run of this round is listed, and while it runs on a fresh lease it is live.
-                        var wrong = listed.Status != DatasetDbStatus.Done || row is null
-                            || (!stale && row.State == TrainingRunDbState.Running && !row.IsLive);
-                        lists.Add(wrong ? byte.MaxValue : (byte)0);
-                    }
-                    catch (DataAccessException)
-                    {
-                        failures.Add($"round {roundNumber}, list {l}: the repository could not read the list");
-                    }
+                    // The run of this round is listed; a model only on a succeeded run; live only
+                    // while running, and always while it runs on a fresh lease.
+                    var state = (string?)row?["State"];
+                    var live = row is not null && (bool)row["IsLive"]!;
+                    var wrong = (byte)sets[0][0]["Status"]! != 0 || row is null
+                        || (row["ModelId"] is not null && state != "succeeded")
+                        || (live && state != "running")
+                        || (!stale && state == "running" && !live);
+                    lists.Add(wrong ? byte.MaxValue : (byte)0);
                 }
             })));
             await RaceAsync(failures, roundNumber, racers.ToArray());
@@ -771,6 +852,144 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         // Both outcomes were seen, or the two never met.
         Assert.True(renewed > 0, "the heartbeat never won");
         Assert.True(abandoned > 0, "the start never won");
+    }
+
+    /// <summary>
+    /// The list of runs is read again and again while the project's run is completed (a model
+    /// is inserted, old models are pruned, then the run is closed) and the next run is started
+    /// (which deletes the project's oldest run). The list is called directly, without the
+    /// repository's retry, and every result set is read to the end: an error raised while the
+    /// rows are read is not seen by a caller that stops at the status row. No list may be a
+    /// deadlock victim (as written in 005 it was: it held the run's row while it waited for
+    /// the model the completion had just inserted, and the completion wanted the run's row),
+    /// and every row must agree with itself: a model only on a succeeded run, and the run of
+    /// the round, once it is listed as succeeded, with its model.
+    /// </summary>
+    [SqlFact]
+    public async Task Run_lists_read_while_a_run_is_completed_are_never_deadlock_victims_and_show_a_model_only_on_a_succeeded_run()
+    {
+        const int rounds = 120;
+        const int listers = 4;
+        const int minListsPerLister = 4;
+        const int kept = 50;
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var projectId = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await Kit.StampAsync(token, projectId);
+        var failures = new ConcurrentBag<string>();
+        int lists = 0, sawRunning = 0, sawSucceeded = 0;
+
+        // The project keeps the full 50 runs from the first round on, so the start of every
+        // round also deletes the oldest run without a model: the lists meet that delete too.
+        for (var i = 0; i < kept + 2; i++)
+        {
+            await Kit.SupersedeAsync(token, projectId);
+        }
+
+        long? nextRunId = (await Kit.SupersedeAsync(token, projectId)).TrainingRunId;
+        for (var round = 0; round < rounds && nextRunId is not null; round++)
+        {
+            var roundNumber = round;
+            var runId = nextRunId.Value;
+            nextRunId = null;
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var racers = new List<(string, Func<Task>)>
+            {
+                ("complete, then the next start", async () =>
+                {
+                    try
+                    {
+                        var status = await Kit.Dataset.StatusAsync(Complete, new CompleteArgs(token, runId).ToParameters());
+                        var started = (await Db.CallAsAppAllAsync(Start, new StartArgs(token, projectId, stamp).ToParameters()))[0][0];
+                        if (status != 0 || (byte)started["Status"]! != 0)
+                        {
+                            failures.Add($"round {roundNumber}: complete {status}, the next start {started["Status"]}");
+                        }
+
+                        nextRunId = (long?)started["TrainingRunId"];
+                    }
+                    finally
+                    {
+                        completed.TrySetResult();
+                    }
+                }),
+            };
+            racers.AddRange(Enumerable.Range(0, listers).Select<int, (string, Func<Task>)>(l => ($"list {l}", async () =>
+            {
+                // Lists for as long as the completion is at work, and a few more.
+                for (var i = 0; i < minListsPerLister || !completed.Task.IsCompleted; i++)
+                {
+                    var sets = await Db.CallAsAppAllAsync(List, DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", projectId));
+                    Interlocked.Increment(ref lists);
+                    var problem = ListProblem(sets, runId, out var state);
+                    if (problem is not null)
+                    {
+                        failures.Add($"round {roundNumber}, list {l}: {problem}");
+                    }
+
+                    Interlocked.Add(ref sawRunning, state == "running" ? 1 : 0);
+                    Interlocked.Add(ref sawSucceeded, state == "succeeded" ? 1 : 0);
+                }
+            })));
+            await RaceAsync(failures, roundNumber, racers.ToArray());
+        }
+
+        output.WriteLine($"{lists} lists; the run of the round was still running in {sawRunning} of them and succeeded in {sawSucceeded}");
+        Report(failures);
+        Assert.Empty(failures);
+
+        // The starts did delete old runs while the lists were read: the newest 50 are left, and
+        // at most the 5 runs whose models are kept.
+        var stored = await Kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.TrainingRuns WHERE ProjectId = @ProjectId;", DatasetTestKit.Int("@ProjectId", projectId));
+        Assert.InRange(stored, kept, kept + 5);
+
+        // The lists overlapped the completions, or nothing above was put to the test.
+        Assert.True(sawRunning > 0, "no list saw a run before its completion");
+        Assert.True(sawSucceeded > 0, "no list saw a completed run");
+
+        // What is wrong with one answer of the list procedure, or null. state: the listed state of the round's run.
+        static string? ListProblem(IReadOnlyList<IReadOnlyList<IReadOnlyDictionary<string, object?>>> sets, long runId, out string? state)
+        {
+            state = null;
+            if (sets.Count != 2 || sets[0].Count != 1 || (byte)sets[0][0]["Status"]! != 0)
+            {
+                return "not a status 0 and a set of rows";
+            }
+
+            var rows = sets[1];
+            var ids = rows.Select(r => (long)r["TrainingRunId"]!).ToArray();
+            if (rows.Count > 50 || !ids.SequenceEqual(ids.OrderDescending()) || ids.Distinct().Count() != ids.Length)
+            {
+                return "not the newest runs, newest first, each once";
+            }
+
+            foreach (var row in rows)
+            {
+                var id = (long)row["TrainingRunId"]!;
+                var rowState = (string)row["State"]!;
+                var hasModel = row["ModelId"] is not null;
+                if (hasModel != row["ModelVersion"] is not null
+                    || (hasModel && rowState != "succeeded")
+                    || ((bool)row["IsLive"]! && rowState != "running")
+                    || (rowState == "running") != row["FinishedAt"] is null)
+                {
+                    return string.Create(CultureInfo.InvariantCulture, $"run {id} is {rowState} with model {row["ModelId"] ?? "none"}, live {row["IsLive"]}, finished {row["FinishedAt"] ?? "never"}");
+                }
+
+                if (id == runId)
+                {
+                    state = rowState;
+
+                    // The newest model of a project is its champion or its challenger: it is never pruned.
+                    if (rowState is not ("running" or "succeeded") || (rowState == "succeeded" && !hasModel))
+                    {
+                        return string.Create(CultureInfo.InvariantCulture, $"the run of the round is {rowState} with model {row["ModelId"] ?? "none"}");
+                    }
+                }
+            }
+
+            return state is null ? "the run of the round is not listed" : null;
+        }
     }
 
     /// <summary>Two projects start with one ModelKey at once: one run is created, the other start gets 2, never an error.</summary>
