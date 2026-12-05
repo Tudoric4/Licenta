@@ -380,6 +380,8 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         // long before it ends: the session is kept alive until the result has been recorded. If
         // the session ends anyway, the window is locked instead of being left, and the training
         // waits for the next unlock to record its result (RenewSessionFromAnyThreadAsync).
+        // Both handles are released as soon as the training has ended (below); "using" is only
+        // the net under a path that never gets there.
         using var keepAlive = KeepSessionAlive();
 
         // It runs as long as it needs, usually unattended: the computer must not go to sleep under it.
@@ -440,6 +442,14 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
                 TrainingProgressValue = 0;
                 OnPropertyChanged(nameof(IsTrainingIndeterminate));
                 OnBusyChanged();
+
+                // The training has ended: nothing holds the session or keeps the computer awake
+                // any more. Released in this step and not when the method returns: what follows
+                // (the reload, the message about how it ended) may ask the session guard about
+                // the session, and a session that has ended must then take the user to the login
+                // screen, not lock the window for work that is over.
+                keepAlive.Dispose();
+                awake.Dispose();
 
                 // A closing window shows nothing any more.
                 if (!ScopeToken.IsCancellationRequested)

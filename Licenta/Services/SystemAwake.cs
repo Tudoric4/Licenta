@@ -55,9 +55,11 @@ internal sealed partial class SystemAwake : ISystemAwake
             AwakeLog.RequestFailed(_logger, error);
             return Inert.Instance;
         }
-        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or OutOfMemoryException or MarshalDirectiveException)
+        catch (Exception ex)
         {
-            // Work that wanted the computer awake still runs; it is only not protected from sleep.
+            // Whatever it is (a missing entry point, no memory for the text, a marshalling error):
+            // this is a best-effort protection, and the work that asked for it must go on. It
+            // still runs; it is only not protected from sleep.
             AwakeLog.RequestUnavailable(_logger, ex);
             return Inert.Instance;
         }

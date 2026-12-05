@@ -8,6 +8,26 @@ internal sealed class ManualTimeProvider : TimeProvider
 {
     private readonly List<ManualTimer> _timers = [];
     private long _ticks;
+    private int _created;
+    private int _fired;
+
+    /// <summary>Timers created and not disposed yet: nothing else can ever fire.</summary>
+    public int ActiveTimers
+    {
+        get
+        {
+            lock (_timers)
+            {
+                return _timers.Count;
+            }
+        }
+    }
+
+    /// <summary>How many timers were ever created from this clock.</summary>
+    public int TimersCreated => Volatile.Read(ref _created);
+
+    /// <summary>How many times a timer of this clock has fired.</summary>
+    public int TimersFired => Volatile.Read(ref _fired);
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
@@ -19,6 +39,7 @@ internal sealed class ManualTimeProvider : TimeProvider
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         var timer = new ManualTimer(this, callback, state);
+        Interlocked.Increment(ref _created);
         timer.Change(dueTime, period);
         lock (_timers)
         {
@@ -83,6 +104,7 @@ internal sealed class ManualTimeProvider : TimeProvider
             }
 
             _nextDue = _period == long.MaxValue ? long.MaxValue : now + _period;
+            Interlocked.Increment(ref _owner._fired);
             _callback(_state);
         }
 

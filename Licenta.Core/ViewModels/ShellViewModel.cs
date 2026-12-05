@@ -70,6 +70,15 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
     /// </summary>
     private TaskCompletionSource<bool>? _renewal;
 
+    /// <summary>True while <see cref="LockMessage"/> is the session-ended explanation and nothing else.</summary>
+    private bool _plainSessionEndedMessage;
+
+    /// <summary>Completed when the window is left or disposed: whoever waits to ask about the session again stops waiting.</summary>
+    private readonly TaskCompletionSource _gone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Set by <see cref="Dispose"/>: the window is gone, nobody will unlock it any more.</summary>
+    private bool _disposed;
+
     public ShellViewModel(
         IAuthService auth,
         ISessionContext session,
@@ -182,7 +191,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
 
         if (password.Length == 0)
         {
-            LockMessage = _localizer[TextKeys.LockEmptyPassword];
+            ShowLockMessage(_localizer[TextKeys.LockEmptyPassword]);
             return false;
         }
 
@@ -190,7 +199,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         _unlocks++;
         var attempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _unlock = attempt;
-        LockMessage = null;
+        ShowLockMessage(null);
         try
         {
             // A fresh login: the server verifies the password and counts the attempt. Only a
@@ -214,6 +223,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
                     // A new session is in use: work that waited for one goes on.
                     _sessions++;
                     EndRenewal(renewed: true);
+                    ShowLockMessage(null);
                     return true;
 
                 case LoginStatus.Success:
@@ -224,19 +234,19 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
                     return true;
 
                 case LoginStatus.Throttled:
-                    LockMessage = Messages.Throttled(_localizer, result.RetryAfter);
+                    ShowLockMessage(Messages.Throttled(_localizer, result.RetryAfter));
                     return false;
 
                 default:
                     _logger.ShellUnlockFailed(_user.UserId);
-                    LockMessage = _localizer[TextKeys.LockInvalidPassword];
+                    ShowLockMessage(_localizer[TextKeys.LockInvalidPassword]);
                     return false;
             }
         }
         catch (DataAccessException ex)
         {
             _logger.UiDatabaseError(nameof(UnlockAsync), ex);
-            LockMessage = _localizer[TextKeys.ErrorDatabase];
+            ShowLockMessage(_localizer[TextKeys.ErrorDatabase]);
             return false;
         }
         catch (OperationCanceledException)
@@ -329,55 +339,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         return new KeepAliveHandle(this);
     }
 
-    public async Task VerifySessionAsync(CancellationToken cancellationToken = default)
-    {
-        // Nothing to ask while the window waits for a fresh login: there is no session.
-        if (_leaving || _renewal is not null)
-        {
-            return;
-        }
-
-        var unlocks = _unlocks;
-        SessionCheck check;
-        try
-        {
-            check = await _auth.CheckSessionAsync(cancellationToken);
-        }
-        catch (DataAccessException ex)
-        {
-            // The database is unreachable: nothing is known about the session, so nothing changes.
-            _logger.UiDatabaseError(nameof(VerifySessionAsync), ex);
-            return;
-        }
-
-        if (check == SessionCheck.Valid || _leaving || _renewal is not null)
-        {
-            return;
-        }
-
-        // An unlock replaces the session and the server revokes the old one. An answer asked
-        // while that was happening may be about the old session, not about the one in use now:
-        // it is ignored, and the next check asks again.
-        if (IsBusy || unlocks != _unlocks)
-        {
-            return;
-        }
-
-        if (Volatile.Read(ref _keepAlive) > 0)
-        {
-            // Leaving would cancel work that must not be stopped by a time limit (a training).
-            // The window is locked instead: unlocking it is a fresh login, and the work goes on.
-            _renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            IsLocked = true;
-            LockMessage = _localizer[TextKeys.LockSessionEnded];
-            _logger.ShellSessionEndedLocked(_user.UserId);
-            return;
-        }
-
-        Leave();
-        _appearance.Apply(_appearance.Defaults);
-        _navigator.ShowLogin(LoginNotice.SessionEnded);
-    }
+    public Task VerifySessionAsync(CancellationToken cancellationToken = default) => AskSessionAsync(cancellationToken);
 
     public async Task<bool> RenewSessionAsync(CancellationToken cancellationToken = default)
     {
@@ -386,7 +348,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             var sessions = _sessions;
             while (true)
             {
-                if (_leaving)
+                if (_leaving || _disposed)
                 {
                     return false;
                 }
@@ -412,11 +374,24 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
                 }
 
                 var unlocks = _unlocks;
-                await VerifySessionAsync(cancellationToken);
-                if (_renewal is null && unlocks == _unlocks)
+                switch (await AskSessionAsync(cancellationToken))
                 {
-                    // Valid (the refusal was not about the session), unknown, or the window was left.
-                    return false;
+                    case SessionAnswer.Valid when unlocks == _unlocks:
+                        // The session in use is valid: whatever was refused, it was not for the session.
+                        return false;
+
+                    case SessionAnswer.Unknown:
+                        // "Unknown" is not "no": whoever asks has a result that a later login could
+                        // still record, and would throw it away on a "no". Asked again, at the pace
+                        // of the watch loop, until the answer is known.
+                        await WaitToAskAgainAsync(cancellationToken);
+                        break;
+
+                    default:
+                        // Ended (the window is locked and waits, or was left), an answer that an
+                        // unlock overlapped (it may be about the old session), or a state that
+                        // changed before the question was put: all seen at the top of the loop.
+                        break;
                 }
             }
         }
@@ -431,18 +406,117 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         _localizer.LanguageChanged -= OnLanguageChanged;
 
         // The window is gone: nobody will unlock it any more.
+        _disposed = true;
         EndRenewal(renewed: false);
+        _gone.TrySetResult();
     }
 
     private bool CanLock() => !IsLocked && !_leaving;
 
     private bool CanSignOut() => !IsBusy && !_leaving;
 
+    /// <summary>
+    /// Asks the server about the session and acts on a session that has ended: the window is left
+    /// for the login screen, or locked when some work holds <see cref="KeepSessionAlive"/>.
+    /// When the database cannot be reached nothing is known, and nothing changes.
+    /// </summary>
+    private async Task<SessionAnswer> AskSessionAsync(CancellationToken cancellationToken)
+    {
+        // Nothing to ask while the window waits for a fresh login: there is no session.
+        if (_leaving || _renewal is not null)
+        {
+            return SessionAnswer.NotAsked;
+        }
+
+        var unlocks = _unlocks;
+        SessionCheck check;
+        try
+        {
+            check = await _auth.CheckSessionAsync(cancellationToken);
+        }
+        catch (DataAccessException ex)
+        {
+            // The database is unreachable: nothing is known about the session, so nothing changes.
+            _logger.UiDatabaseError(nameof(VerifySessionAsync), ex);
+            return SessionAnswer.Unknown;
+        }
+
+        if (_leaving || _renewal is not null)
+        {
+            return SessionAnswer.NotAsked;
+        }
+
+        if (check == SessionCheck.Valid)
+        {
+            return SessionAnswer.Valid;
+        }
+
+        // An unlock replaces the session and the server revokes the old one. An answer asked
+        // while that was happening may be about the old session, not about the one in use now:
+        // it is ignored, and the next check asks again.
+        if (IsBusy || unlocks != _unlocks)
+        {
+            return SessionAnswer.Overlapped;
+        }
+
+        if (Volatile.Read(ref _keepAlive) > 0)
+        {
+            // Leaving would cancel work that must not be stopped by a time limit (a training).
+            // The window is locked instead: unlocking it is a fresh login, and the work goes on.
+            _renewal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            IsLocked = true;
+            ShowLockMessage(null);
+            _logger.ShellSessionEndedLocked(_user.UserId);
+            return SessionAnswer.Ended;
+        }
+
+        Leave();
+        _appearance.Apply(_appearance.Defaults);
+        _navigator.ShowLogin(LoginNotice.SessionEnded);
+        return SessionAnswer.Ended;
+    }
+
+    /// <summary>
+    /// Waits one <see cref="WatchInterval"/> before the session is asked about again; less when
+    /// the window is left or disposed meanwhile. Throws when <paramref name="cancellationToken"/>
+    /// is cancelled.
+    /// </summary>
+    private async Task WaitToAskAgainAsync(CancellationToken cancellationToken)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var pause = Task.Delay(WatchInterval, _timeProvider, wait.Token);
+        await Task.WhenAny(pause, _gone.Task);
+
+        // The timer of a pause cut short is given back at once.
+        await wait.CancelAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// Sets the text under the password box of the lock screen. While the window waits for a
+    /// fresh login because the session has ended, the explanation of that is always there, after
+    /// whatever an attempt failed with: the user must not be left wondering why work is waiting.
+    /// </summary>
+    private void ShowLockMessage(string? failure)
+    {
+        if (_renewal is null)
+        {
+            _plainSessionEndedMessage = false;
+            LockMessage = failure;
+            return;
+        }
+
+        var ended = _localizer[TextKeys.LockSessionEnded];
+        _plainSessionEndedMessage = failure is null;
+        LockMessage = failure is null ? ended : failure + " " + ended;
+    }
+
     /// <summary>The window is being left: nothing else may start, and whoever waits for a new session gets none.</summary>
     private void Leave()
     {
         _leaving = true;
         EndRenewal(renewed: false);
+        _gone.TrySetResult();
     }
 
     private void EndRenewal(bool renewed)
@@ -470,6 +544,30 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
     {
         OnPropertyChanged(nameof(RoleName));
         OnPropertyChanged(nameof(LockExplanation));
+
+        // The explanation of a session that ended may stay on screen for hours: it follows the language.
+        if (_renewal is not null && _plainSessionEndedMessage)
+        {
+            ShowLockMessage(null);
+        }
+    }
+
+    /// <summary>What <see cref="AskSessionAsync"/> learned.</summary>
+    private enum SessionAnswer
+    {
+        /// <summary>The window is being left, or already waits for a fresh login: there is nothing to ask.</summary>
+        NotAsked,
+
+        /// <summary>The database could not be reached.</summary>
+        Unknown,
+
+        Valid,
+
+        /// <summary>An unlock was replacing the session while the server answered: the answer may be about the old one.</summary>
+        Overlapped,
+
+        /// <summary>The session has ended: the window was left, or locked until a fresh login.</summary>
+        Ended,
     }
 
     /// <summary>One request to keep the session alive; disposing it twice counts once.</summary>

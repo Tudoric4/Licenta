@@ -1245,11 +1245,25 @@ internal sealed class TrainingService : ITrainingService
             }
         }
 
-        /// <summary>Stops the renewing and waits for the renewal in flight, if any. Nothing is renewed after it returns.</summary>
+        /// <summary>
+        /// Stops the renewing and waits for the renewal in flight, if any. Nothing is renewed after
+        /// it returns. Never throws: it runs where the training hands over its result, and nothing
+        /// of the lease may take the place of that result.
+        /// </summary>
         public async ValueTask DisposeAsync()
         {
-            await _stop.CancelAsync().ConfigureAwait(false);
-            await _renewing.ConfigureAwait(false);
+            try
+            {
+                await _stop.CancelAsync().ConfigureAwait(false);
+
+                // The loop catches everything itself; awaited inside the same guard all the same.
+                await _renewing.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.TrainingLeaseFailed(_runId, "stopping the renewals", ex);
+            }
+
             _timer.Dispose();
             _gate.Dispose();
             _job.Dispose();
@@ -1313,12 +1327,27 @@ internal sealed class TrainingService : ITrainingService
                 if (_lost)
                 {
                     // Outside the gate: whatever the cancellation sets in motion may want to close the run.
-                    await _job.CancelAsync().ConfigureAwait(false);
+                    try
+                    {
+                        await _job.CancelAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        // Something registered on the job token threw. The token is cancelled all
+                        // the same, and every other registration has run: the job stops.
+                        _logger.TrainingLeaseFailed(_runId, "stopping the job of a run that is another start's", ex);
+                    }
                 }
             }
-            catch (Exception) when (_stop.IsCancellationRequested)
+            catch (Exception ex)
             {
-                // The training has ended: an interrupted wait or renewal is how the loop stops.
+                // Never thrown further: whoever awaits this task is handing over the result of the
+                // training. An interrupted wait or renewal is how the loop stops when the training
+                // has ended; anything else is said in the log.
+                if (!_stop.IsCancellationRequested)
+                {
+                    _logger.TrainingLeaseFailed(_runId, "renewing", ex);
+                }
             }
         }
     }

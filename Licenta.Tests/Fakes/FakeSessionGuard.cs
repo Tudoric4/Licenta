@@ -31,9 +31,17 @@ internal sealed class FakeSessionGuard : ISessionGuard
     /// <summary>Handles kept alive at the moment of each <see cref="RenewSessionAsync"/> call.</summary>
     public List<int> KeptAliveAtRenew { get; } = [];
 
+    /// <summary>Handles kept alive at the moment of each <see cref="VerifySessionAsync"/> call.</summary>
+    public List<int> KeptAliveAtVerify { get; } = [];
+
+    /// <summary>Runs inside each <see cref="VerifySessionAsync"/> call.</summary>
+    public Action? OnVerify { get; set; }
+
     public Task VerifySessionAsync(CancellationToken cancellationToken = default)
     {
         Calls++;
+        KeptAliveAtVerify.Add(KeptAlive);
+        OnVerify?.Invoke();
         return Task.CompletedTask;
     }
 

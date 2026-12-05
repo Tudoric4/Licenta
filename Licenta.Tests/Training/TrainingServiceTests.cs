@@ -146,13 +146,42 @@ public sealed class TrainingServiceTests : IDisposable
         }
     }
 
-    /// <summary>Moves the clock by whole renewal intervals and gives a renewal that should not come the time to come.</summary>
-    private async Task AdvanceAsync(int intervals)
+    /// <summary>
+    /// For a training that has returned. Its renewal loop was stopped and awaited before that, so
+    /// the number of renewals is final; and its timer is gone from the clock, so no renewal can
+    /// come later either, however far the clock moves. Nothing here depends on timing.
+    /// </summary>
+    private void AssertRenewalsEndedAt(int renewals)
+    {
+        Assert.Equal(0, _time.ActiveTimers);
+        var fired = _time.TimersFired;
+        _time.Advance(TrainingRules.LeaseRenewInterval * 3);
+        Assert.Equal(fired, _time.TimersFired);
+        Assert.Equal(renewals, _training.HeartbeatCount);
+    }
+
+    /// <summary>
+    /// For a closing call that is still on its way. Renewals fall due (that much is certain: the
+    /// timer is seen to fire), and none may be sent. When the service is right its renewal loop
+    /// is parked at a gate inside the service, which no fake can see, so there is no event to
+    /// wait for: the short watch only gives a wrong service the time to send one. It cannot fail
+    /// for a right service; it could miss a wrong one only if the thread pool stood still for
+    /// the whole watch. What follows the closing call is checked without timing
+    /// (<see cref="AssertRenewalsEndedAt"/>).
+    /// </summary>
+    private async Task AssertNoRenewalIsSentAsync(int intervals)
     {
         for (var i = 0; i < intervals; i++)
         {
+            var fired = _time.TimersFired;
             _time.Advance(TrainingRules.LeaseRenewInterval);
-            await Task.Delay(40);
+            Assert.Equal(fired + 1, _time.TimersFired);
+            for (var watch = 0; watch < 8 && _training.HeartbeatCount == 0; watch++)
+            {
+                await Task.Delay(10);
+            }
+
+            Assert.Equal(0, _training.HeartbeatCount);
         }
     }
 
@@ -471,8 +500,8 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Empty(_store.DeletedModelFolders);
         Assert.DoesNotContain("training:ListModelsAsync", _journal);
 
-        // No lease is renewed for a run that does not exist.
-        await AdvanceAsync(3);
+        // No lease is renewed for a run that does not exist: not even a timer was made for it.
+        Assert.Equal(0, _time.TimersCreated);
         Assert.Equal(0, _training.HeartbeatCount);
 
         // Logged like the other reasons a training did not start.
@@ -875,14 +904,6 @@ public sealed class TrainingServiceTests : IDisposable
     // ===== the lease: one training per project, for as long as it takes =====
 
     [Fact]
-    public void The_lease_is_renewed_four_times_within_the_minute_the_database_keeps_it()
-    {
-        // Migration 006 calls a run live for 60 seconds after its last renewal.
-        Assert.Equal(TimeSpan.FromSeconds(15), TrainingRules.LeaseRenewInterval);
-        Assert.Equal(32, TrainingRules.LeaseTokenLength);
-    }
-
-    [Fact]
     public async Task The_lease_token_is_32_random_bytes_sent_with_the_start_and_every_renewal_and_wiped_at_the_end()
     {
         var training = await StartHeldAsync();
@@ -893,6 +914,7 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Equal(TrainingStatus.Done, result.Status);
         var start = Assert.Single(_training.StartLeases);
         Assert.Equal(32, start.Value.Length);
+        Assert.Equal(TrainingRules.LeaseTokenLength, start.Value.Length);
         Assert.True(start.Value.Distinct().Count() > 8);
 
         var renewals = _training.Heartbeats;
@@ -959,9 +981,15 @@ public sealed class TrainingServiceTests : IDisposable
     {
         var training = await StartHeldAsync();
 
-        // Not before a whole interval has passed since the start.
+        // The database (migration 006) calls a run abandoned 60 seconds after its last renewal:
+        // three renewals in a row may be lost before another start can take the project.
+        Assert.True(TrainingRules.LeaseRenewInterval * 4 <= TimeSpan.FromSeconds(60));
+
+        // Not before a whole interval has passed since the start: the one timer of the lease
+        // has not fired, so there is nothing a renewal could come from.
+        Assert.Equal(1, _time.TimersCreated);
         _time.Advance(TrainingRules.LeaseRenewInterval - TimeSpan.FromSeconds(1));
-        await Task.Delay(60);
+        Assert.Equal(0, _time.TimersFired);
         Assert.Equal(0, _training.HeartbeatCount);
 
         _time.Advance(TimeSpan.FromSeconds(1));
@@ -976,8 +1004,7 @@ public sealed class TrainingServiceTests : IDisposable
         var result = await Soon(training);
 
         Assert.Equal(TrainingStatus.Done, result.Status);
-        await AdvanceAsync(3);
-        Assert.Equal(41, _training.HeartbeatCount);
+        AssertRenewalsEndedAt(41);
     }
 
     /// <summary>
@@ -1069,8 +1096,7 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Contains(_logs.Entries, e => e.EventId.Id == 5042 && e.Text.Contains("superseded", StringComparison.Ordinal));
 
         // The run is not this application's: nothing is renewed any more.
-        await AdvanceAsync(3);
-        Assert.Equal(2, _training.HeartbeatCount);
+        AssertRenewalsEndedAt(2);
         AssertTokensZeroed();
         AssertLeaseTokensZeroed();
     }
@@ -1097,16 +1123,15 @@ public sealed class TrainingServiceTests : IDisposable
         await WaitUntilAsync(() => _training.Calls.Contains(closing));
 
         // Renewals fall due while the call is on its way: they wait for it.
-        await AdvanceAsync(2);
-        Assert.Equal(0, _training.HeartbeatCount);
+        await AssertNoRenewalIsSentAsync(2);
         Assert.False(training.IsCompleted);
 
         _training.HeldCallGate.SetResult();
         var result = await Soon(training);
 
+        // And the one that waited is not sent afterwards either: the run is closed.
         Assert.Equal(modelRecorded ? TrainingStatus.Done : TrainingStatus.OutOfMemory, result.Status);
-        await AdvanceAsync(2);
-        Assert.Equal(0, _training.HeartbeatCount);
+        AssertRenewalsEndedAt(0);
         Assert.Equal(0, Logged(5056));
     }
 
@@ -1130,11 +1155,74 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Equal(TrainingStatus.ResultRejected, result.Status);
         Assert.Equal(2, _training.Finished.Count);
         Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
-        await AdvanceAsync(2);
-        Assert.Equal(2, _training.HeartbeatCount);
+        AssertRenewalsEndedAt(2);
+    }
+
+    [Fact]
+    public async Task What_fails_while_the_job_of_a_lost_run_is_being_stopped_never_takes_the_place_of_the_result()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteScript.Enqueue(Refused(DatasetDbStatus.Unauthorized));
+        _training.HeartbeatResult = DatasetDbStatus.Conflict;
+        var renewal = new Renewal();
+        CancellationTokenRegistration registration = default;
+        var training = _service.TrainAsync(ProjectId, Settings, null, token =>
+        {
+            // The token of the job: whatever must stop with the job registers on it, and one of them fails.
+            registration = token.Register(() => throw new InvalidOperationException("A callback of the job token failed."));
+            return renewal.AskAsync(token);
+        });
+        await Soon(renewal.Asked);
+
+        // The lease is lost: the job token is cancelled, and the cancellation itself throws.
+        _time.Advance(TrainingRules.LeaseRenewInterval);
+        await WaitUntilAsync(() => Logged(5060) == 1);
+        Assert.True(renewal.Token.IsCancellationRequested);
+        renewal.Answer(false);
+
+        // Nothing escapes, and the training still says how it ended.
+        var result = await Soon(training);
+        await registration.DisposeAsync();
+
+        Assert.Equal(TrainingStatus.Superseded, result.Status);
+        Assert.Equal(1, Logged(5056));
+        Assert.Contains(_logs.Entries, e => e.EventId.Id == 5060 && e.Text.Contains("stopping the job", StringComparison.Ordinal));
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        AssertRenewalsEndedAt(1);
+        AssertLeaseTokensZeroed();
     }
 
     // ===== a session that ended under the training =====
+
+    [Fact]
+    public async Task Nothing_of_a_refused_result_is_deleted_or_closed_for_as_long_as_the_answer_about_the_session_is_awaited()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+        var renewal = new Renewal();
+        var training = _service.TrainAsync(ProjectId, Settings, null, renewal.AskAsync);
+        await Soon(renewal.Asked);
+
+        // The window may need a long time to know what became of the session (a database that
+        // cannot be reached, a user who is away). Until it answers, nothing is decided.
+        await RenewAsync(60);
+
+        Assert.False(training.IsCompleted);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.All(ProjectPaths.ModelFiles, name => Assert.Contains(ProjectPaths.ModelFile(StorageKey, ModelKey, name), _store.Files.Keys));
+        Assert.Single(_training.Completed);
+        Assert.Empty(_training.Finished);
+        Assert.Equal(1, renewal.Calls);
+        Assert.Equal(0, Logged(5046));
+
+        // Only the answer decides.
+        renewal.Answer(false);
+        var result = await Soon(training);
+
+        Assert.Equal(TrainingStatus.NotAuthorized, result.Status);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        AssertRenewalsEndedAt(60);
+    }
 
     [Fact]
     public async Task A_result_refused_for_its_session_waits_for_a_new_login_and_is_recorded_with_the_new_session()
@@ -1174,8 +1262,7 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.True(_training.Completed[1].DurationMs >= _training.Completed[0].DurationMs + 30_000);
 
         // Recorded: nothing is renewed any more.
-        await AdvanceAsync(2);
-        Assert.Equal(2, _training.HeartbeatCount);
+        AssertRenewalsEndedAt(2);
         AssertTokensZeroed();
         AssertLeaseTokensZeroed();
     }
@@ -1430,8 +1517,7 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Equal(freshCopy, _training.TokenValues[^1]);
         Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
         Assert.Equal(0, Logged(5046));
-        await AdvanceAsync(2);
-        Assert.Equal(2, _training.HeartbeatCount);
+        AssertRenewalsEndedAt(2);
         AssertTokensZeroed();
     }
 

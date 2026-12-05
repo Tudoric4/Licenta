@@ -290,4 +290,7 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 5059, Level = LogLevel.Error, Message = "Asking for a new session for training run {TrainingRunId} failed; the run is treated as if the user had not signed in again.")]
     public static partial void TrainingSessionWaitFailed(this ILogger logger, long trainingRunId, Exception exception);
+
+    [LoggerMessage(EventId = 5060, Level = LogLevel.Error, Message = "The lease of training run {TrainingRunId} failed while {Doing}; the training itself is not affected.")]
+    public static partial void TrainingLeaseFailed(this ILogger logger, long trainingRunId, string doing, Exception exception);
 }

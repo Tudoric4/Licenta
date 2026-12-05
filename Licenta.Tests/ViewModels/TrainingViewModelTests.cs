@@ -512,6 +512,48 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.Equal(0, _guard.KeptAlive);
     }
 
+    /// <summary>
+    /// A training that ends as not authorized has the session checked. Were its handles still held
+    /// then, the window would lock itself "for work that must not be stopped" although no work is
+    /// left, instead of going to the login screen.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Nothing_holds_the_session_or_the_computer_when_the_session_is_checked_after_the_training_ended(bool reloadRefusedToo)
+    {
+        await OpenAsync();
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.NotAuthorized, null, null, null, null);
+        if (reloadRefusedToo)
+        {
+            // The lists read again right after the training are refused as well.
+            _training.DuringTraining = (_, _) =>
+            {
+                _training.RunsResult = new TrainingRunListResult(DatasetStatus.NotAuthorized, []);
+                _training.ModelsResult = new TrainingModelListResult(DatasetStatus.NotAuthorized, []);
+                return Task.CompletedTask;
+            };
+        }
+
+        _guard.KeptAliveAtVerify.Clear();
+        var awakeAtVerify = new List<int>();
+        var trainingAtVerify = new List<bool>();
+        _guard.OnVerify = () =>
+        {
+            awakeAtVerify.Add(_awake.Held);
+            trainingAtVerify.Add(_vm.IsTraining);
+        };
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.ErrorNotAuthorized, _vm.ErrorMessage);
+        Assert.NotEmpty(_guard.KeptAliveAtVerify);
+        Assert.All(_guard.KeptAliveAtVerify, held => Assert.Equal(0, held));
+        Assert.All(awakeAtVerify, held => Assert.Equal(0, held));
+        Assert.All(trainingAtVerify, Assert.False);
+        Assert.Equal((1, 1), (_guard.KeepAliveRequests, _awake.Requests));
+    }
+
     // ===== a training is never stopped by a time limit =====
 
     [Fact]
