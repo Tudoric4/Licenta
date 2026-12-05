@@ -3,8 +3,10 @@ using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
+using Licenta.Core.Feedback;
 using Licenta.Core.Inspection;
 using Licenta.Core.Ml;
+using Licenta.Core.Retraining;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
 using Licenta.Core.Training;
@@ -87,6 +89,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<InspectionActivity>();
         services.TryAddSingleton<ITrainingService, TrainingService>();
         services.TryAddSingleton<IInspectionService, InspectionService>();
+        services.TryAddSingleton<IFeedbackService, FeedbackService>();
+        services.TryAddSingleton<IRetrainingService, RetrainingService>();
 
         return services;
     }

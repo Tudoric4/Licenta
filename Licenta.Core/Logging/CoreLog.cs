@@ -293,4 +293,88 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 5060, Level = LogLevel.Error, Message = "The lease of training run {TrainingRunId} failed while {Doing}; the training itself is not affected.")]
     public static partial void TrainingLeaseFailed(this ILogger logger, long trainingRunId, string doing, Exception exception);
+
+    // Feedback on recorded inspections (docs/feedback.md). Never pass a session token, a file
+    // hash or the content of a picture here.
+    [LoggerMessage(EventId = 7001, Level = LogLevel.Information, Message = "Feedback {Label} on inspection {InspectionId} of project {ProjectId} recorded by user {UserId}; the picture: {Outcome}.")]
+    public static partial void FeedbackRecorded(this ILogger logger, long inspectionId, int projectId, Feedback.FeedbackLabel label, Feedback.FeedbackOutcome outcome, int userId);
+
+    [LoggerMessage(EventId = 7002, Level = LogLevel.Warning, Message = "Feedback on inspection {InspectionId} was not recorded ({Status}).")]
+    public static partial void FeedbackNotRecorded(this ILogger logger, long inspectionId, string status);
+
+    [LoggerMessage(EventId = 7003, Level = LogLevel.Warning, Message = "The stored picture of inspection {InspectionId} is missing or is not a valid working copy ({Reason}).")]
+    public static partial void FeedbackImageUnavailable(this ILogger logger, long inspectionId, string reason, Exception? exception);
+
+    [LoggerMessage(EventId = 7004, Level = LogLevel.Warning, Message = "The marked defect sent with the feedback on inspection {InspectionId} was refused: {Rule}.")]
+    public static partial void FeedbackMaskRejected(this ILogger logger, long inspectionId, string rule);
+
+    [LoggerMessage(EventId = 7005, Level = LogLevel.Error, Message = "The files of a feedback could not be written; nothing was recorded.")]
+    public static partial void FeedbackStorageFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 7006, Level = LogLevel.Warning, Message = "A file of a feedback that was not recorded could not be deleted; it only takes up space.")]
+    public static partial void FeedbackLeftoverFile(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 7007, Level = LogLevel.Warning, Message = "Feedback operation {Operation} refused locally: nobody is signed in (user {UserId}).")]
+    public static partial void FeedbackNotAuthorized(this ILogger logger, string operation, int? userId);
+
+    [LoggerMessage(EventId = 7008, Level = LogLevel.Error, Message = "Recording the feedback on inspection {InspectionId} failed; it may have been recorded, so its files are kept.")]
+    public static partial void FeedbackOutcomeUnknown(this ILogger logger, long inspectionId, Exception exception);
+
+    // Re-training from feedback (docs/feedback.md). Never pass a session token here.
+    [LoggerMessage(EventId = 7101, Level = LogLevel.Information, Message = "Re-training {RetrainingId} of project {ProjectId} started by user {UserId} ({Trigger}, {FeedbackCount} confirmed pictures, Champion version {ChampionVersion}).")]
+    public static partial void RetrainingStarted(this ILogger logger, long retrainingId, int projectId, int userId, Retraining.RetrainingTrigger trigger, int feedbackCount, int championVersion);
+
+    [LoggerMessage(EventId = 7102, Level = LogLevel.Information, Message = "Re-training of project {ProjectId} not started: {Reason}.")]
+    public static partial void RetrainingNotStarted(this ILogger logger, int projectId, string reason);
+
+    [LoggerMessage(EventId = 7103, Level = LogLevel.Information, Message = "Re-training {RetrainingId} of project {ProjectId} decided {Decision} ({Reason}): Champion version {ChampionVersion} TP {ChampionTp} FN {ChampionFn} FP {ChampionFp} TN {ChampionTn}; Challenger version {ChallengerVersion} TP {ChallengerTp} FN {ChallengerFn} FP {ChallengerFp} TN {ChallengerTn}.")]
+    public static partial void RetrainingDecided(
+        this ILogger logger,
+        long retrainingId,
+        int projectId,
+        string decision,
+        string? reason,
+        int championVersion,
+        int championTp,
+        int championFn,
+        int championFp,
+        int championTn,
+        int challengerVersion,
+        int challengerTp,
+        int challengerFn,
+        int challengerFp,
+        int challengerTn);
+
+    [LoggerMessage(EventId = 7104, Level = LogLevel.Warning, Message = "Re-training {RetrainingId} of project {ProjectId} ended {State} ({Reason}).")]
+    public static partial void RetrainingEnded(this ILogger logger, long retrainingId, int projectId, string state, string? reason);
+
+    [LoggerMessage(EventId = 7105, Level = LogLevel.Warning, Message = "Re-training {RetrainingId} could not be closed ({Reason}); the next start of the project closes it as abandoned.")]
+    public static partial void RetrainingNotClosed(this ILogger logger, long retrainingId, string reason, Exception? exception);
+
+    [LoggerMessage(EventId = 7106, Level = LogLevel.Error, Message = "Re-training {RetrainingId} failed while {Stage}: the ML server or the database could not be used.")]
+    public static partial void RetrainingFailed(this ILogger logger, long retrainingId, string stage, Exception exception);
+
+    [LoggerMessage(EventId = 7107, Level = LogLevel.Warning, Message = "Re-training {RetrainingId}: the Champion could not be measured ({Reason}).")]
+    public static partial void RetrainingChampionUnavailable(this ILogger logger, long retrainingId, string reason);
+
+    [LoggerMessage(EventId = 7108, Level = LogLevel.Warning, Message = "Re-training {RetrainingId}: the Champion file {FileName} on disk is not the recorded one (recorded size {ExpectedSize}, found {ActualSize}).")]
+    public static partial void RetrainingChampionFileMismatch(this ILogger logger, long retrainingId, string fileName, long expectedSize, long actualSize);
+
+    [LoggerMessage(EventId = 7109, Level = LogLevel.Information, Message = "Re-training {RetrainingId} could not be closed for want of a valid session; asking whether the user signs in again.")]
+    public static partial void RetrainingAwaitsSession(this ILogger logger, long retrainingId);
+
+    [LoggerMessage(EventId = 7110, Level = LogLevel.Information, Message = "Re-training {RetrainingId} goes on with a new session.")]
+    public static partial void RetrainingSessionRenewed(this ILogger logger, long retrainingId);
+
+    [LoggerMessage(EventId = 7111, Level = LogLevel.Error, Message = "Asking for a new session for re-training {RetrainingId} failed; it is treated as if the user had not signed in again.")]
+    public static partial void RetrainingSessionWaitFailed(this ILogger logger, long retrainingId, Exception exception);
+
+    [LoggerMessage(EventId = 7112, Level = LogLevel.Error, Message = "The decision of re-training {RetrainingId} could not be confirmed; it may have been recorded.")]
+    public static partial void RetrainingCompleteUnknown(this ILogger logger, long retrainingId, Exception exception);
+
+    [LoggerMessage(EventId = 7113, Level = LogLevel.Information, Message = "Re-training threshold of project {ProjectId} set to {Threshold} by user {UserId}.")]
+    public static partial void RetrainingThresholdChanged(this ILogger logger, int projectId, int threshold, int userId);
+
+    [LoggerMessage(EventId = 7114, Level = LogLevel.Warning, Message = "Re-training {RetrainingId}: the job {Job} failed with code {Code}.")]
+    public static partial void RetrainingJobFailed(this ILogger logger, long retrainingId, string job, string? code);
 }
