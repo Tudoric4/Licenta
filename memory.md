@@ -148,7 +148,7 @@ Toate constatările reale au fost reparate (commit `8b5b74b`):
 
 ### Rămas de verificat sau de știut
 
-- **De văzut de utilizator, pe `LicentaDb`** (după `.\db\setup.ps1`): o inspecție pe poze
+- **De văzut de utilizator, pe `LicentaDb`** (acum la schema 8): o inspecție pe poze
   reale, cu un model antrenat pe ele; camera folosită pe linie (nu cea a laptopului); o rulare
   live de ore (aici s-au măsurat 20 de minute).
 - Două ferestre ale aplicației și antrenarea pornită cât rulează o inspecție: rezolvate la
