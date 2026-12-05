@@ -894,6 +894,9 @@ public sealed class ShellViewModelTests : IDisposable
         // Asked once at once; then only when the clock says so, however long it takes.
         Assert.Equal(1, _auth.CheckSessionCount);
         _time.Advance(ShellViewModel.WatchInterval - TimeSpan.FromMilliseconds(1));
+
+        // The clock fires its timers inside Advance: none fired, so nothing can be on its way to ask.
+        Assert.Equal(0, _time.TimersFired);
         Assert.Equal(1, _auth.CheckSessionCount);
         _time.Advance(TimeSpan.FromMilliseconds(1));
         await WaitUntilAsync(() => _auth.CheckSessionCount == 2 && _time.TimersCreated == 2);
@@ -925,9 +928,11 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.Equal(TextKeys.LockSessionEnded, vm.LockMessage);
         Assert.Equal(5, _auth.CheckSessionCount);
 
-        // Locked and waiting: the clock asks nothing more.
+        // Locked and waiting: the clock asks nothing more (it has no timer left to fire).
+        var fired = _time.TimersFired;
         _time.Advance(ShellViewModel.WatchInterval);
         _time.Advance(ShellViewModel.WatchInterval);
+        Assert.Equal(fired, _time.TimersFired);
         Assert.True(await vm.UnlockAsync(Password));
         Assert.True(await Soon(renewal));
         Assert.Equal(5, _auth.CheckSessionCount);
@@ -1003,8 +1008,13 @@ public sealed class ShellViewModelTests : IDisposable
         // At once, not at the next interval; and the server is not asked again.
         Assert.False(await Soon(renewal));
         Assert.Equal(asked, _auth.CheckSessionCount);
+
+        // The pause that was running gave its timer back: the clock has nothing to fire, so
+        // nothing can ask later either.
+        var fired = _time.TimersFired;
         _time.Advance(ShellViewModel.WatchInterval);
         _time.Advance(ShellViewModel.WatchInterval);
+        Assert.Equal(fired, _time.TimersFired);
         Assert.Equal(asked, _auth.CheckSessionCount);
         Assert.False(vm.IsLocked);
     }
