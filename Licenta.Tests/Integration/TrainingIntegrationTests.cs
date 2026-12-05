@@ -1243,7 +1243,7 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(2, (int)Assert.Single(listed[1])["EvaluationWarningCount"]!);
         Assert.Equal((byte)6, await kit.Dataset.StatusAsync("app.usp_TrainingRuns_Start", new StartArgs(token, archived, await kit.StampAsync(token, archived)).ToVersion5Parameters()));
 
-        // This build is written against 006: it reports a version 5 database as not up to date.
+        // This build is written against a later schema: it reports a version 5 database as not up to date.
         using (var app = database.CreateApp())
         {
             Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 5), await app.AppState.GetDatabaseStateAsync());
@@ -1316,10 +1316,10 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var completed = await repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(started.TrainingRunId!.Value, started.Counts!), CancellationToken.None);
         Assert.Equal((DatasetDbStatus.Done, 2, ModelDbState.Challenger), (completed.Status, completed.Version, completed.State));
 
-        // The application reports the database as ready.
+        // This build is written against 007: it reports a version 6 database as not up to date.
         using (var app = database.CreateApp())
         {
-            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 6), await app.AppState.GetDatabaseStateAsync());
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 6), await app.AppState.GetDatabaseStateAsync());
         }
 
         // Applying it again is refused, and changes nothing.
