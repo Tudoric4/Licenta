@@ -41,7 +41,7 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 5 | Modulul de evaluare a datasetului | gata; verificat pe Windows cu poze sintetice (pragurile rămân de verificat pe poze reale) |
 | 6 | Antrenarea inițială, model Champion v1 | gata; verificat pe Windows cu poze sintetice, inclusiv antrenare completă pe placa video (metricile rămân de văzut pe poze reale) |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
-| 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
+| 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | în lucru (branch `pas-8-feedback-reantrenare`; contractul este `docs/feedback.md`, interfețele C# sunt scrise; implementarea împărțită la subagenți) |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
 
 ## Ce s-a făcut la Pasul 7
