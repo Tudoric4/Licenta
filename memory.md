@@ -519,7 +519,8 @@ confirmat raționamentul blocărilor din antetul migrării 006 și drumurile ses
 
 - **Cât un model terminat așteaptă deblocarea, proiectul rămâne al acelei aplicații**: alt
   Admin nu îl poate antrena până când utilizatorul se autentifică, aplicația este închisă sau
-  contul este dezactivat. Nu există o preluare de către alt Admin (întrebare deschisă).
+  contul este dezactivat. Nu există o preluare de către alt Admin (utilizatorul a hotărât pe
+  2026-12-05 că rămâne așa).
 - **Dacă aplicația este închisă cât un model terminat așteaptă deblocarea, modelul se pierde**
   (fișierele sunt șterse la următoarea pornire a unei antrenări).
 - **Dacă baza nu poate fi atinsă exact când rezultatul se înregistrează** (`_Complete` se
@@ -532,8 +533,8 @@ confirmat raționamentul blocărilor din antetul migrării 006 și drumurile ses
 - **Rezoluția de lucru** (răspunsul utilizatorului la întrebarea despre defectele mici: „nu am
   de unde să știu, practic aplicația poate antrena orice vrea un utilizator”): modelele lucrează
   la 512×512 pentru orice proiect. Pentru produse cu defecte foarte mici ar trebui ca rezoluția
-  să fie o setare a proiectului sau ca imaginea să fie împărțită în bucăți; neplanificat,
-  trecut la întrebări.
+  să fie o setare a proiectului sau ca imaginea să fie împărțită în bucăți. Utilizatorul a
+  hotărât pe 2026-12-05 că rămâne 512×512, cu posibilitatea de a reveni.
 - `LicentaDb` a fost adusă la schema 6 pe 2026-12-05 (vezi „Baza reală”).
 - Worktree-urile și branch-urile subagenților acestei completări: cele două aduse în branch și curate au fost șterse; au rămas, neatinse,
   worktree-ul de la Pasul 5 (`.claude/worktrees/agent-a6d9e6c6ea6b2f4ed`) și branch-ul local
@@ -1390,6 +1391,8 @@ Toate sunt închise, cu o precizare la a cincea:
 | Un proiect are o singură antrenare vie, ținută printr-un lease reînnoit la 15 secunde și socotit pierdut după 60 (cerut de utilizator pe 2026-12-05) | Baza nu poate ști altfel dacă aplicația care a pornit rularea mai există; o blocare SQL ținută pe o conexiune putea fi luată de orice client al bazei |
 | Reînnoirea lease-ului nu cere sesiune, dar cere token-ul de lease și un cont pornitor care este încă Admin activ | O antrenare trăiește mai mult decât sesiunea ei; fără condiția pe cont, un cont dezactivat ar putea ține proiectul oricât |
 | Aplicația cere sistemului să nu intre singur în repaus cât rulează o antrenare | O antrenare lungă rulează nesupravegheată; repausul cerut de utilizator nu poate fi împiedicat |
+| Rezoluția de lucru rămâne 512×512 pentru orice proiect; pentru defecte mici se folosește zona de interes (decis de utilizator pe 2026-12-05, „cu posibilitatea de a schimba pe viitor”) | Alternativele (rezoluție aleasă pe proiect, împărțirea imaginii în bucăți) sunt schimbări mari; se revine doar dacă pe poze reale defectele nu se văd în copia de lucru din editorul Brush |
+| Un proiect al cărui model terminat așteaptă autentificarea celui care l-a pornit nu poate fi preluat de alt Admin (decis de utilizator pe 2026-12-05, „cu posibilitatea de a schimba pe viitor”) | Cu un singur calculator și de obicei un singur Admin situația nu apare; dacă se revine, varianta discutată este un buton „Preia proiectul”, cu confirmare |
 | Într-o pagină, lucrul care nu trebuie pierdut când pagina este ocupată așteaptă cu `WhenIdleAsync` și pornește în același pas în care pagina a fost găsită liberă | Sub dispecerul WPF fiecare continuare rulează într-un pas separat; între două pași poate porni altceva |
 
 ## Cerințe ale utilizatorului de ținut minte
@@ -1514,7 +1517,8 @@ Toate sunt închise, cu o precizare la a cincea:
   în original poate dispărea. Soluțiile din plan: zona de interes (există) sau împărțirea
   imaginii în bucăți (nu există). Modelele de la Pasul 6 lucrează tot la 512×512. Răspunsul
   utilizatorului (2026-12-05): nu are de unde ști, aplicația trebuie să meargă pentru orice
-  produs; vezi „Rezoluția de lucru ca setare a proiectului”, mai jos.
+  produs. Hotărât apoi în aceeași zi: rămâne 512×512 (vezi „Decizii luate”); întrebarea este
+  închisă până când utilizatorul o redeschide.
 - **Pragurile verificărilor pe poze reale.** Neclaritatea, expunerea, duplicatele și mai ales
   diversitatea sunt calibrate doar pe imagini sintetice. La prima evaluare a unui dataset real:
   sunt semnalate poze care sunt de fapt în regulă, sau scapă poze evident proaste? Constantele
@@ -1526,13 +1530,6 @@ Toate sunt închise, cu o precizare la a cincea:
 - **Licența ponderilor MiT-B0 (SegFormer)** este cea NVIDIA, doar pentru utilizare
   necomercială (potrivită pentru o lucrare de licență; nu și pentru un produs vândut).
   Encoderul ResNet-34 (U-Net++) este Apache-2.0. Rămâne așa, sau se caută alt encoder?
-- **Rezoluția de lucru ca setare a proiectului** (din răspunsul utilizatorului din 2026-12-05:
-  aplicația trebuie să poată antrena orice produs, iar el nu are de unde ști dacă defectele se
-  văd la 512×512). Se adaugă o rezoluție aleasă pe proiect sau împărțirea imaginii în bucăți?
-  Este o schimbare mare (dataset, măști, modele, memorie); de hotărât înainte de Pasul 9.
-- **Preluarea unui proiect de către alt Admin** cât un model terminat așteaptă autentificarea
-  celui care l-a pornit: acum nu se poate (doar închiderea acelei aplicații sau dezactivarea
-  contului eliberează proiectul). Trebuie?
 - **Repetarea înregistrării rezultatului** când baza nu poate fi atinsă exact în acel moment:
   acum rezultatul se pierde. Se adaugă o repetare sigură (cere o schimbare în `_Complete`, ca
   un apel repetat să fie recunoscut)?
