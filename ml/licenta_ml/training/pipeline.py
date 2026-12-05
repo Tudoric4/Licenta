@@ -641,61 +641,10 @@ class _TrainingJob:
             meta_model=trained.meta_model,
             threshold=trained.threshold,
         )
-        ids = [e.id for e in test]
-        labels = [1 if e.label == "defect" else 0 for e in test]
-        probabilities: list[float] = []
-        verdicts: list[bool] = []
-        model_scores: dict[str, list[float]] = {"patchcore": [], **{n: [] for n in SEGMENTATION_NETWORKS}}
-        tallies = {class_index: metrics.TypeTally() for class_index in self.active}
-        for start in range(0, len(ids), PREDICT_BATCH):
-            batch_ids = ids[start : start + PREDICT_BATCH]
-            images = self.store.images(batch_ids, PURPOSE_TEST, "bundle", None)
-            predictions = self.bundle.predict(images, self.context.raise_if_cancelled)
-            del images
-            for image_id, prediction in zip(batch_ids, predictions, strict=True):
-                probabilities.append(prediction.defect_probability)
-                verdicts.append(prediction.is_defect)
-                for name in model_scores:
-                    model_scores[name].append(prediction.scores[name])
-                metrics.tally_types(
-                    tallies,
-                    truth=self.store.truth(image_id, "bundle"),
-                    predicted_map=prediction.class_map,
-                    is_defect=prediction.is_defect,
-                    predicted_type=prediction.defect_type,
-                )
-            self._within((start + len(batch_ids)) / len(ids))
+        report = measure_test(self.bundle, self.store, test, self.active, self.context.raise_if_cancelled, self._within)
         self.bundle.close()
         self.bundle = None
-
-        confusion = metrics.Confusion.of(labels, verdicts)
-        ok = confusion.false_positives + confusion.true_negatives
-        defect = confusion.true_positives + confusion.false_negatives
-        correct = confusion.true_positives + confusion.true_negatives
-        return {
-            "images": len(ids),
-            "ok": ok,
-            "defect": defect,
-            "true_positives": confusion.true_positives,
-            "false_negatives": confusion.false_negatives,
-            "false_positives": confusion.false_positives,
-            "true_negatives": confusion.true_negatives,
-            "confidence_level": metrics.CONFIDENCE_LEVEL,
-            "accuracy": metrics.clopper_pearson(correct, len(ids)).as_report(),
-            "miss_rate": metrics.clopper_pearson(confusion.false_negatives, defect).as_report(),
-            "false_reject_rate": metrics.clopper_pearson(confusion.false_positives, ok).as_report(),
-            "auroc": metrics.report_number(metrics.auroc(labels, probabilities)),
-            "model_auroc": {
-                name: metrics.report_number(metrics.auroc(labels, values)) for name, values in model_scores.items()
-            },
-            "false_negative_ids": metrics.first_ids(
-                [i for i, label, defect_verdict in zip(ids, labels, verdicts, strict=True) if label == 1 and not defect_verdict]
-            ),
-            "false_positive_ids": metrics.first_ids(
-                [i for i, label, defect_verdict in zip(ids, labels, verdicts, strict=True) if label == 0 and defect_verdict]
-            ),
-            "defect_types": [tallies[c].as_report(c) for c in self.active],
-        }
+        return report
 
     # ---- reports -------------------------------------------------------------------------
 
@@ -784,6 +733,75 @@ class _TrainingJob:
             release_cuda_cache(self.torch)
         if not succeeded:
             self.writer.discard()
+
+
+def measure_test(
+    bundle: Bundle,
+    store: ImageStore,
+    test: Sequence[Any],
+    active: Sequence[int],
+    check_cancelled: Callable[[], None],
+    progress: Callable[[float], None],
+) -> dict[str, Any]:
+    """The ``test`` object of the training result: ``bundle`` predicts the ``test`` images read
+    through ``store`` and the verdicts are measured against the labels and masks.
+
+    Shared by the ``training`` job (its ``testing`` stage) and the ``model_evaluation`` job, so
+    the same model on the same images gives the same numbers. ``active``: the class indexes of
+    the model, ascending. The caller closes ``bundle``."""
+    ids = [e.id for e in test]
+    labels = [1 if e.label == "defect" else 0 for e in test]
+    probabilities: list[float] = []
+    verdicts: list[bool] = []
+    model_scores: dict[str, list[float]] = {"patchcore": [], **{n: [] for n in SEGMENTATION_NETWORKS}}
+    tallies = {class_index: metrics.TypeTally() for class_index in active}
+    for start in range(0, len(ids), PREDICT_BATCH):
+        batch_ids = ids[start : start + PREDICT_BATCH]
+        images = store.images(batch_ids, PURPOSE_TEST, "bundle", None)
+        predictions = bundle.predict(images, check_cancelled)
+        del images
+        for image_id, prediction in zip(batch_ids, predictions, strict=True):
+            probabilities.append(prediction.defect_probability)
+            verdicts.append(prediction.is_defect)
+            for name in model_scores:
+                model_scores[name].append(prediction.scores[name])
+            metrics.tally_types(
+                tallies,
+                truth=store.truth(image_id, "bundle"),
+                predicted_map=prediction.class_map,
+                is_defect=prediction.is_defect,
+                predicted_type=prediction.defect_type,
+            )
+        progress((start + len(batch_ids)) / len(ids))
+
+    confusion = metrics.Confusion.of(labels, verdicts)
+    ok = confusion.false_positives + confusion.true_negatives
+    defect = confusion.true_positives + confusion.false_negatives
+    correct = confusion.true_positives + confusion.true_negatives
+    return {
+        "images": len(ids),
+        "ok": ok,
+        "defect": defect,
+        "true_positives": confusion.true_positives,
+        "false_negatives": confusion.false_negatives,
+        "false_positives": confusion.false_positives,
+        "true_negatives": confusion.true_negatives,
+        "confidence_level": metrics.CONFIDENCE_LEVEL,
+        "accuracy": metrics.clopper_pearson(correct, len(ids)).as_report(),
+        "miss_rate": metrics.clopper_pearson(confusion.false_negatives, defect).as_report(),
+        "false_reject_rate": metrics.clopper_pearson(confusion.false_positives, ok).as_report(),
+        "auroc": metrics.report_number(metrics.auroc(labels, probabilities)),
+        "model_auroc": {
+            name: metrics.report_number(metrics.auroc(labels, values)) for name, values in model_scores.items()
+        },
+        "false_negative_ids": metrics.first_ids(
+            [i for i, label, defect_verdict in zip(ids, labels, verdicts, strict=True) if label == 1 and not defect_verdict]
+        ),
+        "false_positive_ids": metrics.first_ids(
+            [i for i, label, defect_verdict in zip(ids, labels, verdicts, strict=True) if label == 0 and defect_verdict]
+        ),
+        "defect_types": [tallies[c].as_report(c) for c in active],
+    }
 
 
 def _models_report(files: Mapping[str, FileInfo], memory_patches: int, epochs: Mapping[str, int]) -> dict[str, Any]:

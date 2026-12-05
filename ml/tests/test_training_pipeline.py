@@ -119,7 +119,7 @@ def _assert_unit(value: Any) -> None:
 def test_result_has_exactly_the_documented_shape(good_run: Run) -> None:
     result = good_run.result
     assert set(result) == {"engine_version", "duration_seconds", "device", "seed", "dataset", "models", "validation", "test"}
-    assert result["engine_version"] == __version__ == "0.7.0"
+    assert result["engine_version"] == __version__ == "0.8.0"
     assert isinstance(result["duration_seconds"], float) and result["duration_seconds"] > 0
     assert result["device"] == "cpu" and result["seed"] == 1
 

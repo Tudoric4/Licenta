@@ -64,10 +64,11 @@ def test_production_kinds_include_training(settings: Settings) -> None:
 
 
 def test_job_codes_are_not_http_errors() -> None:
-    # Only the lack of memory is both: the training job reports it in its error, and an
-    # inspection request answers it with 507 (same meaning, same message).
-    assert set(JOB_ERRORS) & set(ERRORS) == {"out_of_memory"}
+    # Only the lack of memory and the unusable model are both: a job reports them in its error,
+    # and an inspection request answers them with 507 and 422 (same meaning, same message).
+    assert set(JOB_ERRORS) & set(ERRORS) == {"out_of_memory", "model_unavailable"}
     assert JOB_ERRORS["out_of_memory"] == ERRORS["out_of_memory"][1]
+    assert JOB_ERRORS["model_unavailable"] == ERRORS["model_unavailable"][1]
     with pytest.raises(ValueError):
         JobFailedError("something_else")
 

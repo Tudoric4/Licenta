@@ -21,6 +21,8 @@ The HTTP contract is `docs/api.md`; this folder implements it.
   SegFormer-B0 (`mit.py`, `segformer.py`) and U-Net++ with a ResNet-34 encoder (`resnet.py`,
   `unetpp.py`); `pretrained.py` is the registry of the pretrained files (name, pinned address,
   size, SHA-256, licence).
+- `licenta_ml/retraining/` - the `model_evaluation` job (`docs/feedback.md`): a kept model measured on the
+  test images with the very code of the training job's `testing` stage (`params.py`, `evaluate.py`).
 - `licenta_ml/tools/fetch_weights.py` - downloads every file of that registry into `weights/`
   (run by `setup.ps1`; the server itself never touches the network).
 - `tests/` - pytest suite; runs on CPU on Windows and Linux. Tests that need PyTorch or the

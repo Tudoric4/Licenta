@@ -263,6 +263,11 @@ Parametri:
 - `defect_types` și `images`: aceleași reguli ca la `training`, în plus **fiecare imagine are
   `split` = `test`**, aceeași cheie de proiect ca `model_dir`, iar lista are cel puțin o poză
   `ok` și una `defect`. Orice abatere: `422 invalid_request`.
+- **Tipurile marcate `active` trebuie să fie exact clasele modelului**; altfel jobul eșuează cu
+  `model_unavailable`. Aplicația trimite deci toate tipurile proiectului cu `active` = „este una
+  dintre clasele modelului măsurat” (clasele sunt în raportul păstrat al modelului,
+  `dataset.defect_types`), nu cu starea de acum a tipului: un Admin poate adăuga sau dezactiva
+  un tip după antrenarea Champion-ului, iar matricea de confuzie nu depinde de asta.
 
 Etape: `loading_models`, `testing`. Anularea este verificată la fiecare imagine.
 
@@ -315,7 +320,7 @@ Totul rulează pe fir de fundal. Tipurile de defecte active se citesc cu
    decât `Done` cu starea `Challenger` → `_Finish` (`cancelled` la anulare, altfel `failed` cu
    codul `training_<stare>`), iar starea antrenării este întoarsă apelantului.
 5. Citește datasetul (`DatasetSnapshotReader`), păstrează pozele de test, citește Champion-ul
-   (`usp_Models_Get`), verifică pe disc hash-urile și mărimile fișierelor lui, rulează jobul
+   (`usp_Models_Get`; clasele lui se iau din raportul păstrat), verifică pe disc hash-urile și mărimile fișierelor lui, rulează jobul
    `model_evaluation` și citește rezultatul strict (aceleași reguli ca obiectul `test` al
    antrenării: `TrainingReportJson`); numărul de poze trebuie să fie cel trimis.
 6. `usp_Retraining_Complete`. La 0 șterge folderele modelelor întoarse ca șterse. La 5 închide

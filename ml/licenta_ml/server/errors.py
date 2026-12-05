@@ -29,7 +29,8 @@ ERRORS: Final[dict[str, tuple[int, str]]] = {
 }
 
 
-# Codes a job may end with besides ``internal_error`` (docs/api.md, "Tipul training"). They
+# Codes a job may end with besides ``internal_error`` (docs/api.md, "Tipul training",
+# "Tipul model_evaluation"). They
 # appear only in the ``error`` of a Job object, never as HTTP responses: no status here.
 JOB_ERRORS: Final[dict[str, str]] = {
     "not_enough_data": "The data does not meet the minimum conditions.",
@@ -37,6 +38,7 @@ JOB_ERRORS: Final[dict[str, str]] = {
     "torch_unavailable": "PyTorch is not available.",
     "weights_unavailable": "A pretrained weights file is missing or does not match.",
     "out_of_memory": "Not enough memory.",
+    "model_unavailable": "The model cannot be loaded.",
     "output_unavailable": "The output folder already exists or cannot be written.",
 }
 

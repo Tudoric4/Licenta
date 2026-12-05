@@ -129,7 +129,7 @@ Răspuns rapid, fără GPU și fără PyTorch.
 {
   "status": "ok",
   "api_version": 1,
-  "server_version": "0.7.0",
+  "server_version": "0.8.0",
   "uptime_seconds": 12.4,
   "torch_loaded": false,
   "active_job_id": null
@@ -212,6 +212,9 @@ opririi procesului: ce trebuie păstrat este scris de aplicație în baza de dat
 | `GET /jobs/{id}` | `200` și obiectul `Job`; `404 job_not_found` |
 | `GET /jobs` | `200` și `{ "jobs": [ ... ] }`, cele mai noi întâi |
 | `DELETE /jobs/{id}` | Cere anularea. `202` și obiectul `Job` dacă jobul era activ (starea devine `cancelled` când firul se oprește efectiv); `200` și obiectul `Job` neschimbat dacă era deja terminat; `404 job_not_found` |
+
+Tipurile de joburi: `environment_check`, `dataset_evaluation`, `training` și `model_evaluation`,
+definite mai jos.
 
 `params` poate lipsi; atunci este `{}`. Anularea este cooperativă: jobul verifică cererea de
 anulare între etape (la antrenare, între loturi), deci poate dura puțin.
@@ -433,7 +436,7 @@ Rezultat:
 
 ```json
 {
-  "engine_version": "0.7.0",
+  "engine_version": "0.8.0",
   "duration_seconds": 1834.2,
   "device": "cuda",
   "seed": 1,
@@ -510,6 +513,80 @@ La eșec sau anulare serverul șterge ce a scris în `output_dir`, inclusiv fold
 excepție: o anulare sosită după ce toate cele patru fișiere au fost scrise, dar înainte ca
 jobul să fie marcat reușit, dă `cancelled` cu folderul rămas pe disc; aplicația îl șterge ea
 (o face la orice antrenare care nu ajunge înregistrată în bază).
+
+#### Tipul `model_evaluation` (Pasul 8)
+
+Măsoară din nou un model păstrat pe o listă de poze de test, cu exact codul cu care jobul
+`training` își măsoară modelul în etapa `testing` (`measure_test` din `training/pipeline.py`):
+pentru același model și aceleași poze numerele sunt identice cu cele din raportul antrenării.
+Aplicația îl folosește la re-antrenare, ca să măsoare Champion-ul pe setul fix de test de acum
+(`docs/feedback.md`). Nu scrie nimic pe disc.
+
+Parametri:
+
+```json
+{
+  "model_dir": "projects/0f8fad5bd9cb469fa16570867728950e/models/9b2d5b4678f14f0f8d8c1f6f0e2a7c11",
+  "sha256": { "patchcore": "<64 hex>", "segformer": "<64 hex>", "unetpp": "<64 hex>", "meta": "<64 hex>" },
+  "defect_types": [ { "class_index": 1, "active": true } ],
+  "images": [
+    {
+      "id": 1024,
+      "path": "projects/0f8fad5bd9cb469fa16570867728950e/work/7c9e6679742540de944be07fc1f90ae7.png",
+      "label": "defect",
+      "split": "test",
+      "mask_path": "projects/0f8fad5bd9cb469fa16570867728950e/masks/3f2504e04f8911d39a0c0305e82c3301.png",
+      "group": 17
+    }
+  ]
+}
+```
+
+| Câmp | Reguli |
+|---|---|
+| `model_dir`, `sha256` | Ca la `POST /inference/sessions`: forma `projects/<32 hex>/models/<32 hex>`, cu litere mici, și cele patru hash-uri de 64 de cifre hexazecimale mici, nimic în plus |
+| `defect_types`, `images` | Aceleași reguli ca la `training` (1–32 de tipuri; 1–20000 de poze; `id`, `path` și `mask_path` fără repetări; `mask_path` doar la `defect`; `group` obligatoriu) |
+| `images[].split` | Mereu `test`: o poză cu `train` este respinsă |
+| `images[].label` | Lista are cel puțin o poză `ok` și una `defect` |
+| Proiectul | `model_dir` și toate căile imaginilor și măștilor au aceeași cheie de proiect |
+
+Orice abatere este `422 invalid_request` la `POST /jobs`, înainte ca jobul să existe. Tipurile
+`active` din `defect_types` trebuie să fie exact cele ale modelului (`classes` din
+`POST /inference/sessions`); altfel numerele nu ar avea sens și jobul eșuează cu
+`model_unavailable`.
+
+Etape (`stage`), în ordine: `loading_models` (primele 5% din progres), `testing`. Anularea este
+verificată la fiecare imagine citită și la fiecare lot de predicție.
+
+Rezultat:
+
+```json
+{
+  "engine_version": "0.8.0",
+  "duration_seconds": 4.2,
+  "device": "cuda",
+  "test": { "images": 76, "ok": 60, "defect": 16, "true_positives": 16, "...": "..." }
+}
+```
+
+`test` are exact forma și regulile obiectului `test` din rezultatul jobului `training`
+(matricea de confuzie, intervalele Clopper–Pearson, AUROC, id-urile greșite, tipurile de
+defecte).
+
+Jobul ajunge `failed` cu unul dintre codurile de mai jos în `error.code`:
+
+| `error.code` | Când |
+|---|---|
+| `model_unavailable` | Un fișier al modelului lipsește, nu are SHA-256-ul primit sau are conținut invalid; sau tipurile active nu sunt ale modelului |
+| `dataset_unreadable` | O imagine sau o mască lipsește ori nu este fișierul așteptat |
+| `torch_unavailable` | PyTorch nu este instalat sau nu se poate încărca |
+| `out_of_memory` | Memoria plăcii video (sau a calculatorului) nu a ajuns |
+| `internal_error` | Orice altceva |
+
+Ponderile se încarcă doar din `safetensors`, după compararea SHA-256 (`load_bundle`, ca la
+inferență). Ca orice job, nu rulează cât există o sesiune de inspecție (`409 gpu_busy`), și
+invers. La sfârșit, cu sau fără eroare, modelul iese de pe placa video și memoria ei este
+eliberată.
 
 #### Ponderile preantrenate ale rețelelor de segmentare
 
@@ -677,19 +754,9 @@ a fi folosit (identificator de 32 hex, numere finite, câmpuri obligatorii, prob
 marcați, `mask_png` base64 valid de PNG de cel mult 1 MiB și prezent exact când `defect_pixels` este
 mai mare ca 0); orice abatere este `MlErrorKind.InvalidResponse`.
 
-## Endpoint-uri planificate pentru Pasul 8
+## Pasul 8
 
-| Pas | Cerere | Rol |
-|---|---|---|
-| 8 | `POST /jobs`, `kind: "retraining"` | Antrenează un Challenger și îl compară cu Championul pe același set fix de test. Rezultat: metricile ambelor modele și decizia de promovare |
-
-Reguli care se aplică și acolo:
-
-- Ponderile se încarcă doar din `safetensors`, din interiorul rădăcinii de date, după
-  compararea SHA-256 cu valoarea primită de la aplicație (care o are din baza de date).
-- Setul fix de test este marcat de aplicație în parametrii jobului; serverul refuză un job de
-  antrenare în care aceeași imagine (sau același grup de aproape-duplicate) apare și la
-  antrenare, și la test.
+Re-antrenarea folosește jobul `training` și jobul `model_evaluation` (vezi „Tipul `model_evaluation` (Pasul 8)”); decizia de promovare o ia baza de date, nu serverul ML (`docs/feedback.md`).
 
 ## Limite cunoscute
 
