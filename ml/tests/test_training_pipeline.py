@@ -299,10 +299,10 @@ def test_inner_validation_is_separate_from_its_run_and_fold(good_run: Run) -> No
     test_ids = set(good_run.dataset.ids(split="test"))
     for key, ids in validation.items():
         model, fold = key
-        assert fold is not None  # the final models do not validate
         assert not ids & train[key]
-        assert not ids & folds[fold]
         assert not ids & test_ids
+        if fold is not None:
+            assert not ids & folds[fold]
     # Segmentation never trains on a defect without a usable mask (ids 23: no mask, 24: type 3 only).
     for ids in train.values():
         assert not ids & {23, 24}
@@ -537,6 +537,43 @@ def test_out_of_memory_releases_everything(shared_dataset: TrainingDataset, even
     assert all(b.closed for b in log.backbones) and all(p.closed for p in log.patchcores)
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        # PyTorch's CPU allocator on Windows, word for word.
+        "[enforce fail at alloc_cpu.cpp:121] data. DefaultCPUAllocator: not enough memory: "
+        "you tried to allocate 17592186044416 bytes.",
+        "[enforce fail at alloc_cpu.cpp:118] err == 0. DefaultCPUAllocator: can't allocate memory: "
+        "you tried to allocate 17592186044416 bytes. Error code 12 (Cannot allocate memory)",
+        "CUDA error: out of memory",
+        "cuDNN error: CUDNN_STATUS_ALLOC_FAILED",
+    ],
+)
+def test_allocator_runtime_errors_are_out_of_memory(shared_dataset: TrainingDataset, message: str) -> None:
+    def fail(name: str) -> None:
+        if name == "build_segformer":
+            raise RuntimeError(message)
+
+    _expect_failure(shared_dataset, "out_of_memory", max_epochs=1, factories=fake_factories(fail_in=fail))
+
+
+def test_another_runtime_error_is_not_called_out_of_memory(shared_dataset: TrainingDataset) -> None:
+    def fail(name: str) -> None:
+        if name == "build_segformer":
+            raise RuntimeError("shape mismatch")
+
+    params = shared_dataset.params(max_epochs=1)
+    with pytest.raises(TrainingInternalError):
+        run_training(
+            shared_dataset.root,
+            TrainingParams.model_validate(params),
+            RecordingContext(),
+            factories=fake_factories(fail_in=fail),
+            device="cpu",
+        )
+    assert not shared_dataset.root.joinpath(*params["output_dir"].split("/")).exists()
+
+
 def test_host_memory_error_is_out_of_memory(shared_dataset: TrainingDataset) -> None:
     def fail(name: str) -> None:
         if name == "build_segformer":
@@ -640,10 +677,95 @@ def test_pipeline_module_exposes_the_documented_stages() -> None:
     assert sum(weight for _, weight in pipeline.STAGES) == pytest.approx(1.0)
 
 
-def test_final_epochs_is_the_upper_median() -> None:
-    assert pipeline._final_epochs([3, 9, 5], 60) == 5
-    assert pipeline._final_epochs([3, 9], 60) == 9
-    assert pipeline._final_epochs([70], 60) == 60
+def test_the_final_networks_stop_on_a_part_of_their_own_training_images(good_run: Run) -> None:
+    """A final network is chosen like a fold model (best epoch on images kept aside), never
+    by a fixed number of epochs: the last epoch of such a run can be a network that finds
+    nothing, and only the test set would tell."""
+    dataset = good_run.dataset
+    usable = set(dataset.ids(split="train")) - {23, 24}  # 23: no mask, 24: an inactive type only
+    for model in ("segformer", "unetpp"):
+        trained = {i for p, m, fold, ids in good_run.audit.records
+                   if p == PURPOSE_SEGMENTATION_TRAIN and m == model and fold is None for i in ids}
+        validated = {i for p, m, fold, ids in good_run.audit.records
+                     if p == PURPOSE_SEGMENTATION_VALIDATION and m == model and fold is None for i in ids}
+        assert validated, model
+        assert not trained & validated
+        assert trained | validated <= usable
+        # Every annotated picture is used (an epoch draws only a part of the OK ones).
+        assert usable - set(dataset.ids(split="train", label="ok")) <= trained | validated
+        group_of = {image["id"]: image["group"] for image in dataset.images}
+        assert not {group_of[i] for i in trained} & {group_of[i] for i in validated}
+        assert 1 <= good_run.result["models"][model]["epochs"] <= good_run.params["max_epochs"]
+
+
+def _scripted_training(
+    dataset: TrainingDataset, monkeypatch: pytest.MonkeyPatch, script: list[tuple[float, float]]
+) -> tuple[int, int]:
+    """Trains a fake network while the validation answers ``script`` (Dice, loss), one entry
+    per epoch. Returns (the epoch kept, the epochs trained)."""
+    import torch
+
+    from licenta_ml.training import segtrain
+    from licenta_ml.training.data import DEFAULT_CACHE_BYTES, ImageStore
+    from training_synthetic import fake_network
+
+    request = TrainingParams.model_validate(dataset.params()).to_request()
+    store = ImageStore(root=dataset.root, entries=request.images, active_classes=request.active_classes,
+                       cache_bytes=DEFAULT_CACHE_BYTES, audit=None, check_cancelled=lambda: None)
+    store.read_all(lambda fraction: None)
+    ok = dataset.ids(split="train", label="ok")
+    annotated = [i for i in dataset.ids(split="train", label="defect") if store.is_annotated(i)]
+    calls: list[int] = []
+
+    def scripted(*args: Any, **kwargs: Any) -> tuple[float, float]:
+        calls.append(len(calls))
+        return script[len(calls) - 1]
+
+    monkeypatch.setattr(segtrain, "_validate", scripted)
+    result = segtrain.train_network(
+        torch,
+        lambda: fake_network("unetpp", len(request.active_classes) + 1),
+        name="unetpp",
+        data=segtrain.RunData(tuple(ok[2:] + annotated[1:]), tuple(ok[:2] + annotated[:1]), frozenset(ok)),
+        store=store,
+        fold=None,
+        device="cpu",
+        max_epochs=len(script),
+        seed=5,
+        recipe=segtrain.SegmentationRecipe(batch_size=4, patience=2, min_epochs=1, ok_per_annotated=1, min_ok_per_epoch=4),
+        progress=lambda fraction: None,
+        check_cancelled=lambda: None,
+    )
+    return result.epochs, len(calls)
+
+
+def test_a_network_still_learning_is_not_stopped_before_it_finds_the_defects(
+    shared_dataset: TrainingDataset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seen on the target laptop: U-Net++ spent 27 epochs with a Dice near zero while its
+    validation loss kept falling, then reached 0.9. Patience counted on the Dice alone kept
+    the network of epoch 12, which found nothing."""
+    # A small Dice by chance in the first epoch, then none at all while the loss keeps falling.
+    plateau = [(0.02, 2.0), *[(0.0, 2.0 - 0.1 * epoch) for epoch in range(1, 6)]]
+    script = [*plateau, (0.8, 1.35), (0.8, 1.35), (0.8, 1.35), (0.8, 1.35), (0.8, 1.35)]
+    kept, trained = _scripted_training(shared_dataset, monkeypatch, script)
+    assert kept == 7
+    assert trained == 9  # two epochs without any progress after the best one, then it stops
+
+
+def test_training_stops_when_neither_the_dice_nor_the_loss_improves(
+    shared_dataset: TrainingDataset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = [(0.5, 1.0)] * 8
+    assert _scripted_training(shared_dataset, monkeypatch, script) == (1, 3)
+
+
+def test_a_worse_dice_with_a_loss_lower_by_noise_runs_out_of_patience(
+    shared_dataset: TrainingDataset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loss lower only by noise is not learning."""
+    script = [(0.5, 1.0), *[(0.4, 1.0 - 1e-4 * epoch) for epoch in range(1, 8)]]
+    assert _scripted_training(shared_dataset, monkeypatch, script) == (1, 3)
 
 
 Unused = Callable[..., None]

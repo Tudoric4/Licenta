@@ -179,6 +179,10 @@ internal sealed class TrainingService : ITrainingService
         // 3. Folders of runs this start closed as abandoned belong to nobody any more.
         await DeleteFoldersAsync(storageKey, start.AbandonedModelKeys);
 
+        // So do folders no row answers for: a run closed as failed while its job was still
+        // writing, or an application that stopped between a database call and the deletion.
+        await SweepModelFoldersAsync(projectId, storageKey, modelKey);
+
         var expected = Count(snapshot.Images);
         if (counted != expected)
         {
@@ -371,7 +375,10 @@ internal sealed class TrainingService : ITrainingService
         SetChampionRecord record;
         try
         {
-            record = await _training.SetChampionAsync(current.Token, modelId, cancellationToken).ConfigureAwait(false);
+            // Not cancellable once sent: the answer carries the folders to delete and says
+            // whether the champion changed.
+            cancellationToken.ThrowIfCancellationRequested();
+            record = await _training.SetChampionAsync(current.Token, modelId, CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
@@ -390,9 +397,21 @@ internal sealed class TrainingService : ITrainingService
         }
 
         _logger.ModelMadeChampion(modelId, projectId, current.User.UserId);
-        if (record.RemovedModelKeys.Count > 0 && await FindStorageKeyAsync(projectId).ConfigureAwait(false) is { } storageKey)
+        if (record.RemovedModelKeys.Count > 0)
         {
-            await DeleteFoldersAsync(storageKey, record.RemovedModelKeys).ConfigureAwait(false);
+            // The champion has changed whatever happens here: a folder that cannot be found or
+            // deleted now only takes up space until the next training of the project.
+            try
+            {
+                if (await FindStorageKeyAsync(projectId).ConfigureAwait(false) is { } storageKey)
+                {
+                    await DeleteFoldersAsync(storageKey, record.RemovedModelKeys).ConfigureAwait(false);
+                }
+            }
+            catch (DataAccessException ex)
+            {
+                _logger.ModelFoldersNotSwept(projectId, "the project could not be read", ex);
+            }
         }
 
         return DatasetStatus.Done;
@@ -539,13 +558,44 @@ internal sealed class TrainingService : ITrainingService
             && dataset.TestOk == counts.TestOk
             && dataset.TestDefect == counts.TestDefect
             && dataset.TrainDefectAnnotated == annotated
-            && dataset.DefectTypes.Select(t => t.ClassIndex).SequenceEqual(activeTypes);
+            && dataset.DefectTypes.Select(t => t.ClassIndex).SequenceEqual(activeTypes)
+            && dataset.DefectTypes.Select(t => (t.ClassIndex, t.Test)).SequenceEqual(report.Test.DefectTypes.Select(t => (t.ClassIndex, t.Images)))
+            && AreTestImages(report.Test.FalseNegativeIds, snapshot.Images, ImageLabel.Defect)
+            && AreTestImages(report.Test.FalsePositiveIds, snapshot.Images, ImageLabel.Ok);
         if (!matches)
         {
             return null;
         }
 
         return TrainingReportJson.StoredText(report) is { } text ? (report, text) : null;
+    }
+
+    /// <summary>True when every id is an image of the fixed test set that carries the given label.</summary>
+    private static bool AreTestImages(IReadOnlyList<long> ids, IReadOnlyList<DatasetImage> images, ImageLabel label)
+    {
+        if (ids.Count == 0)
+        {
+            return true;
+        }
+
+        var allowed = new HashSet<long>();
+        foreach (var image in images)
+        {
+            if (image.Split == DatasetSplit.Test && image.Label == label)
+            {
+                allowed.Add(image.ImageId);
+            }
+        }
+
+        foreach (var id in ids)
+        {
+            if (!allowed.Contains(id))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static TrainingRunResult Ended(TrainingStatus status) => new(status, null, null, null, null);
@@ -794,6 +844,87 @@ internal sealed class TrainingService : ITrainingService
     }
 
     private Task DeleteFolderAsync(Guid storageKey, Guid modelKey) => DeleteFoldersAsync(storageKey, [modelKey]);
+
+    /// <summary>
+    /// Deletes the model folders of a project that belong neither to a model in the database nor
+    /// to the run just started. Called right after a start: the start closed every other running
+    /// run of the project, so no folder that exists now can still become a model. The folders are
+    /// listed first and the models read after: a folder created later is never judged, and one
+    /// whose model is recorded meanwhile is found among the models. Never throws; when either
+    /// list cannot be read nothing is deleted.
+    /// </summary>
+    private async Task SweepModelFoldersAsync(int projectId, Guid storageKey, Guid currentKey)
+    {
+        List<Guid> candidates;
+        try
+        {
+            candidates = await Task.Run(() => _store.ListModelFolders(storageKey).Where(key => key != currentKey).ToList());
+        }
+        catch (StorageException ex)
+        {
+            _logger.ModelFoldersNotSwept(projectId, "the folder could not be read", ex);
+            return;
+        }
+
+        if (candidates.Count == 0)
+        {
+            // The usual case: nothing to ask the database about.
+            return;
+        }
+
+        if (Token(nameof(SweepModelFoldersAsync)) is not { } token)
+        {
+            return;
+        }
+
+        ModelListRecord models;
+        try
+        {
+            models = await _training.ListModelsAsync(token, projectId, CancellationToken.None);
+        }
+        catch (DataAccessException ex)
+        {
+            _logger.ModelFoldersNotSwept(projectId, "the models could not be listed", ex);
+            return;
+        }
+        finally
+        {
+            SessionContext.Zero(token);
+        }
+
+        if (models.Status != DatasetDbStatus.Done)
+        {
+            _logger.ModelFoldersNotSwept(projectId, models.Status.ToString(), null);
+            return;
+        }
+
+        var keep = new HashSet<Guid>();
+        foreach (var model in models.Models)
+        {
+            keep.Add(model.ModelKey);
+        }
+
+        await Task.Run(() =>
+        {
+            foreach (var key in candidates)
+            {
+                if (keep.Contains(key))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    _store.DeleteModelFolder(storageKey, key);
+                    _logger.OrphanModelFolderDeleted(key, projectId);
+                }
+                catch (StorageException ex)
+                {
+                    _logger.ModelFolderNotDeleted(key, ex);
+                }
+            }
+        });
+    }
 
     /// <summary>Deletes model folders on the thread pool; a folder that cannot be deleted is only logged.</summary>
     private Task DeleteFoldersAsync(Guid storageKey, IReadOnlyList<Guid> modelKeys)

@@ -102,6 +102,20 @@ def _repeat_path(params: dict[str, Any]) -> None:
     params["images"][1]["path"] = params["images"][0]["path"]
 
 
+def _second_defect_with_mask(mask: str) -> Mutation:
+    def mutate(params: dict[str, Any]) -> None:
+        params["images"][1]["label"] = "defect"
+        params["images"][1]["mask_path"] = mask
+
+    return mutate
+
+
+def test_two_images_with_their_own_masks_are_accepted() -> None:
+    params = valid()
+    _second_defect_with_mask(f"projects/{PROJECT}/masks/{'b' * 32}.png")(params)
+    assert TrainingParams.model_validate(params).to_request().images[0].mask_path is not None
+
+
 INVALID: dict[str, Mutation] = {
     # numbers
     "seed_negative": _set(("seed",), -1),
@@ -149,6 +163,8 @@ INVALID: dict[str, Mutation] = {
     "id_string": _set(("images", 0, "id"), "1024"),
     "id_repeated": _set(("images", 1, "id"), 1024),
     "path_repeated": _repeat_path,
+    # A train image's mask given again to a test image: the test ground truth would be trained on.
+    "mask_repeated": _second_defect_with_mask(MASK),
     "path_uppercase": _set(("images", 0, "path"), WORK.replace("7c9e", "7C9E")),
     "path_wrong_folder": _set(("images", 0, "path"), WORK.replace("/work/", "/masks/")),
     "path_dotdot": _set(("images", 0, "path"), f"projects/{PROJECT}/work/../../{'a' * 32}.png"),
@@ -190,7 +206,13 @@ def test_too_many_images_are_rejected() -> None:
     params = valid()
     template = params["images"][0]
     params["images"] = [
-        {**template, "id": index + 1, "path": f"projects/{PROJECT}/work/{index:032x}.png"} for index in range(20001)
+        {
+            **template,
+            "id": index + 1,
+            "path": f"projects/{PROJECT}/work/{index:032x}.png",
+            "mask_path": f"projects/{PROJECT}/masks/{index:032x}.png",
+        }
+        for index in range(20001)
     ]
     with pytest.raises(ValidationError):
         TrainingParams.model_validate(params)

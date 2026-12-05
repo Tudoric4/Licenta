@@ -33,7 +33,19 @@ classes perfectly, which is common on small, easy datasets."""
 
 _MAX_ITERATIONS: Final = 100
 _TOLERANCE: Final = 1e-10
-_MIN_STD: Final = 1e-12
+_MIN_RELATIVE_STD: Final = 1e-6
+"""A feature whose standard deviation is below this (times ``max(1, |mean|)``) is treated as
+constant. The features are float32 values: a network that saturates gives 1.0 on almost every
+row and a value one rounding step away (6e-8) on a few, and that spread is rounding, not
+information. The floor sits just above float32 resolution and no higher: a rare, small defect
+(an area of 0.01 on 2 rows of 300) has a spread of 1e-3 and is exactly what must keep its weight."""
+
+MAX_ABS_Z: Final = 10.0
+"""Standardised values are clipped to this many deviations, when fitting and when predicting.
+A feature that barely varied in training would otherwise turn a modest change seen later into
+hundreds of deviations and decide the verdict alone; beyond 10 deviations a value says "far
+outside what was seen" and nothing more. Saved with the model, so a later change of this
+constant does not change what an existing model computes."""
 
 FloatMatrix = npt.NDArray[np.float64]
 FloatVector = npt.NDArray[np.float64]
@@ -67,7 +79,10 @@ def sigmoid(z: FloatVector) -> FloatVector:
 class Standardizer:
     mean: tuple[float, ...]
     std: tuple[float, ...]
-    """Population standard deviation; a constant feature gets 1 (it then becomes all zeros)."""
+    """Population standard deviation; a constant feature (up to float32 rounding) gets 1: it is
+    then only centred, and carries next to no weight."""
+    clip: float = MAX_ABS_Z
+    """Largest absolute standardised value (see ``MAX_ABS_Z``)."""
 
     @staticmethod
     def fit(features: FloatMatrix) -> Standardizer:
@@ -76,14 +91,16 @@ class Standardizer:
             raise ValueError("no rows")
         mean = matrix.mean(axis=0)
         std = matrix.std(axis=0)
-        std = np.where(std < _MIN_STD, 1.0, std)
+        floor = _MIN_RELATIVE_STD * np.maximum(1.0, np.abs(mean))
+        std = np.where(std < floor, 1.0, std)
         return Standardizer(tuple(float(v) for v in mean), tuple(float(v) for v in std))
 
     def apply(self, features: FloatMatrix) -> FloatMatrix:
         matrix = _matrix(features)
         if matrix.shape[1] != len(self.mean):
             raise ValueError("wrong number of features")
-        return (matrix - np.asarray(self.mean)) / np.asarray(self.std)
+        scaled = (matrix - np.asarray(self.mean)) / np.asarray(self.std)
+        return np.clip(scaled, -self.clip, self.clip)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +181,11 @@ class MetaModel:
     def to_json(self) -> dict[str, Any]:
         return {
             "features": list(self.features),
-            "standardization": {"mean": list(self.standardizer.mean), "std": list(self.standardizer.std)},
+            "standardization": {
+                "mean": list(self.standardizer.mean),
+                "std": list(self.standardizer.std),
+                "clip": self.standardizer.clip,
+            },
             "logistic_regression": {
                 "coefficients": list(self.logistic.coefficients),
                 "intercept": self.logistic.intercept,
@@ -183,11 +204,14 @@ class MetaModel:
             raise ValueError("repeated feature")
         count = len(names)
         standardization = data["standardization"]
-        _keys(standardization, {"mean", "std"})
+        _keys(standardization, {"mean", "std", "clip"})
         mean = _numbers(standardization["mean"], count)
         std = _numbers(standardization["std"], count)
         if any(s <= 0 for s in std):
             raise ValueError("invalid standard deviation")
+        clip = _number(standardization["clip"])
+        if clip <= 0:
+            raise ValueError("invalid clip")
         logistic = data["logistic_regression"]
         _keys(logistic, {"coefficients", "intercept", "l2"})
         coefficients = _numbers(logistic["coefficients"], count)
@@ -196,7 +220,7 @@ class MetaModel:
         if l2 <= 0:
             raise ValueError("invalid penalty")
         return MetaModel(
-            tuple(names), Standardizer(mean, std), LogisticModel(coefficients, intercept, l2)
+            tuple(names), Standardizer(mean, std, clip), LogisticModel(coefficients, intercept, l2)
         )
 
 

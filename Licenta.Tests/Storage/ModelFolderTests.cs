@@ -192,6 +192,56 @@ public sealed class ModelFolderTests : IDisposable
         Assert.True(File.Exists(Path.Combine(ModelFolder, ".meta.json.0a1b2c3d4e5f6071.partial", "keep.txt")));
     }
 
+    // ----- listing -----
+
+    [Fact]
+    public void A_project_without_a_models_folder_has_no_model_folders()
+    {
+        Assert.Empty(_store.ListModelFolders(Storage));
+
+        Directory.CreateDirectory(Full($"projects/{Storage:N}"));
+        Assert.Empty(_store.ListModelFolders(Storage));
+    }
+
+    [Fact]
+    public void Only_real_folders_named_by_a_key_are_listed()
+    {
+        WriteModel(ProjectPaths.MetaFile);
+        var second = Guid.Parse("0a0b0c0d-0e0f-1011-1213-141516171819");
+        var models = Full(ProjectPaths.ModelsFolder(Storage));
+        Directory.CreateDirectory(Path.Combine(models, second.ToString("N")));
+        Directory.CreateDirectory(Path.Combine(models, "notes"));
+        Directory.CreateDirectory(Path.Combine(models, second.ToString("D")));
+        Directory.CreateDirectory(Path.Combine(models, new string('g', 32)));
+        File.WriteAllBytes(Path.Combine(models, new string('a', 32)), [1]);
+
+        // Another project's folders are not this project's.
+        Directory.CreateDirectory(Full(ProjectPaths.ModelFolder(Guid.NewGuid(), Guid.NewGuid())));
+
+        Assert.Equal(new[] { Model, second }.Order(), _store.ListModelFolders(Storage).Order());
+    }
+
+    [WindowsFact]
+    public void A_model_folder_that_is_a_junction_is_not_listed()
+    {
+        WriteModel(ProjectPaths.MetaFile);
+        var linked = Guid.Parse("0a0b0c0d-0e0f-1011-1213-141516171819");
+        Links.Junction(Path.Combine(Full(ProjectPaths.ModelsFolder(Storage)), linked.ToString("N")), _outside.Path);
+
+        Assert.Equal([Model], _store.ListModelFolders(Storage));
+    }
+
+    [WindowsFact]
+    public void A_models_folder_that_is_a_junction_is_refused()
+    {
+        Directory.CreateDirectory(Path.Combine(_outside.Path, Model.ToString("N")));
+        var models = Full(ProjectPaths.ModelsFolder(Storage));
+        Directory.CreateDirectory(Path.GetDirectoryName(models)!);
+        Links.Junction(models, _outside.Path);
+
+        Assert.Throws<StorageException>(() => _store.ListModelFolders(Storage));
+    }
+
     [WindowsFact]
     public void A_model_folder_that_is_a_junction_is_refused_and_its_target_untouched()
     {

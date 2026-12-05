@@ -246,6 +246,16 @@ Partea C#: `IUserAdminService` (`Licenta.Core/Users`) și `IUserPreferencesServi
 aplicația nu este blocată, și scoate utilizatorul la ecranul de login când sesiunea a fost
 revocată (cont dezactivat, parolă resetată) sau a expirat.
 
+Cât timp aplicația este blocată, serverul nu este întrebat, ca o sesiune părăsită să poată
+expira după `SessionIdleMinutes`. Singura excepție este o lucrare care a cerut-o prin
+`ISessionGuard.KeepSessionAlive` (acum doar o antrenare în curs): rezultatul ei poate fi
+înregistrat doar cu o sesiune validă, iar ea poate dura mai mult decât `SessionIdleMinutes`.
+Atunci întrebarea periodică rămâne și sub blocare, deci sesiunea nu expiră ca inactivă până
+la sfârșitul lucrării. Ecranul rămâne blocat, iar durata totală a sesiunii
+(`SessionAbsoluteHours`) nu se prelungește. Un răspuns „sesiune încheiată” sosit în timp ce o
+deblocare înlocuiește sesiunea este ignorat (poate fi despre sesiunea veche); următoarea
+întrebare îl confirmă sau nu.
+
 Blocarea la inactivitate din interfață nu închide sesiunea de pe server. Deblocarea este un
 login nou cu parola utilizatorului curent (aceleași limite de încercări), care înlocuiește
 sesiunea veche.

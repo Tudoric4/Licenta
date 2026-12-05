@@ -353,6 +353,68 @@ public sealed class TrainingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Folders_that_belong_to_no_model_are_deleted_after_the_start_and_the_others_kept()
+    {
+        FilesAppearWithTheJob();
+        var champion = Guid.NewGuid();
+        var orphan = Guid.NewGuid();
+        var another = Guid.NewGuid();
+        _training.ModelsResult = new ModelListRecord(DatasetDbStatus.Done, [Row(state: ModelDbState.Champion, key: champion)]);
+        _store.ModelFoldersOnDisk.AddRange([champion, orphan, another]);
+
+        // The folder of the run being started, should it exist already, is not an orphan either.
+        _store.FoldersFoundAtListing = () => [ModelKey];
+
+        var result = await _service.TrainAsync(ProjectId, Settings);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal([(StorageKey, orphan), (StorageKey, another)], _store.DeletedModelFolders);
+        Assert.Equal([champion, ModelKey], _store.ModelFoldersOnDisk);
+        Assert.Contains("training:ListModelsAsync", _journal);
+        Assert.True(_journal.IndexOf("training:StartTrainingRunAsync") < _journal.IndexOf("delete-model:" + orphan.ToString("N")));
+    }
+
+    [Theory]
+    [InlineData((byte)DatasetDbStatus.Unauthorized)]
+    [InlineData((byte)DatasetDbStatus.NotFound)]
+    public async Task No_folder_is_swept_when_the_models_cannot_be_listed(byte status)
+    {
+        FilesAppearWithTheJob();
+        _training.ModelsResult = new ModelListRecord((DatasetDbStatus)status, []);
+        _store.ModelFoldersOnDisk.Add(Guid.NewGuid());
+
+        var result = await _service.TrainAsync(ProjectId, Settings);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Empty(_store.DeletedModelFolders);
+    }
+
+    [Fact]
+    public async Task Without_other_folders_on_disk_the_models_are_not_even_listed()
+    {
+        FilesAppearWithTheJob();
+        _store.FoldersFoundAtListing = () => [ModelKey];
+
+        var result = await _service.TrainAsync(ProjectId, Settings);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.DoesNotContain("training:ListModelsAsync", _journal);
+    }
+
+    [Fact]
+    public async Task A_folder_listing_that_fails_does_not_stop_the_training()
+    {
+        FilesAppearWithTheJob();
+        _store.FailFolderListing = true;
+
+        var result = await _service.TrainAsync(ProjectId, Settings);
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Empty(_store.DeletedModelFolders);
+    }
+
+    [Fact]
     public async Task Counts_that_differ_from_the_images_read_close_the_run_without_a_job()
     {
         _training.StartResult = _training.StartResult with { Counts = new TrainingSetCounts(3, 2, 2, 3) };

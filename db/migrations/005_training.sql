@@ -48,8 +48,21 @@
     its ProjectId first without a lock (it never changes), then lock the project row and read the
     run or model again under the lock. All writes of one project's runs and models are therefore
     serialized on that row. A ModelKey is unique across projects: usp_TrainingRuns_Start also takes
-    UPDLOCK, HOLDLOCK on its key range in both tables, after the project row, so two starts with the
-    same key are serialized there and the loser gets status 2, never a unique-key error.
+    UPDLOCK, HOLDLOCK on its key range in dbo.TrainingRuns, after the project row, so two starts
+    with the same key are serialized there and the loser gets status 2, never a unique-key error.
+    (dbo.Models needs no such check: a model's key is the key of its run, which exists as long as
+    the model does.) That key range can reach a row of another project: two starts in projects
+    that are both deleting old runs can, rarely, wait on each other; the repository retries a
+    deadlock victim once.
+
+    Apart from that key range, a transaction locks only rows of its own project. Every statement
+    inside a transaction that finds rows by ProjectId carries FORCESEEK:
+    on small tables the optimizer would otherwise scan the whole table and stop at rows another
+    project's transaction holds locked, which, together with a lock that project is waiting for,
+    is a deadlock between two projects. The two list procedures read outside any transaction and
+    carry no hint: a reader that holds no lock cannot close a circle, while a forced seek with
+    key lookups could (index row held, table row wanted, against a delete that holds them the
+    other way round).
 */
 
 IF OBJECT_ID(N'dbo.SchemaVersion', N'U') IS NULL
@@ -268,9 +281,9 @@ BEGIN
         FROM dbo.Projects WITH (UPDLOCK, HOLDLOCK)
         WHERE ProjectId = @TargetId;
 
-        -- A ModelKey is unique across projects: its key ranges are locked too, after the project.
+        -- A ModelKey is unique across projects: its key range is locked too, after the project.
+        -- (A model's key is always the key of an existing run: FK_Models_TrainingRuns.)
         SELECT @KeyUsed = 1 FROM dbo.TrainingRuns WITH (UPDLOCK, HOLDLOCK) WHERE ModelKey = @NewKey;
-        SELECT @KeyUsed = 1 FROM dbo.Models WITH (UPDLOCK, HOLDLOCK) WHERE ModelKey = @NewKey;
 
         SELECT @StillAdmin = 1
         FROM internal.tvf_ValidSession(@TokenHash, @Now)
@@ -317,10 +330,11 @@ BEGIN
 
                 -- A run left running belongs to an application that went away: it is closed, and
                 -- its folder, which nothing owns any more, is returned for deletion.
-                UPDATE dbo.TrainingRuns
+                UPDATE r
                 SET State = 'abandoned', FinishedAt = @Now
                 OUTPUT inserted.ModelKey INTO @Abandoned (ModelKey)
-                WHERE ProjectId = @TargetId AND State = 'running';
+                FROM dbo.TrainingRuns AS r WITH (FORCESEEK)
+                WHERE r.ProjectId = @TargetId AND r.State = 'running';
 
                 INSERT INTO dbo.TrainingRuns (ProjectId, State, ModelKey, DatasetStamp, EvaluationId, EvaluationVerdict,
                                               EvaluationWarningCount, Seed, MaxMissRatePermille,
@@ -335,14 +349,14 @@ BEGIN
                 -- Retention: the newest 50 runs of the project are kept, and every run that still
                 -- has a model (at most 5, see the pruning of dbo.Models).
                 DELETE r
-                FROM dbo.TrainingRuns AS r
+                FROM dbo.TrainingRuns AS r WITH (FORCESEEK)
                 WHERE r.ProjectId = @TargetId
                   AND r.TrainingRunId < (SELECT MIN(k.TrainingRunId)
-                                         FROM (SELECT TOP (50) TrainingRunId
-                                               FROM dbo.TrainingRuns
-                                               WHERE ProjectId = @TargetId
-                                               ORDER BY TrainingRunId DESC) AS k)
-                  AND NOT EXISTS (SELECT 1 FROM dbo.Models AS m WHERE m.TrainingRunId = r.TrainingRunId);
+                                         FROM (SELECT TOP (50) t.TrainingRunId
+                                               FROM dbo.TrainingRuns AS t WITH (FORCESEEK)
+                                               WHERE t.ProjectId = @TargetId
+                                               ORDER BY t.TrainingRunId DESC) AS k)
+                  AND NOT EXISTS (SELECT 1 FROM dbo.Models AS m WITH (FORCESEEK) WHERE m.TrainingRunId = r.TrainingRunId);
 
                 SET @Status = 0;
             END;
@@ -497,7 +511,7 @@ CREATE PROCEDURE app.usp_TrainingRuns_Complete
     @MetaSha256      binary(32),
     @MetaSize        bigint,
     @DurationMs      int,
-    @EngineVersion   varchar(21),     -- one longer than its column (header of 003)
+    @EngineVersion   nvarchar(21),    -- one longer than its column; nvarchar for the reason given at @ErrorCode
     @Report          nvarchar(max)
 AS
 BEGIN
@@ -526,7 +540,10 @@ BEGIN
     DECLARE @NewMetaSha binary(32) = @MetaSha256;
     DECLARE @NewMetaSize bigint = @MetaSize;
     DECLARE @NewDuration int = @DurationMs;
-    DECLARE @NewEngine varchar(21) = @EngineVersion;
+    -- Checked as varchar (the column's type), after making sure the conversion changed nothing:
+    -- a character with no ASCII form would otherwise become its best-fit lookalike and pass.
+    DECLARE @EngineText nvarchar(21) = @EngineVersion;
+    DECLARE @NewEngine varchar(21) = CAST(@EngineText AS varchar(21));
     DECLARE @NewReport nvarchar(max) = @Report;
 
     DECLARE @Now datetime2(3) = SYSUTCDATETIME();
@@ -553,6 +570,7 @@ BEGIN
        OR @NewMetaSize IS NULL OR @NewMetaSize NOT BETWEEN 1 AND 2147483648
        OR @NewDuration IS NULL OR @NewDuration < 0
        OR @NewEngine IS NULL OR DATALENGTH(@NewEngine) NOT BETWEEN 1 AND 20
+       OR CAST(@NewEngine AS nvarchar(21)) COLLATE Latin1_General_100_BIN2 <> @EngineText
        OR @NewEngine COLLATE Latin1_General_100_BIN2 LIKE '%[^0-9A-Za-z.+_-]%'
        -- DATALENGTH first: ISJSON is not run on an oversized text.
        OR @NewReport IS NULL OR DATALENGTH(@NewReport) > 524288 OR ISJSON(@NewReport) <> 1
@@ -608,16 +626,17 @@ BEGIN
         ELSE
         BEGIN
             -- Never reused: the highest version is never deleted (header).
-            SELECT @Version = ISNULL(MAX(Version), 0) + 1 FROM dbo.Models WHERE ProjectId = @TargetId;
+            SELECT @Version = ISNULL(MAX(m.Version), 0) + 1 FROM dbo.Models AS m WITH (FORCESEEK) WHERE m.ProjectId = @TargetId;
 
-            IF EXISTS (SELECT 1 FROM dbo.Models WHERE ProjectId = @TargetId AND State = 'champion')
+            IF EXISTS (SELECT 1 FROM dbo.Models AS m WITH (FORCESEEK) WHERE m.ProjectId = @TargetId AND m.State = 'champion')
             BEGIN
                 SET @ModelState = 'challenger';
 
                 -- The previous challenger is replaced (first, for the filtered unique index).
-                UPDATE dbo.Models
+                UPDATE m
                 SET State = 'archived', UpdatedAt = @Now
-                WHERE ProjectId = @TargetId AND State = 'challenger';
+                FROM dbo.Models AS m WITH (FORCESEEK)
+                WHERE m.ProjectId = @TargetId AND m.State = 'challenger';
             END
             ELSE
                 SET @ModelState = 'champion';
@@ -641,11 +660,11 @@ BEGIN
             -- Pruning: the champion, the challenger and the newest 3 archived models are kept.
             DELETE m
             OUTPUT deleted.ModelKey INTO @Removed (ModelKey)
-            FROM dbo.Models AS m
+            FROM dbo.Models AS m WITH (FORCESEEK)
             WHERE m.ProjectId = @TargetId
               AND m.State = 'archived'
               AND m.ModelId NOT IN (SELECT TOP (3) k.ModelId
-                                    FROM dbo.Models AS k
+                                    FROM dbo.Models AS k WITH (FORCESEEK)
                                     WHERE k.ProjectId = @TargetId AND k.State = 'archived'
                                     ORDER BY k.Version DESC);
 
@@ -980,9 +999,10 @@ BEGIN
         ELSE
         BEGIN
             -- The former champion first, for the filtered unique index.
-            UPDATE dbo.Models
+            UPDATE m
             SET State = 'archived', UpdatedAt = @Now
-            WHERE ProjectId = @TargetId AND State = 'champion';
+            FROM dbo.Models AS m WITH (FORCESEEK)
+            WHERE m.ProjectId = @TargetId AND m.State = 'champion';
 
             UPDATE dbo.Models
             SET State = 'champion', UpdatedAt = @Now
@@ -991,11 +1011,11 @@ BEGIN
             -- Pruning: the champion, the challenger and the newest 3 archived models are kept.
             DELETE m
             OUTPUT deleted.ModelKey INTO @Removed (ModelKey)
-            FROM dbo.Models AS m
+            FROM dbo.Models AS m WITH (FORCESEEK)
             WHERE m.ProjectId = @TargetId
               AND m.State = 'archived'
               AND m.ModelId NOT IN (SELECT TOP (3) k.ModelId
-                                    FROM dbo.Models AS k
+                                    FROM dbo.Models AS k WITH (FORCESEEK)
                                     WHERE k.ProjectId = @TargetId AND k.State = 'archived'
                                     ORDER BY k.Version DESC);
 

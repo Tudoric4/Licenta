@@ -86,5 +86,29 @@ internal sealed class FakeProjectStore : IProjectStore
         }
 
         DeletedModelFolders.Add((storageKey, modelKey));
+        ModelFoldersOnDisk.Remove(modelKey);
+    }
+
+    /// <summary>The model folders a listing finds (whatever the project).</summary>
+    public List<Guid> ModelFoldersOnDisk { get; } = [];
+
+    public bool FailFolderListing { get; set; }
+
+    /// <summary>Folders that appear only when the listing is made (their keys are not known before).</summary>
+    public Func<IEnumerable<Guid>>? FoldersFoundAtListing { get; set; }
+
+    public IReadOnlyList<Guid> ListModelFolders(Guid storageKey)
+    {
+        if (FailFolderListing)
+        {
+            throw new StorageException("listing failed");
+        }
+
+        if (FoldersFoundAtListing is { } more)
+        {
+            ModelFoldersOnDisk.AddRange(more());
+        }
+
+        return [.. ModelFoldersOnDisk];
     }
 }

@@ -85,6 +85,17 @@ from licenta_ml.training.segtrain import (
 
 _LOG = logging.getLogger(__name__)
 
+_MEMORY_MARKERS: Final = (
+    "not enough memory",  # PyTorch's CPU allocator on Windows (DefaultCPUAllocator)
+    "can't allocate memory",  # the same allocator on Linux
+    "CUDA out of memory",
+    "CUDA error: out of memory",
+    "CUDNN_STATUS_ALLOC_FAILED",
+    "CUBLAS_STATUS_ALLOC_FAILED",
+)
+"""Texts of the plain RuntimeErrors PyTorch raises when memory runs out, on the host or on the
+card, without using ``torch.cuda.OutOfMemoryError``."""
+
 STAGES: Final[tuple[tuple[str, float], ...]] = (
     ("reading_images", 0.04),
     ("loading_models", 0.01),
@@ -304,12 +315,10 @@ class _TrainingJob:
             self._patchcore_fold(fold, fold_of, oof)
         self._close_backbone()
 
-        best_epochs: dict[str, list[int]] = {}
         for net_index, name in enumerate(SEGMENTATION_NETWORKS):
             self._begin(f"{name}_folds")
-            best_epochs[name] = [
-                self._segmentation_fold(net_index, name, fold, fold_of, items, oof) for fold in range(request.folds)
-            ]
+            for fold in range(request.folds):
+                self._segmentation_fold(net_index, name, fold, fold_of, items, oof)
         if not np.isfinite(oof.features).all():  # pragma: no cover (every row is in one fold)
             raise RuntimeError("missing out-of-fold predictions")
 
@@ -330,8 +339,7 @@ class _TrainingJob:
         final_epochs: dict[str, int] = {}
         for net_index, name in enumerate(SEGMENTATION_NETWORKS):
             self._begin(f"{name}_final")
-            final_epochs[name] = _final_epochs(best_epochs[name], request.max_epochs)
-            states[name] = self._segmentation_final(net_index, name, items, final_epochs[name])
+            states[name], final_epochs[name] = self._segmentation_final(net_index, name, items)
 
         factories = self._factories()
         trained = TrainedModel(
@@ -506,12 +514,12 @@ class _TrainingJob:
         fold_of: Mapping[int, int],
         items: Sequence[FoldItem],
         oof: _Oof,
-    ) -> int:
+    ) -> None:
         usable = [item for item in items if fold_of[item.id] != fold and item.stratum != "defect"]
         split = folds_module.inner_split(usable, self._generator(_STREAM_INNER, net_index, fold))
         data = RunData(split.train_ids, split.validation_ids, self._ok_ids())
         progress = self._part(fold, self.request.folds)
-        run = self._train(net_index, name, data, fold, None, lambda f: progress(0.9 * f))
+        run = self._train(net_index, name, data, fold, lambda f: progress(0.9 * f))
         self.network = run.network
         held_out = [i for i in oof.ids if fold_of[i] == fold]
         start = 1 + net_index * segmentation_feature_count(len(self.active))
@@ -523,10 +531,8 @@ class _TrainingJob:
             oof.put(batch_ids, start, probability_features(self.torch, probabilities))
             del probabilities
             progress(0.9 + 0.1 * (offset + len(batch_ids)) / len(held_out))
-        epochs = run.epochs
         del run
         self._drop_network()
-        return epochs
 
     def _train(
         self,
@@ -534,7 +540,6 @@ class _TrainingJob:
         name: str,
         data: RunData,
         fold: int | None,
-        stop_at: int | None,
         progress: Callable[[float], None],
     ) -> Any:
         factories = self._factories()
@@ -548,7 +553,6 @@ class _TrainingJob:
             fold=fold,
             device=self.device,
             max_epochs=self.request.max_epochs,
-            stop_at=stop_at,
             seed=self._seed(_STREAM_SEGMENTATION, net_index, run_index),
             recipe=factories.recipes.get(name, DEFAULT_RECIPE),
             progress=progress,
@@ -592,15 +596,25 @@ class _TrainingJob:
         self._close_backbone()
         return tensors, dict(description), memory_patches
 
-    def _segmentation_final(self, net_index: int, name: str, items: Sequence[FoldItem], epochs: int) -> dict[str, Any]:
-        train_ids = tuple(sorted(item.id for item in items if item.stratum != "defect"))
-        data = RunData(train_ids, (), self._ok_ids())
-        run = self._train(net_index, name, data, None, epochs, self._within)
+    def _segmentation_final(
+        self, net_index: int, name: str, items: Sequence[FoldItem]
+    ) -> tuple[dict[str, Any], int]:
+        """The final network and its epoch: the recipe of a fold model, over all the training
+        images. Like a fold model it keeps a part of its own images aside and stops on them: a
+        network trained for a fixed number of epochs and kept as it was after the last one can
+        end in a state that finds no defect at all (seen on the target laptop), and nothing
+        before the test set would notice. It also makes the final networks the same kind of
+        model as the ones whose out-of-fold features the meta-model was fitted on."""
+        usable = [item for item in items if item.stratum != "defect"]
+        split = folds_module.inner_split(usable, self._generator(_STREAM_INNER, net_index, self.request.folds))
+        data = RunData(split.train_ids, split.validation_ids, self._ok_ids())
+        run = self._train(net_index, name, data, None, self._within)
         self.network = run.network
         state = {k: v.detach().to("cpu", copy=True) for k, v in self.network.state_dict().items()}
+        epochs = run.epochs
         del run
         self._drop_network()
-        return state
+        return state, epochs
 
     def _test(self, trained: TrainedModel, test: Sequence[Any]) -> dict[str, Any]:
         factories = self._factories()
@@ -735,8 +749,8 @@ class _TrainingJob:
         torch = self.torch
         if torch is not None and isinstance(error, torch.cuda.OutOfMemoryError):
             return "out_of_memory"
-        if isinstance(error, RuntimeError) and "can't allocate memory" in str(error):
-            return "out_of_memory"  # host memory, as PyTorch's CPU allocator reports it
+        if isinstance(error, RuntimeError) and any(marker in str(error) for marker in _MEMORY_MARKERS):
+            return "out_of_memory"
         return None
 
     def cleanup(self, *, succeeded: bool) -> None:
@@ -761,14 +775,6 @@ class _TrainingJob:
             release_cuda_cache(self.torch)
         if not succeeded:
             self.writer.discard()
-
-
-def _final_epochs(best: Sequence[int], max_epochs: int) -> int:
-    """Median of the folds' best epochs (the upper median on an even count: more training
-    rather than less), within 1..max_epochs."""
-    ordered = sorted(best)
-    median = ordered[len(ordered) // 2] if ordered else max_epochs
-    return min(max_epochs, max(1, int(median)))
 
 
 def _models_report(files: Mapping[str, FileInfo], memory_patches: int, epochs: Mapping[str, int]) -> dict[str, Any]:

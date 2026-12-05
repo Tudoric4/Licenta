@@ -497,6 +497,23 @@ jobului este în `docs/api.md`, „Tipul `training`”.
   potrivească cu mărimea setului de test numărată de bază la pornire.
 - Acuratețea și intervalele ei afișate sunt recalculate în aplicație din matricea de confuzie
   păstrată în bază; valorile calculate de server sunt doar comparate cu ele.
+- „Calibrată”, la meta-model: regresia logistică regularizată dă direct probabilități, iar
+  pragul nu se alege pe probabilitățile ei „în eșantion”, ci pe cele ale unui meta-model refăcut
+  fără partea prezisă (out-of-fold și la acest nivel). Nu există un pas separat de calibrare.
+- Ponderile MiT-B0 (SegFormer): depozitul oficial `nvidia/mit-b0` are pe ramura principală doar
+  un fișier pickle. Se folosește conversia `safetensors` publicată în același depozit de robotul
+  de conversie Hugging Face (o cerere de modificare neintegrată, fixată prin identificatorul ei
+  de commit și prin SHA-256). Conținutul a fost comparat o dată, tensor cu tensor, cu fișierul
+  oficial (încărcat cu `weights_only=True`): identic. Licența acestor ponderi este cea NVIDIA,
+  doar pentru utilizare necomercială; encoderul ResNet-34 (U-Net++) este Apache-2.0.
+- Validarea PatchCore pe MVTec AD s-a făcut pe trei categorii (`bottle`, `metal_nut`,
+  `zipper`), nu pe una; rezultatele sunt în `memory.md`.
+- Rețelele finale de segmentare țin și ele deoparte o bucată de validare și păstrează cea mai
+  bună epocă, la fel ca modelele părților. Prima variantă (toate pozele, număr fix de epoci,
+  fără validare) a dat în proba din aplicație un U-Net++ final care nu găsea niciun defect.
+- Cât rulează o antrenare, sesiunea este verificată în continuare o dată pe minut, chiar cu
+  ecranul blocat (`ISessionGuard.KeepSessionAlive`, `docs/auth.md`): altfel o antrenare mai
+  lungă de o oră, lăsată cu ecranul blocat, își pierdea modelul la înregistrare.
 
 ---
 

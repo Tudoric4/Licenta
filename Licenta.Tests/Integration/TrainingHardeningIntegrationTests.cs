@@ -421,6 +421,102 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     }
 
     /// <summary>
+    /// Two projects at once: starts in one while runs of the other are completed, with a third
+    /// project changing its champion. The procedures of one project must not wait in a circle on
+    /// rows of another (a start once scanned every project's runs and locked a key range of
+    /// dbo.Models that another project's completion needed): no call may be a deadlock victim.
+    /// </summary>
+    [SqlFact]
+    public async Task Starts_completions_and_champion_changes_of_different_projects_do_not_deadlock()
+    {
+        const int rounds = 40;
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var starting = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var completing = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var switching = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var startingStamp = await Kit.StampAsync(token, starting);
+        await Kit.TrainAsync(token, switching);
+        await Kit.TrainAsync(token, switching);
+        var failures = new ConcurrentBag<string>();
+
+        for (var round = 0; round < rounds; round++)
+        {
+            var roundNumber = round;
+            var runId = (await Kit.StartAsync(token, completing)).TrainingRunId!.Value;
+            var challenger = (await Repo.ListModelsAsync(token, switching, None)).Models.Single(m => m.State == ModelDbState.Challenger).ModelId;
+            var statuses = new ConcurrentBag<(string Call, byte Status)>();
+            var racers = new List<(string, Func<Task>)>
+            {
+                ("complete", async () => statuses.Add(("complete", await Kit.Dataset.StatusAsync(Complete, new CompleteArgs(token, runId).ToParameters())))),
+                ("champion", async () => statuses.Add(("champion", await Kit.Dataset.StatusAsync(
+                    SetChampion, DatasetTestKit.Token(token), DatasetTestKit.BigInt("@ModelId", challenger))))),
+            };
+            racers.AddRange(Enumerable.Range(0, 3).Select<int, (string, Func<Task>)>(i => ($"start {i}", async () =>
+                statuses.Add(("start", await Kit.Dataset.StatusAsync(Start, new StartArgs(token, starting, startingStamp) { ModelKey = Guid.NewGuid() }.ToParameters()))))));
+            await RaceAsync(failures, roundNumber, racers.ToArray());
+
+            if (statuses.Count != racers.Count || statuses.Any(s => s.Status != 0))
+            {
+                failures.Add($"round {round}: {string.Join(", ", statuses.Select(s => $"{s.Call} {s.Status}"))}");
+            }
+
+            // The third project gets a challenger again for the next round.
+            await Kit.TrainAsync(token, switching);
+        }
+
+        Report(failures);
+        Assert.Empty(failures);
+    }
+
+    /// <summary>
+    /// Two projects that already keep the full 50 runs start at once, so every start also deletes
+    /// its project's oldest run. A start once held a key range of the ModelKey index, which runs
+    /// into rows of other projects: two such starts could each wait for a row the other was
+    /// about to delete. No call may be a deadlock victim.
+    /// </summary>
+    [SqlFact]
+    public async Task Starts_of_two_projects_that_prune_old_runs_do_not_deadlock()
+    {
+        const int rounds = 30;
+        const int kept = 50;
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var projects = new[] { (await Kit.OpenProjectAsync(token)).ProjectId, (await Kit.OpenProjectAsync(token)).ProjectId };
+        var stamps = new[] { await Kit.StampAsync(token, projects[0]), await Kit.StampAsync(token, projects[1]) };
+
+        // Interleaved, so that neighbours in the key index belong to different projects.
+        for (var i = 0; i < kept + 2; i++)
+        {
+            await Kit.StartAsync(token, projects[0]);
+            await Kit.StartAsync(token, projects[1]);
+        }
+
+        var failures = new ConcurrentBag<string>();
+        for (var round = 0; round < rounds; round++)
+        {
+            var statuses = new ConcurrentBag<byte>();
+            await RaceAsync(failures, round, Enumerable.Range(0, 4).Select<int, (string, Func<Task>)>(i => ($"project {i % 2}", async () =>
+                statuses.Add(await Kit.Dataset.StatusAsync(Start, new StartArgs(token, projects[i % 2], stamps[i % 2]) { ModelKey = Guid.NewGuid() }.ToParameters())))).ToArray());
+
+            if (statuses.Count != 4 || statuses.Any(status => status != 0))
+            {
+                failures.Add($"round {round}: statuses {string.Join(",", statuses)}");
+            }
+        }
+
+        foreach (var project in projects)
+        {
+            var stored = await Kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.TrainingRuns WHERE ProjectId = @ProjectId;", DatasetTestKit.Int("@ProjectId", project));
+            if (stored != kept)
+            {
+                failures.Add($"project {project}: {stored} runs kept");
+            }
+        }
+
+        Report(failures);
+        Assert.Empty(failures);
+    }
+
+    /// <summary>
     /// Admins start training while another one keeps adding images and evaluating them again.
     /// Every run that was accepted must describe a state that existed when it was committed and
     /// that its evaluation described: the run's stamp is its evaluation's stamp and the stamp of

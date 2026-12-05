@@ -31,6 +31,24 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <!-- A secondary line of a list entry: wraps instead of being cut (the columns are narrow
+             and the Romanian texts longer) and stays readable on the selection colour. -->
+        <Style x:Key="ListSecondaryText" TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="TextTrimming" Value="None" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ListErrorText" TargetType="TextBlock" BasedOn="{StaticResource ListSecondaryText}">
+            <Setter Property="Foreground" Value="#FFC42B1C" />
+        </Style>
+        <Style x:Key="ListTitleText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
     </Page.Resources>
     <Grid Margin="32,16,32,24">
         <Grid.RowDefinitions>
@@ -147,10 +165,10 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="0,4">
-                            <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding CreatedText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="{Binding AccuracyText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="{Binding DatasetChangedText, Mode=OneWay}" Style="{StaticResource SecondaryText}"
+                            <TextBlock Text="{Binding Title, Mode=OneWay}" Style="{StaticResource ListTitleText}" />
+                            <TextBlock Text="{Binding CreatedText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding AccuracyText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding DatasetChangedText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}"
                                        Visibility="{Binding IsDatasetChanged, Converter={StaticResource BooleanToVisibility}}" />
                         </StackPanel>
                     </DataTemplate>
@@ -243,14 +261,13 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="0,4">
-                            <TextBlock Text="{Binding StateText, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding StartedText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="{Binding SettingsText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="{Binding DurationText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="{Binding ModelText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="{Binding WarningsText, Mode=OneWay}" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="{Binding ErrorText, Mode=OneWay}" Style="{StaticResource SecondaryText}"
-                                       TextWrapping="Wrap" TextTrimming="None" Foreground="#FFC42B1C" />
+                            <TextBlock Text="{Binding StateText, Mode=OneWay}" Style="{StaticResource ListTitleText}" />
+                            <TextBlock Text="{Binding StartedText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding SettingsText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding DurationText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding ModelText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding WarningsText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}" />
+                            <TextBlock Text="{Binding ErrorText, Mode=OneWay}" Style="{StaticResource ListErrorText}" />
                         </StackPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>

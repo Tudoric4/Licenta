@@ -26,6 +26,9 @@ internal sealed class FakeTrainingService : ITrainingService
 
     public Dictionary<long, TrainingModelDetailResult> Details { get; } = [];
 
+    /// <summary>When set, the next GetModelAsync does not answer until the test completes it.</summary>
+    public TaskCompletionSource? DetailGate { get; set; }
+
     public DatasetStatus ChampionStatus { get; set; } = DatasetStatus.Done;
 
     /// <summary>Runs when a champion is made, before the answer (lets a test change the lists).</summary>
@@ -77,10 +80,17 @@ internal sealed class FakeTrainingService : ITrainingService
     public Task<TrainingModelListResult> ListModelsAsync(int projectId, CancellationToken cancellationToken = default) =>
         Run(nameof(ListModelsAsync), () => ModelsResult);
 
-    public Task<TrainingModelDetailResult> GetModelAsync(long modelId, CancellationToken cancellationToken = default)
+    public async Task<TrainingModelDetailResult> GetModelAsync(long modelId, CancellationToken cancellationToken = default)
     {
         RequestedModels.Add(modelId);
-        return Run(nameof(GetModelAsync), () => Details.TryGetValue(modelId, out var detail) ? detail : DetailResult);
+        if (DetailGate is { } gate)
+        {
+            // One call only: the next ones answer at once.
+            DetailGate = null;
+            await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        return await Run(nameof(GetModelAsync), () => Details.TryGetValue(modelId, out var detail) ? detail : DetailResult);
     }
 
     public Task<DatasetStatus> SetChampionAsync(int projectId, long modelId, CancellationToken cancellationToken = default)

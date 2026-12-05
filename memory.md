@@ -1,21 +1,23 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-11-30, la închiderea Pasului 5.
+Ultima actualizare: 2026-12-05, la închiderea Pasului 6.
 
 ## Unde suntem
 
-**Pașii 0, 1, 2, 3, 4 și 5 sunt terminați.** Aplicația are acum și evaluarea datasetului:
-înainte de antrenare spune dacă pozele sunt destule și bine făcute, dă un scor și un verdict
-(roșu / galben / verde), recomandări concrete și lista pozelor cu probleme, și păstrează
-istoricul evaluărilor. Paginile Training, Inspection și History sunt încă goale. Urmează
-Pasul 6, care pornește când utilizatorul spune „fă pasul 6” (protocolul este în skill-ul
-`pas`, specificația în `docs/plan.md`).
+**Pașii 0, 1, 2, 3, 4, 5 și 6 sunt terminați.** Aplicația antrenează acum modelele unui
+proiect: din pagina Training, un Admin pornește antrenarea (permisă doar cu o evaluare actuală
+care nu este roșie), urmărește progresul, o poate opri și primește un model cu raportul lui,
+măsurat o singură dată pe setul fix de test, cu intervale de încredere. Primul model devine
+Champion; următoarele devin Challenger și pot fi făcute Champion de un Admin. Paginile
+Inspection și History sunt încă goale. Urmează Pasul 7, care pornește când utilizatorul spune
+„fă pasul 7” (protocolul este în skill-ul `pas`, specificația în `docs/plan.md`).
 
-**Baza reală `LicentaDb` este încă la schema 3; aplicația cere acum schema 4.** Până când
-utilizatorul rulează `.\db\setup.ps1` (aplică doar migrarea 004, fără ștergere), aplicația
+**Baza reală `LicentaDb` este încă la schema 3; aplicația cere acum schema 5.** Până când
+utilizatorul rulează `.\db\setup.ps1` (aplică migrările 004 și 005, fără ștergere), aplicația
 pornită pe `LicentaDb` arată mesajul „baza de date trebuie actualizată” și se închide. Sesiunea
-nu a atins `LicentaDb`.
+nu a atins `LicentaDb`. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
+în clona de pe Desktop; în altă clonă se rulează `.\ml\setup.ps1`.
 
 | Pas | Conținut | Stare |
 |---|---|---|
@@ -25,10 +27,355 @@ nu a atins `LicentaDb`.
 | 3 | Serverul Python (FastAPI), pornit la cerere și oprit după inactivitate, GPU, contractul API | gata; verificat pe Windows |
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows, inclusiv cu camera reală |
 | 5 | Modulul de evaluare a datasetului | gata; verificat pe Windows cu poze sintetice (pragurile rămân de verificat pe poze reale) |
-| 6 | Antrenarea inițială, model Champion v1 | **în lucru** (branch `pas-6-antrenare-initiala`; contractul este `docs/antrenare.md` și `docs/api.md`, „Tipul `training`”) |
+| 6 | Antrenarea inițială, model Champion v1 | gata; verificat pe Windows cu poze sintetice, inclusiv antrenare completă pe placa video (metricile rămân de văzut pe poze reale) |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ce s-a făcut la Pasul 6
+
+Branch `pas-6-antrenare-initiala`, adus în `master`. Lucrat într-o sesiune pornită direct pe
+calculatorul utilizatorului (Windows), în clona de pe Desktop, deci și verificat acolo, cu
+placa video. Contractul pasului este `docs/antrenare.md` (modelele, antrenarea, raportul, baza
+de date, ce face aplicația) și `docs/api.md`, „Tipul `training`”; abaterile de la plan sunt
+trecute în `docs/plan.md`, la Pasul 6.
+
+- **Ce face** — Admin-ul deschide pagina Training, alege proiectul și apasă „Start training”.
+  Aplicația verifică poarta (evaluare actuală, care nu este roșie), citește datasetul din bază,
+  înregistrează rularea, trimite jobul serverului ML, urmărește progresul, verifică raportul și
+  fișierele primite și înregistrează modelul. Pagina arată etapa, progresul, timpul scurs,
+  butonul de oprire, lista modelelor, raportul modelului ales și istoricul rulărilor.
+- **Modelele** (`ml/licenta_ml/models/`), toate cu definiția rețelei scrisă în proiect:
+  - *PatchCore* (`patchcore.py`) — peste backbone-ul WideResNet50-2 de la Pasul 5, doar pe poze
+    OK; banca de petice este redusă prin selecție „coreset”.
+  - *SegFormer* (`mit.py`, `segformer.py`) — encoder MiT-B0, 3,72 milioane de parametri.
+  - *U-Net++* (`resnet.py`, `unetpp.py`) — encoder ResNet-34, 25,77 milioane de parametri.
+  - *Meta-modelul* (`training/meta.py`) — regresie logistică regularizată, scrisă cu NumPy,
+    peste scorul PatchCore și, pentru fiecare rețea de segmentare, probabilitatea maximă și aria
+    (în total și pe fiecare tip activ). Decide OK / DEFECT; tipul vine din segmentare.
+- **Antrenarea** (`ml/licenta_ml/training/`) — modelele se antrenează pe rând, cu precizie
+  mixtă, oprire timpurie, seed fix, anulare și progres. Întâi 5 părți de validare încrucișată
+  pentru fiecare model (predicții out-of-fold), din care se antrenează meta-modelul și se alege
+  pragul pentru rata de defecte ratate cerută; apoi fiecare model este antrenat pe toată partea
+  de antrenare (rețelele de segmentare țin și aici deoparte o bucată de validare și păstrează cea
+  mai bună epocă; oprirea timpurie nu oprește o rețea a cărei pierdere de validare încă
+  scade); la sfârșit, **o singură evaluare pe setul fix de test**. Serverul refuză un job
+  în care o poză de test ar ajunge la antrenare, iar codul de antrenare nu primește deloc pozele
+  de test până la evaluarea finală (există test explicit pentru asta).
+- **Raportul** — matricea de confuzie, acuratețea, rata de defecte ratate și de rebuturi false,
+  fiecare cu interval de încredere Clopper–Pearson de 95%, AUROC, rezultatele pe fiecare tip de
+  defect (detectat, tip corect, IoU), lista pozelor de test greșite și rezultatele validării.
+  Aplicația recalculează acuratețea și intervalele din matricea de confuzie păstrată în bază.
+  **„Ținta este atinsă” apare doar când limita de jos a intervalului acurateței ajunge la
+  ținta proiectului**; altfel pagina spune acuratețea măsurată și de ce nu ajunge (de exemplu:
+  pentru ținta de 99% sunt necesare cel puțin 368 de poze de test, toate clasificate corect;
+  36 pentru 90%, 72 pentru 95%, 736 pentru 99,5%, 3688 pentru 99,9%).
+- **Fișierele unui model** — `projects/<cheie proiect>/models/<cheie model>/` cu
+  `patchcore.safetensors`, `segformer.safetensors`, `unetpp.safetensors` și `meta.json`
+  (coeficienți, standardizare, prag, tipuri). Nimic pickle. La încărcare se verifică SHA-256 și
+  descrierea arhitecturii. Baza păstrează cheia, SHA-256 și mărimea fiecărui fișier, nu căi.
+- **Baza de date** — migrarea `005_training.sql`: tabelele `TrainingRuns` și `Models` și 7
+  proceduri (`usp_TrainingRuns_Start`, `_Finish`, `_Complete`, `_List`, `usp_Models_List`,
+  `_Get`, `_SetChampion`). `SchemaInfo.ExpectedVersion` este 5. Baza impune ea: poarta
+  antrenării (evaluarea cea mai nouă are ștampila curentă și nu este roșie), o singură rulare
+  activă pe proiect, potrivirea matricei de confuzie cu mărimea setului de test numărată de ea
+  la pornire, un singur Champion pe proiect. Primul model reușit al unui proiect devine
+  Champion; următoarele devin Challenger și pot fi făcute Champion doar explicit, de un Admin.
+  Se păstrează cele mai noi 50 de rulări pe proiect și, pe lângă Champion și Challenger, cele
+  mai noi 3 modele arhivate; cheile modelelor șterse sunt întoarse, iar aplicația le șterge
+  folderele.
+- **Ponderi preantrenate** — două fișiere noi, descărcate de `ml\setup.ps1` de la o revizie
+  fixată și verificate prin SHA-256: `mit_b0.in1k.safetensors` (14,3 MB) și
+  `resnet34.a1_in1k.safetensors` (87,3 MB). Fără ele antrenarea este refuzată cu un mesaj clar.
+- **Pachete** — niciun pachet nou, nici în C#, nici în Python. Versiunea `licenta_ml` este 0.6.0.
+- **Teste** — C#: 3331 în total (3025 la sfârșitul Pasului 5), cu teste de integrare noi
+  pe SQL Server real (migrarea, procedurile, curse între apeluri, interblocări) și două care
+  rulează o antrenare mică pe serverul Python real. Python: 899 (535 la sfârșitul
+  Pasului 5), pe imagini sintetice mici: fiecare model face un pas de antrenare și unul de
+  inferență, salvarea și reîncărcarea dau aceleași predicții, nicio poză de test nu ajunge în
+  antrenare.
+
+Cum s-a lucrat: contractul (`docs/antrenare.md`, `docs/api.md`) a fost scris de sesiunea
+principală, apoi munca a fost împărțită la subagenți pe fișiere care nu se suprapun: PatchCore
+și validarea pe MVTec AD; SegFormer; U-Net++; jobul de antrenare (date, părți, meta-model,
+metrici, fișiere); migrarea 005 cu depozitul și testele de integrare; serviciul, view-model-ul,
+pagina și testele din aplicație. Sesiunea principală a citit tot codul produs, a scris testul
+peste granița reală dintre aplicație și server și a făcut reparațiile. Au urmat două review-uri
+independente (Python; SQL și C#), o probă în aplicația pornită pe o bază de probă și un al
+doilea review, doar asupra reparațiilor. Proba din aplicație a scos la iveală un defect al
+antrenării (modelul final U-Net++), reparat și verificat cu încă o antrenare completă.
+
+### Verificat la Pasul 6 (pe Windows, 2026-12-04 și 05)
+
+- Build al soluției: 0 erori, 0 avertismente. `dotnet list package --vulnerable` pe cele trei
+  proiecte: nimic. `pip-audit` pe `requirements.lock` și `requirements-pip.lock`: nimic
+  (`torch 2.15.0+cu132` nu există pe PyPI, deci nu poate fi verificat așa). Fișierele de
+  versiuni nu s-au schimbat la acest pas.
+- Teste C#: 3328 trecute, 3 sărite (legături simbolice, care cer drepturi de administrator), cu `LICENTA_TEST_SQL` (LocalDB) și `LICENTA_TEST_ML` setate, deci
+  cu testele de integrare rulate efectiv.
+- Teste Python: 892 trecute, 7 sărite, cu ponderile reale și cu placa video.
+- Drumul real al migrării (o bază la schema 4, cu date, adusă la 5) este acoperit de un test de
+  integrare pe LocalDB.
+- **PatchCore pe MVTec AD** (384 px, AUROC pe imagine; pragul din plan este 0,98):
+  `bottle` 1,0000, `metal_nut` 1,0000, `zipper` 0,9987. Setul stă doar local, în afara repo-ului.
+- **O antrenare completă pe placa video** (RTX 4060 de laptop, 8 GB), rulată de subagentul care
+  a scris jobul, pe 200 de poze sintetice de 512×512 (120 OK și 40 cu defect marcate la
+  antrenare, 30 OK și 10 cu defect la test, două tipuri de defecte), 5 părți, cel mult 30 de
+  epoci. **Rulată cu prima variantă a modelelor finale** (număr fix de epoci), înlocuită apoi;
+  antrenarea de verificare a variantei finale este la „Proba din aplicație”:
+
+| Etapă | Durată |
+|---|---|
+| Citirea și încărcarea | 7,0 s |
+| PatchCore, 5 părți | 65,0 s |
+| SegFormer, 5 părți | 378,9 s |
+| U-Net++, 5 părți | 568,4 s |
+| Meta-modelul | 0,1 s |
+| Modelele finale (PatchCore, SegFormer, U-Net++) | 13,4 s, 71,4 s, 108,5 s |
+| Evaluarea pe test și salvarea | 4,3 s |
+| **Total** | **1216,9 s (circa 20 de minute)** |
+
+  Vârful de VRAM alocat: 3559 MiB; 0 înainte și după job. Fișierele: PatchCore 61,4 MB (19 992
+  de petice), SegFormer 14,9 MB, U-Net++ 103,2 MB, `meta.json` 2,9 KB. Pe aceste poze sintetice
+  ușoare: AUROC 1,0 la validare; la test 10 defecte găsite din 10 și 30 de poze OK din 30,
+  adică acuratețe 100% cu intervalul [91,2%, 100%] — deci **nu** „peste 99%”: 40 de poze de
+  test nu pot susține o asemenea afirmație. În acea rulare SegFormer a pornit fără ponderile
+  preantrenate (fișierul nu fusese încă descărcat); U-Net++ le avea.
+- Rețelele, separat, la lot de 8 cu precizie mixtă: SegFormer-B0 2250 MiB vârf și 37,5 poze/s;
+  U-Net++ 3583 MiB și 18,3 poze/s.
+
+### Proba din aplicație (subagent, prin UI Automation, pe baza de probă)
+
+Aplicația reală, pornită pe o bază de probă (`LicentaVerify6`) și pe un folder de date de probă,
+ambele șterse la sfârșit; `LicentaDb` și folderul real de date nu au fost atinse. Proiectul de
+probă: 202 poze generate de 512×512 (o piesă rotundă pe o placă de metal, cu zgârieturi și
+lovituri), 120 OK + 41 cu defect la antrenare, 30 OK + 11 cu defect în setul fix de test.
+
+**Proba mare a rulat pe build-ul de la 23:50 (4 decembrie)**, deci înaintea reparațiilor de după
+al treilea review, a schimbărilor din antrenare și a reparațiilor de afișare de mai jos. Pe
+build-ul final s-a făcut o a doua probă, mai scurtă, cu o antrenare completă (mai jos).
+
+| Verificare | Rezultat |
+|---|---|
+| Poarta antrenării: neevaluat, evaluare veche, roșu, galben, verde | Textul corect și butonul de pornire blocat în primele trei; la galben, dialog de confirmare (renunțarea nu pornește nimic); la verde pornește direct |
+| Seed sau rată invalidă (text, negativ, prea mare, zecimale în plus, gol) | Mesaj clar, nu pornește nimic |
+| Antrenare completă cu valorile implicite | Reușită în 23 de minute; etapele în ordine, progresul nu a dat niciodată înapoi (847 de citiri), timpul scurs corect; cât rulează, pornirea, reîncărcarea, proiectul și seed-ul sunt blocate |
+| Ecran blocat în timpul antrenării | Antrenarea a continuat și modelul a fost înregistrat (aplicația a stat blocată 88% din timp); deblocarea și schimbarea paginilor păstrează progresul |
+| Raportul afișat față de bază și fișiere | Toate numerele de pe ecran sunt cele din bază și din raport; intervalele Clopper–Pearson, recalculate separat, se potrivesc; folderul modelului are exact cele 4 fișiere, cu mărimile și SHA-256 din bază |
+| Oprire în timpul antrenării | Oprită în 0,1 s; „Antrenarea a fost oprită. Niciun model nu a fost înregistrat.”; fără rând de model și fără folder; memoria plăcii video eliberată în 2 s; o antrenare nouă pornește imediat |
+| Închiderea ferestrei în timpul antrenării | Aplicația și serverul Python se închid într-o secundă, fără folder de model rămas; după repornire rularea apare „Întreruptă”, iar pornirea următoare o închide ca „Abandonată” |
+| Al doilea model și promovarea | Al doilea model devine Challenger, primul rămâne Champion; „Fă-l champion” cere confirmare, apoi schimbă stările pe ecran și în bază |
+| Dataset schimbat după antrenare | Modelele primesc nota „Datasetul s-a schimbat după antrenarea acestui model”, poarta devine „evaluare veche” |
+| Limba română | Toate textele paginii, cu virgulă zecimală; nicio cheie brută |
+| Contul Operator | Nu vede paginile Training, Projects, Dataset, Users |
+| Jurnalul aplicației | Doar linii INF și un WRN (oprirea provocată); nicio parolă, niciun token sau hash |
+| Serverul Python | Se oprește singur la 60 s după ultima folosire; memoria plăcii video revine la valoarea de repaus |
+
+Măsurat în acea probă: vârf de memorie video 5263 MiB pe toată placa (circa 4,2 GiB pentru
+antrenare, în validarea U-Net++); interfața a răspuns la citiri în 0,4 ms (median), cel mult
+47 ms. Durata pe etape: validarea PatchCore 58 s, SegFormer 5 min 20 s, U-Net++ 13 min 18 s;
+modelele finale 12 s, 76 s, 115 s (cu varianta veche a modelelor finale).
+
+Cele două modele obținute, pe setul de test de 41 de poze:
+
+| | Versiunea 1 (seed 1, 1%) | Versiunea 2 (seed 4, 1,5%) |
+|---|---|---|
+| Găsite / ratate / rebuturi false / OK corecte | 10 / 1 / 0 / 30 | 11 / 0 / 0 / 30 |
+| Acuratețe (interval de 95%) | 97,56% (87,14% – 99,94%) | 100% (91,39% – 100%) |
+| AUROC la test: PatchCore / SegFormer / U-Net++ | 1 / 1 / **0,397** | 1 / 1 / 1 |
+| AUROC la validare: PatchCore / SegFormer / U-Net++ | 1 / 1 / 0,9478 | 1 / 1 / 1 |
+| Epoci finale SegFormer / U-Net++ | 32 / 20 | 39 / 33 |
+
+Pagina a spus corect, pentru ținta de 99%: „neconfirmată: sunt necesare cel puțin 368 de poze
+de test”; cu ținta proiectului pusă la 90%, versiunea 2 a primit „ținta este atinsă” (limita de
+jos 91,39%).
+
+**Ce a scos la iveală proba: un U-Net++ final „mort”.** La versiunea 1, U-Net++ avea AUROC 0,95
+la validare și 0,40 pe test. Verificat de sesiunea principală pe fișierul salvat: rețeaua
+finală nu găsea niciun defect, nici pe pozele ei de antrenare (probabilitate maximă de circa 0,6
+pe toate pozele, OK sau cu defect; encoderul era sănătos). Măsurătoarea pe test a rămas cinstită
+(a arătat exact asta: un defect ratat). Două cauze, găsite pe rând:
+
+1. Rețelele finale se antrenau un număr fix de epoci, fără validare, și rămâneau cu ponderile
+   de după ultima epocă; nimic dinaintea setului de test nu putea observa o rețea proastă.
+   Acum țin și ele deoparte o bucată de validare și păstrează cea mai bună epocă, la fel ca
+   modelele părților.
+2. După prima reparație, o antrenare completă de verificare (aceleași poze, seed 1, direct prin
+   `run_training`, 26 de minute) a dat 11 defecte găsite din 11 și niciun rebut fals, dar
+   U-Net++ final era tot mort (AUROC 0,65 pe test; oprit la epoca 22, cu epoca 12 păstrată).
+   Urmărit epocă cu epocă: Dice-ul de validare a stat aproape de zero 27 de epoci, cât
+   pierderea scădea continuu, apoi a urcat la 0,79 în trei epoci și la 0,90 la epoca 51.
+   **Oprirea timpurie îl oprea cât încă învăța** (răbdarea de 10 epoci era numărată doar pe
+   Dice). Acum răbdarea nu curge cât pierderea de validare încă scade. Aceeași regulă se
+   aplică și modelelor părților, deci și trăsăturile din care învață meta-modelul sunt mai bune.
+
+Regula are un test care pică pe varianta veche (`ml/tests/test_training_pipeline.py`).
+Urmarea: antrenarea durează mai mult (U-Net++ merge acum până spre limita de 60 de epoci).
+
+**Proba pe build-ul final** (același subagent, aceeași bază de probă; baza păstra corpurile mai
+vechi ale procedurilor din migrarea 005, deci forma finală a procedurilor este verificată doar
+de testele de integrare):
+
+| Verificare | Rezultat |
+|---|---|
+| Listele paginii, în engleză și română, fereastră implicită și maximizată | Nimic tăiat cu „…”; rândul selectat (model sau rulare) are toate liniile lizibile; rândurile neselectate arată ca înainte |
+| „Antrenat la / Pornită la <dată>” | Corect în listă, în detaliu și în istoric |
+| Blocare și deblocare fără nimic în lucru | Deblocare în 1,2 s, aceeași fereastră, aceeași pagină, același model ales |
+| Antrenare completă cu ecranul blocat până la sfârșit (35 de minute), apoi deblocare, **fără „Reîncarcă”** | Mesajul „versiunea 3 a fost înregistrată ca Challenger”, modelul nou în listă și ales, detaliul lui afișat, rularea „Reușită” cu durată în istoric, pornirea din nou permisă, zona de progres dispărută. Nimic nu lipsea. Detaliul urmează modelul ales |
+| Fișierele și hash-urile modelului nou față de bază | Identice |
+| Jurnalul aplicației | Doar linii INF; nicio parolă, niciun token sau hash |
+
+Cât ecranul este blocat, conținutul paginii nu poate fi citit prin UI Automation, deci starea
+paginii a fost citită la deblocare, la 19 secunde după înregistrarea modelului.
+
+Antrenarea de pe build-ul final (seed 1, aceleași poze plus una, deci comparabilă cu versiunea 1):
+
+| | Versiunea 1 (cod vechi) | Versiunea 3 (cod final) |
+|---|---|---|
+| AUROC la validare: PatchCore / SegFormer / U-Net++ | 1 / 1 / 0,9478 | 1 / 1 / 0,9972 |
+| AUROC la test: PatchCore / SegFormer / U-Net++ | 1 / 1 / 0,397 | 1 / 1 / **0,9818** |
+| Epoca păstrată SegFormer / U-Net++ | 32 / 20 | 26 / 34 |
+| Găsite / ratate / rebuturi false / OK corecte | 10 / 1 / 0 / 30 | 10 / 1 / 0 / 30 |
+| Acuratețe (interval de 95%) | 97,56% (87,14% – 99,94%) | 97,56% (87,14% – 99,94%) |
+| IoU zgârieturi / lovituri | 0,8503 / 0,9594 | 0,8509 / 0,9632 |
+| Durată | 23 de minute | 35 de minute |
+
+U-Net++ este acum o rețea care funcționează. Defectul ratat este aceeași poză în ambele (o
+zgârietură, imaginea 341): ansamblul are AUROC 1,0 pe test, deci poza primește o probabilitate
+mai mare decât orice poză OK, dar sub pragul ales pe validare pentru „cel mult 1% defecte
+ratate” (0,8956). Este exact limita scrisă în `docs/antrenare.md`: garanția ratei de ratări
+este a validării; ce se întâmplă cu adevărat spune setul de test, iar 11 poze cu defect în test
+dau un interval foarte larg (0,2% – 41%).
+
+Durata pe etape, cod final: validarea PatchCore 57 s, SegFormer 7 min 48 s, U-Net++ 20 min;
+modelele finale 10 s, 75 s, 5 min; măsurarea pe test 4 s. Vârf de memorie video: 4878 MiB pe
+toată placa (circa 3,9 GiB pentru antrenare).
+
+Defecte de afișare găsite de probă și reparate: liniile secundare ale rândului selectat din
+listele paginii erau gri pe albastru, aproape de necitit; textele din istoricul rulărilor erau
+tăiate cu „…” (mai ales în română). Acum textele se rup pe mai multe rânduri și rămân lizibile pe
+rândul selectat. Textul „antrenarea este blocată: evaluarea este roșie” trimitea la „erorile de
+mai jos”, care pe pagina Training nu există; acum spune unde sunt (pagina Dataset, fila
+Evaluare). „Antrenat pe / Pornită pe <dată>” a devenit „la <dată>”.
+
+Observații ale probei, nereparate (mărunte; de hotărât dacă se schimbă):
+
+- Schimbarea țintei sau a minimelor proiectului face poarta să spună „datasetul s-a schimbat după
+  ultima evaluare” și marchează modelele la fel, deși pozele sunt aceleași (ștampila include
+  pragurile; textul induce în eroare).
+- Câmpul „defecte ratate acceptate” nu își reface valoarea implicită când ținta proiectului se
+  schimbă cât pagina este deschisă; și arată punct zecimal și în română („1.5”).
+- Caseta cu ținta folosește ținta de acum a proiectului, nu pe cea de la data antrenării.
+- Două cifre diferite pentru aceeași țintă de 99%: avertismentul evaluării cere 300 de poze de
+  test, pagina Training spune 368 (cea exactă).
+- În jurnal, o oprire apare ca „ended as cancelled (code null)”.
+- În română, la mărimea implicită a ferestrei, butonul „Reîncarcă” trece pe al doilea rând în
+  timpul antrenării.
+- Nevăzute în probă: o antrenare care eșuează (linia roșie din istoric) și caseta „set de test
+  prea mic” în română.
+
+### Bug-uri găsite la verificare și reparate
+
+- **U-Net++ putea ieși „mort” fără ca antrenarea să observe** (vezi „Proba din aplicație”):
+  rețelele finale se antrenau un număr fix de epoci, fără validare, iar oprirea timpurie oprea
+  o rețea care încă învăța. Acum rețelele finale se opresc pe o bucată de validare proprie, iar
+  răbdarea opririi nu curge cât pierderea de validare încă scade.
+- **O antrenare lungă, lăsată cu ecranul blocat, își pierdea modelul.** Sub blocare aplicația
+  nu mai întreabă serverul de sesiune (ca o sesiune părăsită să poată expira), iar după 60 de
+  minute fără niciun apel sesiunea expiră; antrenarea terminată după aceea primea „neautorizat”
+  la înregistrare și își ștergea fișierele. Acum pagina cere păstrarea sesiunii cât rulează
+  antrenarea (`ISessionGuard.KeepSessionAlive`; ecranul rămâne blocat). Rămâne limita de 12 ore
+  de la autentificare (vezi „Rămas de știut”).
+- Scorurile (AUROC, prag, IoU) erau afișate cu 3 zecimale, deci 0,9995 apărea ca 1,000; acum
+  au 4 zecimale.
+- Verificarea versiunii motorului în `usp_TrainingRuns_Complete`: pe un text `nvarchar`, un
+  tipar `LIKE` cu cratima la sfârșitul listei dă rezultat greșit sub colaționarea binară (o
+  versiune validă era respinsă). Valoarea este acum convertită la `varchar`, se verifică prin
+  comparație că nu s-a schimbat nimic la conversie (altfel „ă” ar deveni „a” și ar trece), apoi
+  se aplică tiparul.
+- Fișierele temporare `.partial` scrise de server în folderul unui model erau socotite fișiere
+  străine la verificarea folderului.
+
+### Ce au găsit review-urile independente și ce s-a făcut
+
+Primul review, pe codul Python (a verificat intervalele Clopper–Pearson până la 1,7·10⁻¹³ și nu
+a găsit nicio cale prin care o poză de test să ajungă la antrenare sau o predicție „din
+eșantion” la meta-model):
+
+| Constatare | Rezolvare |
+|---|---|
+| Pe Windows, lipsa de memorie a calculatorului (nu a plăcii video) apare ca `RuntimeError` cu alt text și era raportată ca eroare internă | Recunoscută după mesaj și raportată ca `out_of_memory`; teste |
+| O trăsătură care iese 1,0 la aproape toate pozele (cu un pas de rotunjire mai puțin la câteva) era împărțită la o abatere de 10⁻⁸ și putea hotărî singură verdictul | Vezi al doilea review, care a corectat prima reparație |
+| Aceeași mască putea fi trimisă pentru două poze | Refuzată la validarea parametrilor |
+| Anulare sosită după salvarea fișierelor: folderul rămâne pe disc | Documentat; aplicația îl șterge (la anulare sau la curățenia de la pornirea următoare) |
+| Meta-modelul vede trăsături de la modele antrenate pe 4/5 din date, iar validarea nu este „imbricată” | Limite cunoscute ale metodei, scrise în `docs/antrenare.md`; măsura cinstită rămâne setul de test |
+| Fișierul de ponderi preantrenate este verificat, apoi deschis (o fereastră între cele două) | Documentat; fișierul stă în folderul aplicației, al aceluiași cont |
+
+Al doilea review, pe SQL și C# (nimic critic sau grav; a rulat cele 30 de teste de integrare
+ale antrenării și a verificat legările din XAML):
+
+| Constatare | Rezolvare |
+|---|---|
+| Interblocare între proiecte diferite: o pornire parcurgea rulările tuturor proiectelor și bloca un interval de chei din `Models` de care avea nevoie înregistrarea altui proiect (reprodusă: erori 1205) | `FORCESEEK` pe instrucțiunile din tranzacții, verificarea inutilă pe `Models` scoasă; test cu 40 de runde care pica pe varianta veche |
+| Foldere de model rămase fără rând în bază (rulare închisă ca eșuată cât serverul încă scria; aplicație oprită între apelul către bază și ștergere) | Curățenie după fiecare pornire: `SweepModelFoldersAsync` |
+| `SetChampionAsync`: o eroare la ștergerea folderelor după un răspuns reușit apărea ca eșec; apelul putea fi anulat după trimitere | Rezultatul rămâne reușit, eroarea se loghează; apelul nu se mai anulează odată trimis |
+| O pornire presupune că o rulare rămasă `running` nu mai are proprietar | Documentat: antrenarea aceluiași proiect din două aplicații deodată nu este un caz susținut |
+| Pagina: reîncărcarea de după antrenare era sărită dacă pagina era ocupată; o eroare la reîmprospătarea istoricului în timpul antrenării ascundea rezultatul; un model ales cât pagina era ocupată nu se mai încărca | Rezultatul antrenării ținut separat de mesajele paginii; reîmprospătarea istoricului nu mai folosește steagul „ocupat”; `WhenIdleAsync`; teste |
+| Listele de poze greșite din raport nu erau comparate cu datasetul trimis | Trebuie să fie poze de test cu eticheta corespunzătoare; la fel numărul de poze de test pe tip |
+| `@EngineVersion varchar`: un caracter fără formă ASCII devenea asemănătorul lui la conversie | Parametru `nvarchar`, conversie verificată (vezi bug-urile de mai sus); teste |
+
+Al treilea review, doar asupra reparațiilor de mai sus:
+
+| Constatare | Rezolvare |
+|---|---|
+| Pragul pus la prima reparație pentru „trăsătură aproape constantă” (o miime) anula o trăsătură utilă: un defect rar și mic (arie 0,01 la 2 poze din 300) nu mai era găsit (confirmat numeric) | Pragul coborât la rezoluția float32 (o milionime), plus limitarea valorilor standardizate la ±10 abateri, scrisă în `meta.json`; teste pentru ambele |
+| Sub dispecerul WPF, o continuare se reia într-un pas separat: reîncărcarea de după antrenare putea fi tot sărită, dacă un model ales se relua între „pagina este liberă” și pornirea reîncărcării | Sfârșitul antrenării și reîncărcarea pornesc în același pas în care pagina a fost găsită liberă; test cu un context care imită dispecerul, care pică pe varianta veche |
+| `FORCESEEK` pe cele două proceduri de listare putea crea o interblocare cu o ștergere din același proiect | Scos de pe listări (citesc în afara tranzacțiilor) |
+| Curățenia folderelor citea întâi modelele, apoi folderele | Ordinea inversată: un folder apărut după listare nu mai este judecat; fără foldere, baza nu mai este întrebată |
+| Blocarea de interval pe cheia modelului din `_Start` poate ajunge la rânduri ale altui proiect (interblocare teoretică între două porniri care șterg rulări vechi) | Încercată varianta fără blocare; retrasă, fiindcă producea interblocări la porniri cu aceeași cheie. Rămâne documentată; un test nou cu 30 de runde nu a reprodus problema, iar depozitul repetă o dată apelul ales ca victimă |
+| Trei teste verificau mai puțin decât spunea numele lor | Întărite |
+
+Reparațiile de după al treilea review, schimbarea modelelor finale și reparațiile de afișare
+nu au mai trecut printr-un review independent; sunt acoperite de teste (una și de o verificare
+prin stricare intenționată), de antrenarea de verificare și de proba scurtă din aplicație.
+
+### Rămas de verificat sau de știut
+
+- **U-Net++ pornește greu**: pe pozele de probă a stat 27 de epoci cu Dice aproape zero înainte
+  să găsească defectele (SegFormer nu are problema). Acum nu mai este oprit înainte, dar
+  rețeta lui (rată de învățare, încălzire) merită reglată: ar scurta antrenarea.
+- **Pragul ales pe validare nu a ținut rata cerută pe test** în două din cele trei antrenări ale
+  probei (1 defect ratat din 11, la „cel mult 1%” cerut). Cu 41 de poze cu defect la validare,
+  cea mai mică rată nenulă care se poate observa este 2,4%, deci „1%” nu poate fi garantat de
+  validare; raportul spune câte poze au stat la baza alegerii. De urmărit pe poze reale.
+- **Metricile pe poze reale.** Tot ce s-a măsurat este pe poze sintetice. Pe pozele
+  utilizatorului: durata, memoria și mai ales metricile (și dacă pragul ales pe validare ține
+  rata de defecte ratate cerută și pe test).
+- **O antrenare nu poate depăși durata unei sesiuni** (12 ore de la autentificare). La expirare
+  aplicația iese la ecranul de login și antrenarea este anulată. O antrenare lungă se pornește
+  după o autentificare proaspătă; o deblocare a ecranului în timpul ei aduce alte 12 ore.
+- **Ținta de 99% cere cel puțin 368 de poze de test**, toate clasificate corect. Cu mai puține,
+  pagina arată acuratețea măsurată și spune că setul de test este prea mic pentru țintă.
+- Durata crește aproximativ liniar cu numărul de poze marcate cu defect și cu cele 5 părți:
+  200 de poze durează 20–30 de minute; câteva mii pot dura ore.
+- **Un model antrenat înainte de 2026-12-05 nu mai poate fi încărcat** (`meta.json` are acum și
+  limita de ±10 abateri). Nu există astfel de modele în afara bazelor de probă, care au fost
+  șterse.
+- **Două cifre pentru „câte poze de test cere ținta”**: evaluarea datasetului (Pasul 5)
+  folosește regula lui trei (300 pentru 99%), pagina Training intervalul exact (368). Un set de
+  300–367 de poze trece de avertismentul evaluării, dar nu poate primi „ținta este atinsă”.
+- Antrenarea aceluiași proiect din două aplicații deodată nu este susținută (a doua pornire o
+  abandonează pe prima).
+- Testul `Admin_and_preference_secrets_never_reach_query_store_or_cached_plans` (Pasul 2) a
+  picat o singură dată, într-o rulare făcută în paralel cu alte rulări pe aceeași instanță
+  LocalDB, și nu s-a mai repetat (la fel ca testul înrudit notat la Pasul 5).
+- Inferența pentru inspecție (Pasul 7) trebuie să folosească `load_bundle` din
+  `training/artifacts.py` (verifică SHA-256 și arhitectura) și aceleași trăsături ca la
+  antrenare (`training/meta.py`), inclusiv limitarea de ±10 abateri.
+- Worktree-urile subagenților acestui pas au fost șterse (erau aduse în branch și curate). A
+  rămas unul de la Pasul 5, `.claude/worktrees/agent-a6d9e6c6ea6b2f4ed` (adus în `master`,
+  curat), și un branch local neadus nicăieri, `worktree-agent-a273a184f57f657a8`; nu au fost
+  atinse.
 
 ## Ce s-a făcut la Pasul 5
 
@@ -857,6 +1204,19 @@ Toate sunt închise, cu o precizare la a cincea:
 | Estimarea „ajung pozele?” folosește doar partea de antrenare și este afișată ca separabilitate (AUROC), nu ca acuratețe | Setul fix de test nu intră în nimic care seamănă cu antrenarea; acuratețea se măsoară doar pe el, la Pasul 6 |
 | Urmărirea intrării standard a serverului ML interoghează pipe-ul, nu îl citește blocant | Pe Windows o citire blocată pe pipe oprește încărcarea bibliotecilor native care se uită la handle-urile standard |
 | Testele de integrare pe Windows rulează pe LocalDB | SQL Server Express acceptă implicit doar autentificare Windows; LocalDB acceptă și conturi SQL și nu cere drepturi de administrator |
+| SegFormer (MiT-B0) și U-Net++ (ResNet-34) cu definițiile rețelelor scrise în proiect, fără `segmentation_models_pytorch`, `timm` și `torchvision` (decis de utilizator pe 2026-12-04) | Același rezultat, fără trei dependențe mari; ponderile sunt fișiere `safetensors` verificate prin SHA-256 |
+| Ponderile MiT-B0 se iau din conversia `safetensors` din depozitul oficial `nvidia/mit-b0` (o cerere de modificare neintegrată, fixată prin commit și SHA-256), comparată tensor cu tensor cu fișierul oficial | Ramura principală are doar un fișier pickle, iar proiectul nu încarcă pickle |
+| Meta-modelul este o regresie logistică scrisă cu NumPy, salvată ca numere în `meta.json` | Fără scikit-learn și fără pickle; aceleași trăsături dau aceiași coeficienți |
+| Pragul de decizie se alege pe probabilități out-of-fold și la nivelul meta-modelului | Pe probabilitățile „din eșantion” pragul ar ieși prea optimist |
+| Rețelele finale de segmentare se aleg ca modelele părților: o bucată de validare ținută deoparte și cea mai bună epocă pe ea (2026-12-05) | Antrenate un număr fix de epoci, fără validare, puteau rămâne într-o stare în care nu găsesc nimic (văzut în proba din aplicație), iar asta se afla abia pe setul de test |
+| Răbdarea opririi timpurii nu curge cât pierderea de validare încă scade (2026-12-05) | U-Net++ stă zeci de epoci cu Dice aproape zero înainte să găsească defectele; numărată doar pe Dice, răbdarea îl oprea înainte |
+| Rata de defecte ratate cerută este un parametru al fiecărei antrenări, nu o setare a proiectului | Ca setare ar fi schimbat ștampila datasetului fără ca datele să se fi schimbat |
+| Primul model reușit devine Champion; următoarele devin Challenger și sunt promovate doar explicit, de un Admin | Promovarea automată, cu regula ei, este a Pasului 8 |
+| Baza păstrează pentru un model o cheie, SHA-256 și mărimea fiecărui fișier, nu căi | Aceeași regulă ca la imagini |
+| Acuratețea și intervalele afișate se recalculează în aplicație din matricea de confuzie păstrată în bază | Baza poate verifica doar că numerele se potrivesc cu mărimea setului de test; ce se afișează nu depinde de ce a calculat serverul |
+| „Ținta este atinsă” se afișează doar când limita de jos a intervalului de 95% ajunge la țintă | Regula proiectului: nu se raportează o acuratețe pe care setul de test nu o susține |
+| Sesiunea este ținută în viață cât rulează o antrenare, chiar cu ecranul blocat (decis de sesiune pe 2026-12-05; se poate schimba la cerere) | Altfel o antrenare mai lungă de o oră își pierdea modelul; ecranul rămâne blocat, iar limita de 12 ore a sesiunii rămâne |
+| Într-o pagină, lucrul care nu trebuie pierdut când pagina este ocupată așteaptă cu `WhenIdleAsync` și pornește în același pas în care pagina a fost găsită liberă | Sub dispecerul WPF fiecare continuare rulează într-un pas separat; între două pași poate porni altceva |
 
 ## Cerințe ale utilizatorului de ținut minte
 
@@ -951,6 +1311,17 @@ Toate sunt închise, cu o precizare la a cincea:
   suprapun, fără comenzi git.
 - Un subagent pornit în worktree poate porni de la `master`, nu de la branch-ul pasului: i se
   cere întâi `git merge --ff-only <branch>`.
+- Cât aplicația pornită pentru o probă ține fișierele din `Licenta\bin`, restul se construiește
+  cu `dotnet build Licenta.Core/Licenta.Core.csproj`, apoi
+  `dotnet build Licenta.Tests/Licenta.Tests.csproj -p:BuildProjectReferences=false`, iar testele
+  se rulează cu `--no-build`.
+- Un test de view-model rulează fără context de sincronizare, deci continuările rulează pe
+  loc; ordinea reală din WPF se imită cu `Licenta.Tests/Fakes/DispatcherLikeContext.cs`.
+- Setul MVTec AD (trei categorii) stă local, în afara repo-ului; validarea PatchCore se
+  rulează cu `python -I -m licenta_ml.tools.validate_patchcore <folder MVTec> <categorie>`, din `ml`.
+- Suita Python completă durează circa 4 minute cu placa video; doar fișierele de antrenare,
+  circa 2 minute. Suita C# completă, cu SQL și ML, circa 3 minute.
+- Pagina Training în UI Automation: `ProjectInput`, `SeedInput`, `MissRateInput`, `StartTrainingButton`, `CancelTrainingButton`, `RefreshTrainingButton`, `TrainingReadinessText`, `TrainingMessageBar`, `TrainingInfoBar`, `TrainingProgressBar`, `TrainingStageText`, `TrainingElapsedText`, `ModelsList`, `ModelTitleText`, `ModelAccuracyText`, `ModelTargetText`, `MakeChampionButton`, `RunsList`. Scripturile probei (PowerShell, UI Automation) nu sunt în repo.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
   `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
@@ -963,9 +1334,10 @@ Toate sunt închise, cu o precizare la a cincea:
   obligația de a o schimba la prima autentificare (o coloană în `Users`, o migrare nouă și un
   ecran). Nu era în planul Pasului 2; de decis de utilizator.
 - **Defecte foarte mici.** O poză mare este micșorată la 512×512; un defect de câțiva pixeli
-  în original poate dispărea. Soluțiile din plan: zona de interes (există acum) sau împărțirea
-  imaginii în bucăți (nu există). De hotărât de utilizator, pe pozele lui reale, înainte de
-  Pasul 6: sunt defectele vizibile în copia de lucru din editorul Brush?
+  în original poate dispărea. Soluțiile din plan: zona de interes (există) sau împărțirea
+  imaginii în bucăți (nu există). De hotărât de utilizator, pe pozele lui reale: sunt
+  defectele vizibile în copia de lucru din editorul Brush? Modelele de la Pasul 6 lucrează
+  tot la 512×512.
 - **Pragurile verificărilor pe poze reale.** Neclaritatea, expunerea, duplicatele și mai ales
   diversitatea sunt calibrate doar pe imagini sintetice. La prima evaluare a unui dataset real:
   sunt semnalate poze care sunt de fapt în regulă, sau scapă poze evident proaste? Constantele
@@ -974,36 +1346,39 @@ Toate sunt închise, cu o precizare la a cincea:
   dataseturi mici. Sunt valorile din plan și se pot schimba pe fiecare proiect; rămân implicite?
 - **Trei observații mărunte de la proba cu camera reală** (ora UTC în numele pozei, „1 images”,
   editorul îngust cu panoul camerei deschis; vezi „Camera reală”, la Pasul 4): se repară?
+- **Licența ponderilor MiT-B0 (SegFormer)** este cea NVIDIA, doar pentru utilizare
+  necomercială (potrivită pentru o lucrare de licență; nu și pentru un produs vândut).
+  Encoderul ResNet-34 (U-Net++) este Apache-2.0. Rămâne așa, sau se caută alt encoder?
+- **Sesiunea ținută în viață în timpul antrenării** (vezi „Decizii luate”): rămâne așa? Alternativa
+  este ca rezultatul unei antrenări terminate fără sesiune validă să fie păstrat pe disc și
+  înregistrat la următoarea autentificare (o funcție nouă). Aceeași funcție ar ridica și
+  limita de 12 ore.
+- **Două aplicații pe aceeași bază, pe același proiect:** a doua antrenare pornită o abandonează
+  pe prima. Este un caz care trebuie susținut?
 
-## Ce urmează: Pasul 6
+## Ce urmează: Pasul 7
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 6” (antrenarea inițială). De
-ținut cont din Pasul 5:
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 7” (inspecția). De ținut cont
+din Pasul 6:
 
-- **Poarta antrenării se impune în bază.** Procedura care pornește o antrenare (migrarea 005)
-  trebuie să verifice, sub blocarea rândului din `Projects`, că cea mai nouă evaluare a
-  proiectului are ștampila egală cu `internal.ufn_DatasetStamp` și verdictul diferit de `red`,
-  și să înregistreze avertismentul la galben (`docs/evaluare-dataset.md`, „Poarta antrenării”).
-  În aplicație regula este deja `TrainingGate`.
-- **Backbone-ul există**: `licenta_ml/models/backbone.py` (`load_backbone`, `Backbone.features`
-  întoarce `layer2` și `layer3`) și `dataset_quality/features.py` (peticele PatchCore reduse).
-  PatchCore-ul complet de la Pasul 6 se validează pe MVTec AD (AUROC ≥ 0,98); cel redus din
-  evaluare nu a fost validat așa și nu trebuie refolosit ca model.
-- `timm` și `torchvision` nu sunt instalate. SegFormer și U-Net++ (`segmentation_models_pytorch`)
-  le cer; adăugarea lor înseamnă regenerarea `requirements-torch.lock`, care descarcă toate
-  variantele pachetelor de pe indexul PyTorch (circa 21 GB în cache la Pasul 3).
-- NumPy este instalat acum, deci avertismentul ascuns în `environment_check` nu mai apare.
-- Serverul primește căile construite de aplicație din chei (`DatasetEvaluationService.BuildParameters`
-  este modelul); forma lor fixă este verificată în `dataset_quality/params.py`, iar fișierele
-  se citesc doar prin `dataset_quality/imaging.py`. Antrenarea trebuie să refolosească amândouă.
-- Etichetele și părțile vin din bază prin aplicație. Serverul trebuie să refuze un job de
-  antrenare în care o imagine marcată `test` ajunge la antrenare (`docs/api.md`).
-- O evaluare citește pozele o dată pentru statistici și încă o dată pentru trăsături. La
-  dataseturi foarte mari (peste câteva mii de poze) durata nu a fost măsurată pe date reale.
-- Procedurile datasetului și ale evaluării cer Admin. La Pasul 7, pagina Inspection (și
-  Operatorul) va avea nevoie măcar de lista proiectelor: o migrare nouă.
+- **Modelul de inspecție** este Champion-ul proiectului: `usp_Models_List` / `usp_Models_Get`
+  dau cheia, SHA-256 și mărimea fișierelor. Serverul îl încarcă doar cu `load_bundle` din
+  `ml/licenta_ml/training/artifacts.py`, după ce a comparat hash-urile primite de la aplicație
+  cu fișierele de pe disc (`docs/antrenare.md`, „Fișierele unui model”).
+- **Inferența trebuie să dea exact ce a dat evaluarea de la antrenare**: aceleași trăsături
+  (`training/meta.py`: ordinea din `meta.json`, standardizarea cu limita de ±10 abateri),
+  același prag din `meta.json`, harta de defect ca sumă a celor două segmentări, tipul din
+  segmentare. Predicția pe un lot există deja: `Bundle.predict` din `training/artifacts.py`,
+  cea folosită la evaluarea pe test; se refolosește, nu se rescrie.
+- Procedurile datasetului, ale evaluării și ale antrenării cer Admin. Pagina Inspection (și
+  Operatorul) are nevoie măcar de lista proiectelor și de Champion-ul fiecăruia: migrarea 006.
+- Vârful de VRAM la antrenare a fost 3,6 GiB; modelul de inspecție stă în același proces al
+  serverului, care rulează un singur job o dată. De decis ce se întâmplă cu inspecția cât
+  rulează o antrenare (și invers).
+- O inspecție live care rulează mult timp fără tastatură și mouse ar bloca aplicația după
+  `AutoLockMinutes`: de decis dacă inspecția în curs contează ca activitate. Pentru sesiune
+  există acum `ISessionGuard.KeepSessionAlive`.
 - Orice text nou intră în ambele fișiere de resurse; un text cu un număr se scrie astfel încât
   să fie corect și pentru 1 („Poze …: {0}.”).
-- O inspecție live care rulează mult timp fără tastatură și mouse ar bloca aplicația după
-  `AutoLockMinutes`; la Pasul 7 trebuie decis dacă inspecția în curs contează ca activitate.
-  La fel o antrenare lungă la Pasul 6: blocarea ecranului nu trebuie să o oprească.
+- Un model nou trebuie văzut de inspecție fără repornirea aplicației: după o antrenare sau o
+  schimbare de Champion, serverul trebuie să încarce modelul nou (cheia lui s-a schimbat).

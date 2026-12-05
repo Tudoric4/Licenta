@@ -619,6 +619,115 @@ public sealed class ShellViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task RunWatchAsync_keeps_checking_the_session_while_locked_for_work_that_asked_for_it()
+    {
+        var vm = Create();
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+        vm.Lock();
+        var handle = ((ISessionGuard)vm).KeepSessionAlive();
+
+        var ticks = 0;
+        while (_auth.CheckSessionCount == 0 && ticks < 400)
+        {
+            _time.Advance(ShellViewModel.WatchInterval);
+            ticks++;
+            await Task.Delay(15);
+        }
+
+        // The session is asked about (and so kept from expiring as idle), and the window stays locked.
+        Assert.Equal(1, _auth.CheckSessionCount);
+        Assert.True(ticks >= ShellViewModel.SessionCheckEveryTicks, $"The session was checked after only {ticks} ticks.");
+        Assert.True(vm.IsLocked);
+
+        // Once the work is over (a second Dispose changes nothing) a locked window is silent again.
+        handle.Dispose();
+        handle.Dispose();
+        for (var i = 0; i < 3 * ShellViewModel.SessionCheckEveryTicks; i++)
+        {
+            _time.Advance(ShellViewModel.WatchInterval);
+            await Task.Delay(15);
+        }
+
+        Assert.Equal(1, _auth.CheckSessionCount);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task Two_requests_to_keep_the_session_alive_end_only_when_both_are_disposed()
+    {
+        var vm = Create();
+        using var cts = new CancellationTokenSource();
+        var run = vm.RunWatchAsync(cts.Token);
+        vm.Lock();
+        var first = vm.KeepSessionAlive();
+        var second = vm.KeepSessionAlive();
+        first.Dispose();
+        first.Dispose();
+
+        var ticks = 0;
+        while (_auth.CheckSessionCount == 0 && ticks < 400)
+        {
+            _time.Advance(ShellViewModel.WatchInterval);
+            ticks++;
+            await Task.Delay(15);
+        }
+
+        Assert.Equal(1, _auth.CheckSessionCount);
+        second.Dispose();
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+    }
+
+    [Fact]
+    public async Task A_session_check_that_overlapped_an_unlock_does_not_end_the_new_session()
+    {
+        var vm = Create();
+        vm.Lock();
+
+        // The check is asked about the old session; the unlock replaces it before the answer
+        // arrives, and the server already calls the old one ended.
+        var gate = new TaskCompletionSource();
+        _auth.Gate = gate;
+        _auth.CheckResult = SessionCheck.Ended;
+        var check = vm.VerifySessionAsync();
+        _auth.Gate = null;
+        Assert.True(await vm.UnlockAsync(Password));
+        gate.SetResult();
+        await check;
+
+        Assert.False(vm.IsLocked);
+        Assert.Empty(_navigator.LoginCalls);
+
+        // The next check is about the session in use, and is believed.
+        await vm.VerifySessionAsync();
+        Assert.Equal(LoginNotice.SessionEnded, Assert.Single(_navigator.LoginCalls));
+    }
+
+    [Fact]
+    public async Task A_session_check_answered_while_an_unlock_is_in_progress_is_ignored()
+    {
+        var vm = Create();
+        vm.Lock();
+        var gate = new TaskCompletionSource();
+        _auth.Gate = gate;
+        var unlock = vm.UnlockAsync(Password);
+
+        _auth.Gate = null;
+        _auth.CheckResult = SessionCheck.Ended;
+        await vm.VerifySessionAsync();
+        Assert.Empty(_navigator.LoginCalls);
+
+        _auth.CheckResult = SessionCheck.Valid;
+        gate.SetResult();
+        Assert.True(await unlock);
+        Assert.False(vm.IsLocked);
+    }
+
+    [Fact]
     public async Task UnlockAsync_that_succeeds_after_the_window_closed_ends_the_new_session()
     {
         var vm = Create();

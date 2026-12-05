@@ -476,6 +476,202 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.DoesNotContain("x", _vm.ErrorMessage, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_session_is_kept_alive_while_the_training_runs_and_released_when_it_ends()
+    {
+        await OpenAsync();
+        Assert.Equal(0, _guard.KeepAliveRequests);
+
+        var running = await StartHeldAsync();
+        Assert.Equal(1, _guard.KeptAlive);
+
+        _training.TrainGate!.SetResult();
+        await Within(running);
+
+        Assert.Equal(0, _guard.KeptAlive);
+        Assert.Equal(1, _guard.KeepAliveRequests);
+    }
+
+    [Fact]
+    public async Task A_training_that_throws_releases_the_session_too()
+    {
+        await OpenAsync();
+        _training.Exception = new MlServerException(MlErrorKind.NotInstalled);
+        _training.ThrowOnCall = nameof(ITrainingService.TrainAsync);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, _guard.KeepAliveRequests);
+        Assert.Equal(0, _guard.KeptAlive);
+    }
+
+    [Fact]
+    public async Task A_history_that_cannot_be_refreshed_during_the_training_does_not_hide_its_result()
+    {
+        await OpenAsync();
+        _training.ProgressScript.Add(new TrainingProgress(TrainingStage.PatchcoreFolds, 0.1, 5));
+        _training.Exception = new DataAccessException("x", new InvalidOperationException());
+        _training.ThrowOnCall = nameof(ITrainingService.ListRunsAsync);
+
+        var listed = _training.Calls.Count(call => call == nameof(ITrainingService.ListRunsAsync));
+
+        var running = await StartHeldAsync();
+
+        // The refresh of the history failed: logged, with nothing on the page and the page not held busy.
+        Assert.Equal(listed + 1, _training.Calls.Count(call => call == nameof(ITrainingService.ListRunsAsync)));
+        Assert.Null(_vm.ErrorMessage);
+        Assert.False(_vm.IsBusy);
+        Assert.True(_vm.IsTraining);
+
+        _training.Exception = null;
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 1, ModelState.Champion, null);
+        Models(Model(9, 1, ModelState.Champion));
+        _training.TrainGate!.SetResult();
+        await Within(running);
+
+        Assert.Null(_vm.ErrorMessage);
+        Assert.Equal(TextKeys.TrainingMessageDone + "|1|" + TextKeys.TrainingModelStateChampion, _vm.InfoMessage);
+        Assert.Equal(9, _vm.SelectedModel?.ModelId);
+    }
+
+    [Fact]
+    public async Task The_reload_after_the_training_waits_for_a_detail_still_loading()
+    {
+        Models(Model(8, 2, ModelState.Champion), Model(7, 1, ModelState.Archived));
+        await OpenAsync();
+        var running = await StartHeldAsync();
+
+        // The user looks at another model during the training, and its details are slow to arrive.
+        var detail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _training.DetailGate = detail;
+        _vm.SelectedModel = _vm.Models[1];
+        Assert.True(_vm.IsBusy);
+
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 3, ModelState.Challenger, null);
+        Models(Model(9, 3, ModelState.Challenger), Model(8, 2, ModelState.Champion), Model(7, 1, ModelState.Archived));
+        _training.TrainGate!.SetResult();
+
+        // Time for the training to return to the page. It stays "training" while the page is
+        // busy, so nothing can be started in between, and the lists are not read yet.
+        await Task.Delay(100);
+        Assert.False(running.IsCompleted);
+        Assert.True(_vm.IsTraining);
+        Assert.False(_vm.StartTrainingCommand.CanExecute(null));
+        Assert.Equal(2, _vm.Models.Count);
+
+        detail.SetResult();
+        await Within(running);
+
+        Assert.False(_vm.IsTraining);
+        Assert.Equal([9L, 8L, 7L], _vm.Models.Select(m => m.ModelId));
+        Assert.Equal(9, _vm.SelectedModel?.ModelId);
+        Assert.Equal(TextKeys.CommonSentences + "|" + TextKeys.TrainingModelVersion + "|3|" + TextKeys.TrainingModelStateChallenger, _vm.ModelTitleText);
+        Assert.Equal(TextKeys.TrainingMessageDone + "|3|" + TextKeys.TrainingModelStateChallenger, _vm.InfoMessage);
+    }
+
+    /// <summary>
+    /// A detail is loading when the training ends, and models are chosen before and after that
+    /// moment. All of them wait for the page, and each resumes in a step of its own, as under a
+    /// dispatcher: a choice can resume between the moment the end of the training finds the page
+    /// free and the moment it would go on. (Of three waiters the runtime resumes the second
+    /// first, then the third, then the first.) The end of the training and the reload must
+    /// therefore happen in the very step that found the page free; started after it, the reload
+    /// was skipped as busy and the page kept the old lists under a "done" message.
+    /// </summary>
+    [Fact]
+    public void With_continuations_queued_like_a_dispatcher_the_reload_after_the_training_is_not_skipped() => DispatcherLikeContext.Run(async () =>
+    {
+        Models(Model(8, 4, ModelState.Champion), Model(7, 3, ModelState.Archived), Model(6, 2, ModelState.Archived), Model(5, 1, ModelState.Archived));
+        await OpenAsync();
+        _training.ProgressScript.Add(new TrainingProgress(TrainingStage.PatchcoreFolds, 0.1, 5));
+        Runs(Run(5, TrainingRunState.Running));
+        _training.TrainGate = new TaskCompletionSource();
+        var running = _vm.StartTrainingCommand.ExecuteAsync(null);
+        await Within(_training.TrainStarted.Task);
+
+        var first = new TaskCompletionSource();
+        _training.DetailGate = first;
+        _vm.SelectedModel = _vm.Models[1];
+        Assert.True(_vm.IsBusy);
+        _vm.SelectedModel = _vm.Models[2];
+
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 5, ModelState.Challenger, null);
+        Models(Model(9, 5, ModelState.Challenger), Model(8, 4, ModelState.Champion), Model(7, 3, ModelState.Archived), Model(6, 2, ModelState.Archived), Model(5, 1, ModelState.Archived));
+        Runs(Run(5, TrainingRunState.Succeeded, version: 5));
+        _training.TrainGate.SetResult();
+        await Task.Delay(100);
+        Assert.True(_vm.IsTraining);
+        _vm.SelectedModel = _vm.Models[3];
+        Assert.Equal([8L, 7L], _training.RequestedModels);
+
+        // The first detail arrives; whatever loads next (the last choice, or the reload) is slow too.
+        var second = new TaskCompletionSource();
+        first.SetResult();
+        _training.DetailGate = second;
+        await Task.Delay(100);
+        Assert.True(_vm.IsBusy);
+        Assert.False(running.IsCompleted);
+
+        second.SetResult();
+        await Within(running);
+        await Within(WaitForAsync(() => !_vm.IsBusy));
+
+        Assert.False(_vm.IsTraining);
+        Assert.Equal([9L, 8L, 7L, 6L, 5L], _vm.Models.Select(m => m.ModelId));
+        Assert.Equal(9, _vm.SelectedModel?.ModelId);
+        Assert.Equal(9, _training.RequestedModels[^1]);
+        Assert.DoesNotContain(6L, _training.RequestedModels);
+        Assert.Equal(TextKeys.CommonSentences + "|" + TextKeys.TrainingModelVersion + "|5|" + TextKeys.TrainingModelStateChallenger, _vm.ModelTitleText);
+        Assert.Equal(TextKeys.TrainingRunStateSucceeded, Assert.Single(_vm.Runs).StateText);
+        Assert.Equal(TextKeys.TrainingMessageDone + "|5|" + TextKeys.TrainingModelStateChallenger, _vm.InfoMessage);
+    });
+
+    [Fact]
+    public void With_continuations_queued_like_a_dispatcher_the_last_model_chosen_is_the_one_shown() => DispatcherLikeContext.Run(async () =>
+    {
+        Models(Model(9, 3, ModelState.Challenger), Model(8, 2, ModelState.Champion), Model(7, 1, ModelState.Archived));
+        await OpenAsync();
+
+        var first = new TaskCompletionSource();
+        _training.DetailGate = first;
+        _vm.SelectedModel = _vm.Models[0];
+        _vm.SelectedModel = _vm.Models[2];
+        _vm.SelectedModel = _vm.Models[0];
+        _vm.SelectedModel = _vm.Models[2];
+        first.SetResult();
+        await Within(WaitForAsync(() => !_vm.IsBusy && _training.RequestedModels.Count >= 3));
+        await Task.Delay(50);
+
+        // The choices in between were replaced before they were loaded.
+        Assert.Equal([8L, 9L, 7L], _training.RequestedModels);
+        Assert.Equal(TextKeys.CommonSentences + "|" + TextKeys.TrainingModelVersion + "|1|" + TextKeys.TrainingModelStateArchived, _vm.ModelTitleText);
+    });
+
+    [Fact]
+    public async Task A_model_chosen_while_the_page_is_busy_is_loaded_when_the_page_is_free()
+    {
+        Models(Model(9, 3, ModelState.Challenger), Model(8, 2, ModelState.Champion), Model(7, 1, ModelState.Archived));
+        await OpenAsync();
+        Assert.Equal([8L], _training.RequestedModels);
+
+        var detail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _training.DetailGate = detail;
+        _vm.SelectedModel = _vm.Models[0];
+        Assert.True(_vm.IsBusy);
+
+        // A second choice before the first one answered: it is the one that must end up on the page.
+        _vm.SelectedModel = _vm.Models[2];
+        Assert.Equal([8L, 9L], _training.RequestedModels);
+
+        detail.SetResult();
+        await Within(WaitForAsync(() => _training.RequestedModels.Count == 3));
+        await SettledAsync();
+
+        Assert.Equal([8L, 9L, 7L], _training.RequestedModels);
+        Assert.Equal(7, _vm.SelectedModel?.ModelId);
+        Assert.Equal(TextKeys.CommonSentences + "|" + TextKeys.TrainingModelVersion + "|1|" + TextKeys.TrainingModelStateArchived, _vm.ModelTitleText);
+    }
+
     // ===== lists =====
 
     [Fact]
@@ -494,7 +690,7 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.Equal(TextKeys.TrainingModelAccuracy + "|98.68|92.88|99.97", item.AccuracyText);
         Assert.Equal(TextKeys.TrainingModelMissed + "|0|16|0|0|20.6", item.MissedText);
         Assert.Equal(TextKeys.TrainingModelFalseRejects + "|1|60|1.67|0.04|8.94", item.FalseRejectsText);
-        Assert.Equal(TextKeys.TrainingModelAuroc + "|0.999", item.AurocText);
+        Assert.Equal(TextKeys.TrainingModelAuroc + "|0.9990", item.AurocText);
         Assert.Equal(TextKeys.TrainingModelDatasetChanged, item.DatasetChangedText);
         Assert.True(item.IsDatasetChanged);
         Assert.Equal(item.AccuracyText, _vm.ModelAccuracyText);
@@ -507,10 +703,10 @@ public sealed class TrainingViewModelTests : IDisposable
 
         await OpenAsync();
 
-        Assert.Equal([TextKeys.TrainingDefectTypeLine + "|Scratch|10|10|9|0.610"], _vm.DefectTypeLines);
+        Assert.Equal([TextKeys.TrainingDefectTypeLine + "|Scratch|10|10|9|0.6100"], _vm.DefectTypeLines);
         Assert.Equal(TextKeys.TrainingValidationImages + "|304|240|64|5", _vm.ValidationLines[0]);
-        Assert.Equal(TextKeys.TrainingValidationAuroc + "|0.998|0.970|0.985|0.990", _vm.ValidationLines[1]);
-        Assert.Equal(TextKeys.TrainingValidationThreshold + "|0.370|1|0|5", _vm.ModelThresholdText);
+        Assert.Equal(TextKeys.TrainingValidationAuroc + "|0.9980|0.9700|0.9850|0.9900", _vm.ValidationLines[1]);
+        Assert.Equal(TextKeys.TrainingValidationThreshold + "|0.3700|1|0|5", _vm.ModelThresholdText);
         Assert.True(_vm.HasReport);
     }
 

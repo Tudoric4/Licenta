@@ -141,7 +141,7 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
                 }
 
                 p.Add(Int("@DurationMs", training.DurationMs));
-                p.Add(VarChar("@EngineVersion", EngineVersionParameterLength, training.EngineVersion));
+                p.Add(NVarChar("@EngineVersion", EngineVersionParameterLength, training.EngineVersion));
 
                 // nvarchar(max): the procedure checks the length (and refuses), nothing is cut here.
                 p.Add(new SqlParameter("@Report", SqlDbType.NVarChar, -1) { Value = training.Report });

@@ -64,6 +64,73 @@ def test_standardizer_uses_population_std_and_handles_constants() -> None:
     assert standardizer.apply(x).tolist() == [[-1.0, 0.0], [1.0, 0.0]]
 
 
+def test_a_nearly_constant_feature_cannot_decide_alone() -> None:
+    # A saturated probability: float32 1.0 on every row but one, which is one rounding step
+    # lower. Divided by that spread, a later value of 0.9 would be millions of deviations away.
+    rng = np.random.default_rng(11)
+    informative = np.concatenate([rng.normal(-2.0, 0.5, 150), rng.normal(2.0, 0.5, 150)])
+    saturated = np.ones(300, dtype=np.float32)
+    saturated[7] = np.nextafter(np.float32(1.0), np.float32(0.0))
+    x = np.column_stack([informative, saturated.astype(np.float64)])
+    y = np.concatenate([np.zeros(150, dtype=int), np.ones(150, dtype=int)])
+
+    standardizer = Standardizer.fit(x)
+    assert standardizer.std[1] == 1.0
+
+    model = MetaModel.fit(x, y, ("a", "b"))
+    clear_defect = model.probabilities(np.array([[4.0, 0.9], [4.0, 1.0]]))
+    clear_ok = model.probabilities(np.array([[-4.0, 0.9], [-4.0, 1.0]]))
+    assert (clear_defect > 0.99).all() and (clear_ok < 0.01).all()
+
+
+def test_a_small_but_real_spread_is_still_standardised() -> None:
+    x = np.column_stack([np.linspace(0.0, 0.02, 50), np.linspace(100.0, 101.0, 50), np.linspace(0.0, 1e-4, 50)])
+    std = Standardizer.fit(x).std
+    for column in range(3):
+        assert std[column] == pytest.approx(float(x[:, column].std()))
+
+
+@pytest.mark.parametrize(("rows", "defects", "area"), [(300, 2, 0.012), (600, 3, 0.010), (1000, 5, 0.008)])
+def test_a_rare_small_defect_keeps_its_weight(rows: int, defects: int, area: float) -> None:
+    # Area 0 on every OK row and a small one on a few defects: a spread under a thousandth, and
+    # the only feature that tells these defects apart. Treating it as constant would lose them.
+    rng = np.random.default_rng(13)
+    weak = rng.normal(0.0, 1.0, rows)
+    areas = np.zeros(rows)
+    areas[:defects] = area
+    y = np.zeros(rows, dtype=int)
+    y[:defects] = 1
+    x = np.column_stack([weak, areas])
+    assert float(areas.std()) < 1e-3
+
+    model = MetaModel.fit(x, y, ("weak", "area"))
+    assert model.standardizer.std[1] == pytest.approx(float(areas.std()))
+    with_area, without = model.probabilities(np.array([[0.0, area], [0.0, 0.0]]))
+    assert with_area > 0.8 and without < 0.05
+
+
+def test_standardised_values_are_clipped_when_fitting_and_when_predicting() -> None:
+    rng = np.random.default_rng(17)
+    x = np.column_stack([rng.normal(0.0, 1.0, 200), rng.normal(5.0, 0.01, 200)])
+    y = (x[:, 0] > 0).astype(int)
+    standardizer = Standardizer.fit(x)
+    assert standardizer.clip == 10.0
+
+    # 0.5 above the mean is 50 deviations of the second feature: it counts as 10.
+    far = standardizer.apply(np.array([[0.0, 5.5], [0.0, 4.0], [0.0, 5.05]]))
+    assert far[:, 1].tolist() == [10.0, -10.0, pytest.approx(5.0, abs=1.0)]
+
+    model = MetaModel.fit(x, y, ("a", "b"))
+    at_the_limit = 5.0 + 10.0 * model.standardizer.std[1]
+    same = model.probabilities(np.array([[1.0, 5.5], [1.0, 50.0], [1.0, at_the_limit]]))
+    assert same[0] == same[1] == pytest.approx(same[2], abs=1e-12)
+
+    # A model saved with another limit keeps it.
+    data = model.to_json()
+    data["standardization"]["clip"] = 3.0
+    assert MetaModel.from_json(json.loads(json.dumps(data))).standardizer.apply(np.array([[0.0, 5.5]]))[0, 1] == 3.0
+
+
 def test_json_round_trip_is_exact() -> None:
     rng = np.random.default_rng(3)
     names = feature_names([1, 2])
@@ -82,6 +149,9 @@ def test_json_round_trip_is_exact() -> None:
         lambda d: d.update(extra=1),
         lambda d: d["standardization"]["std"].__setitem__(0, 0.0),
         lambda d: d["standardization"]["mean"].pop(),
+        lambda d: d["standardization"].__setitem__("clip", 0.0),
+        lambda d: d["standardization"].__setitem__("clip", True),
+        lambda d: d["standardization"].pop("clip"),
         lambda d: d["logistic_regression"]["coefficients"].__setitem__(0, True),
         lambda d: d["logistic_regression"]["coefficients"].__setitem__(0, "1"),
         lambda d: d["logistic_regression"].__setitem__("intercept", float("nan")),

@@ -327,7 +327,7 @@ class OutputWriter:
         if not 1 <= size <= MAX_FILE_BYTES:
             raise OSError("file size out of range")
         self._written.append(final)
-        os.rename(temporary, final)  # fails if the final name exists
+        os.rename(temporary, final)  # the folder is new, so the final name cannot exist
         return FileInfo(name, sha256, size)
 
     def discard(self) -> None:

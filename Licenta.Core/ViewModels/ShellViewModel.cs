@@ -40,6 +40,12 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
     /// <summary>Set once the window is being left (sign-out, session ended, rebuilt): nothing else may start.</summary>
     private bool _leaving;
 
+    /// <summary>How many callers of <see cref="KeepSessionAlive"/> have not disposed their handle yet.</summary>
+    private int _keepAlive;
+
+    /// <summary>Counts the unlocks begun; lets a session check know that one overlapped it.</summary>
+    private int _unlocks;
+
     public ShellViewModel(
         IAuthService auth,
         ISessionContext session,
@@ -157,6 +163,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         }
 
         IsBusy = true;
+        _unlocks++;
         LockMessage = null;
         try
         {
@@ -246,6 +253,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
     /// <summary>
     /// Runs until cancelled: locks after inactivity and, once a minute while unlocked, asks the
     /// server whether the session is still valid (which also keeps it alive while the user works).
+    /// While locked it asks only as long as some work asked for it (<see cref="KeepSessionAlive"/>).
     /// </summary>
     public async Task RunWatchAsync(CancellationToken cancellationToken)
     {
@@ -259,7 +267,9 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             }
 
             // While locked the server is not contacted: an abandoned session must be able to expire.
-            if (IsLocked || LockIfIdle())
+            // The exception is work that asked to keep it alive: a training left to run with the
+            // window locked would otherwise find its session expired when it has a model to record.
+            if ((IsLocked || LockIfIdle()) && Volatile.Read(ref _keepAlive) == 0)
             {
                 continue;
             }
@@ -272,6 +282,12 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         }
     }
 
+    public IDisposable KeepSessionAlive()
+    {
+        Interlocked.Increment(ref _keepAlive);
+        return new KeepAliveHandle(this);
+    }
+
     public async Task VerifySessionAsync(CancellationToken cancellationToken = default)
     {
         if (_leaving)
@@ -279,6 +295,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
             return;
         }
 
+        var unlocks = _unlocks;
         SessionCheck check;
         try
         {
@@ -292,6 +309,14 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
         }
 
         if (check == SessionCheck.Valid || _leaving)
+        {
+            return;
+        }
+
+        // An unlock replaces the session and the server revokes the old one. An answer asked
+        // while that was happening may be about the old session, not about the one in use now:
+        // it is ignored, and the next check asks again.
+        if (IsBusy || unlocks != _unlocks)
         {
             return;
         }
@@ -325,5 +350,19 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, ID
     {
         OnPropertyChanged(nameof(RoleName));
         OnPropertyChanged(nameof(LockExplanation));
+    }
+
+    /// <summary>One request to keep the session alive; disposing it twice counts once.</summary>
+    private sealed class KeepAliveHandle(ShellViewModel owner) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                Interlocked.Decrement(ref owner._keepAlive);
+            }
+        }
     }
 }

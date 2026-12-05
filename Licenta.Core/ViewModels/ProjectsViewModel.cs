@@ -30,6 +30,9 @@ public abstract partial class DatasetPageViewModel : PageViewModel
     private readonly ISessionGuard _guard;
     private readonly ViewScope _scope;
 
+    /// <summary>Completes when the operation that set the busy flag has ended.</summary>
+    private Task _idle = Task.CompletedTask;
+
     protected DatasetPageViewModel(ILocalizer localizer, ISessionGuard guard, ViewScope scope, ILogger logger)
         : base(localizer)
     {
@@ -54,6 +57,9 @@ public abstract partial class DatasetPageViewModel : PageViewModel
     protected CancellationToken ScopeToken => _scope.Token;
 
     protected bool IsIdle() => !IsBusy;
+
+    /// <summary>See <see cref="ISessionGuard.KeepSessionAlive"/>.</summary>
+    protected IDisposable KeepSessionAlive() => _guard.KeepSessionAlive();
 
     protected void ClearMessages()
     {
@@ -93,7 +99,11 @@ public abstract partial class DatasetPageViewModel : PageViewModel
         }
     }
 
-    /// <summary>Runs one operation with the busy flag set; database and file errors become a generic message.</summary>
+    /// <summary>
+    /// Runs one operation with the busy flag set; database and file errors become a generic message.
+    /// Does nothing while another operation is running: work that must not be lost waits with
+    /// <see cref="WhenIdleAsync"/> first.
+    /// </summary>
     protected async Task RunAsync(string operation, Func<CancellationToken, Task> action)
     {
         ArgumentNullException.ThrowIfNull(action);
@@ -102,6 +112,9 @@ public abstract partial class DatasetPageViewModel : PageViewModel
             return;
         }
 
+        // Set before the flag: whoever sees the page busy can already wait for this operation.
+        var idle = new TaskCompletionSource();
+        _idle = idle.Task;
         IsBusy = true;
         try
         {
@@ -124,7 +137,29 @@ public abstract partial class DatasetPageViewModel : PageViewModel
         finally
         {
             IsBusy = false;
+            idle.SetResult();
         }
+    }
+
+    /// <summary>
+    /// Waits until no operation started by <see cref="RunAsync"/> is running, then calls
+    /// <paramref name="then"/> in the same step in which the page was found idle. Nothing else
+    /// can make the page busy in between, so a <see cref="RunAsync"/> started by
+    /// <paramref name="then"/> is never skipped. (A caller that awaits this method and only then
+    /// starts something has no such guarantee: its continuation may run after another waiter's.)
+    /// Called on the UI thread, like everything else here; the waiting itself never throws.
+    /// </summary>
+    protected async Task WhenIdleAsync(Action then)
+    {
+        ArgumentNullException.ThrowIfNull(then);
+
+        // A loop: another waiter may have started the next operation before this one resumed.
+        while (IsBusy)
+        {
+            await _idle;
+        }
+
+        then();
     }
 
     partial void OnIsBusyChanged(bool value) => OnBusyChanged();

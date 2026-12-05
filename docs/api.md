@@ -417,7 +417,7 @@ Parametri:
 | `max_epochs` | Întreg 1–500: limita de epoci a unei antrenări de segmentare (oprirea timpurie o poate scurta) |
 | `output_dir` | Exact forma `projects/<32 hex>/models/<32 hex>`, cu litere mici; aceeași cheie de proiect ca imaginile |
 | `defect_types` | 1–32 intrări; `class_index` 1–255, fără repetări |
-| `images` | 1–20000 intrări; `id` întreg 1–2^63−1, fără repetări; `path` fără repetări |
+| `images` | 1–20000 intrări; `id` întreg 1–2^63−1, fără repetări; `path` fără repetări; `mask_path` fără repetări (o mască aparține unei singure imagini) |
 | `images[].path`, `.label`, `.split`, `.mask_path`, `.group` | Aceleași reguli ca la `dataset_evaluation` |
 
 În plus, **un grup (`group`) nu poate avea imagini și în `train`, și în `test`**: setul fix de
@@ -482,7 +482,7 @@ Rezultat:
 | `dataset` | Ce a folosit efectiv jobul. `train_defect_annotated`: pozele cu defect din antrenare care au mască. `defect_types`: câte o intrare pentru fiecare tip **activ**, în ordinea `class_index`; numără pozele a căror mască îl conține |
 | `models.*.file` | Numele fix al fișierului din `output_dir` (`patchcore.safetensors`, `segformer.safetensors`, `unetpp.safetensors`, `meta.json`); `sha256` cu litere mici; `size` 1–2147483648 |
 | `models.patchcore.memory_patches` | Mărimea băncii de memorie (întreg ≥ 1) |
-| `models.segformer.epochs`, `models.unetpp.epochs` | Epocile modelului final (1–`max_epochs`) |
+| `models.segformer.epochs`, `models.unetpp.epochs` | Epoca păstrată a rețelei finale: cea mai bună pe bucata ei de validare (1–`max_epochs`) |
 | `validation` | Predicțiile out-of-fold pe partea de antrenare. `auroc` și `model_auroc.*`: între 0 și 1. `threshold`: pragul ales, între 0 și 1 (o imagine este DEFECT dacă probabilitatea ei este ≥ prag). `missed`, `false_rejects`: numărul de poze de validare greșite la acest prag |
 | `test` | Măsurat o singură dată, pe setul fix de test. `images = ok + defect`; `true_positives + false_negatives = defect`; `false_positives + true_negatives = ok` (pozitiv = DEFECT) |
 | `test.accuracy`, `.miss_rate`, `.false_reject_rate` | Proporția și intervalul ei Clopper–Pearson la nivelul `confidence_level` (mereu 0,95); `low ≤ value ≤ high`, toate între 0 și 1. `miss_rate` = `false_negatives / defect`; `false_reject_rate` = `false_positives / ok` |
@@ -502,11 +502,14 @@ doar în obiectul `Job`, nu ca răspunsuri HTTP):
 | `dataset_unreadable` | O imagine sau o mască lipsește ori nu este fișierul așteptat |
 | `torch_unavailable` | PyTorch nu este instalat sau nu se poate încărca |
 | `weights_unavailable` | Lipsește sau nu se potrivește un fișier de ponderi preantrenate |
-| `out_of_memory` | Memoria plăcii video (sau a calculatorului) nu a ajuns |
+| `out_of_memory` | Memoria plăcii video (sau a calculatorului) nu a ajuns; sunt recunoscute și erorile simple de alocare ale PyTorch, pe Windows și pe Linux |
 | `output_unavailable` | Folderul de ieșire există deja sau nu poate fi scris |
 | `internal_error` | Orice altceva |
 
-La eșec sau anulare serverul șterge ce a scris în `output_dir`, inclusiv folderul.
+La eșec sau anulare serverul șterge ce a scris în `output_dir`, inclusiv folderul. O singură
+excepție: o anulare sosită după ce toate cele patru fișiere au fost scrise, dar înainte ca
+jobul să fie marcat reușit, dă `cancelled` cu folderul rămas pe disc; aplicația îl șterge ea
+(o face la orice antrenare care nu ajunge înregistrată în bază).
 
 #### Ponderile preantrenate ale rețelelor de segmentare
 

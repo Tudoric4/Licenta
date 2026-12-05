@@ -83,6 +83,14 @@ public interface IFilePicker
 public interface ISessionGuard
 {
     Task VerifySessionAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Until the returned object is disposed, the session is checked once a minute even while the
+    /// window is locked, which keeps it from expiring as idle. For work that can take longer than a
+    /// session may stay idle and whose result can only be recorded with a valid session (a
+    /// training). The lock itself is not affected, and neither is the absolute lifetime of a session.
+    /// </summary>
+    IDisposable KeepSessionAlive();
 }
 
 /// <summary>

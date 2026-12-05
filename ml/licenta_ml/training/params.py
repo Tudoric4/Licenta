@@ -94,6 +94,11 @@ class TrainingParams(RequestModel):
         paths = [image.path for image in self.images]
         if len(set(paths)) != len(paths):
             raise ValueError("repeated image path")
+        # A mask belongs to one image: a mask shared by a train and a test image would bring the
+        # test image's ground truth into the segmentation training.
+        masks = [image.mask_path for image in self.images if image.mask_path is not None]
+        if len(set(masks)) != len(masks):
+            raise ValueError("repeated mask path")
         keys = {key for image in self.images for key in image.project_keys}
         keys.add(_key(_OUTPUT_DIR, self.output_dir))
         if len(keys) > 1:

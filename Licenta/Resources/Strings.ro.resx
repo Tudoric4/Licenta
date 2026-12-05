@@ -934,7 +934,7 @@
     <value>Antrenarea este blocată: datasetul s-a schimbat după ultima evaluare. Evaluează-l din nou.</value>
   </data>
   <data name="Eval_Readiness_Blocked" xml:space="preserve">
-    <value>Antrenarea este blocată: ultima evaluare este roșie. Rezolvă erorile de mai jos, apoi evaluează din nou.</value>
+    <value>Antrenarea este blocată: ultima evaluare este roșie. Rezolvă erorile din raportul evaluării (pagina Dataset, fila Evaluare), apoi evaluează din nou.</value>
   </data>
   <data name="Eval_Readiness_AllowedWithWarnings" xml:space="preserve">
     <value>Antrenarea este permisă, cu avertismente. Ele se înregistrează la pornirea antrenării.</value>
@@ -1381,7 +1381,7 @@
     <value>Arhivat</value>
   </data>
   <data name="Training_Model_Created" xml:space="preserve">
-    <value>Antrenat pe {0} de {1}</value>
+    <value>Antrenat la {0} de {1}</value>
   </data>
   <data name="Training_Model_TestImages" xml:space="preserve">
     <value>Imagini de test: {0} (OK: {1}, defect: {2})</value>
@@ -1450,7 +1450,7 @@
     <value>Întreruptă (aplicația a fost închisă sau utilizatorul s-a deconectat)</value>
   </data>
   <data name="Training_Run_Started" xml:space="preserve">
-    <value>Pornită pe {0} de {1}</value>
+    <value>Pornită la {0} de {1}</value>
   </data>
   <data name="Training_Run_Duration" xml:space="preserve">
     <value>Durată: {0}</value>

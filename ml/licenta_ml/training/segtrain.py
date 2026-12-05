@@ -76,6 +76,9 @@ DEFAULT_RECIPE: Final = SegmentationRecipe()
 PREDICT_BATCH: Final = 8
 
 _IMPROVEMENT: Final = 1e-4
+_LOSS_IMPROVEMENT: Final = 1e-3
+"""A validation loss lower by at least this than every earlier one counts as "still learning"
+and restarts the patience of the early stopping; smaller steps are noise around a minimum."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,21 +135,19 @@ def train_network(
     fold: int | None,
     device: str,
     max_epochs: int,
-    stop_at: int | None,
     seed: int,
     recipe: SegmentationRecipe,
     progress: Callable[[float], None],
     check_cancelled: Callable[[], None],
 ) -> RunResult:
-    """Trains one network. ``stop_at``: train exactly that many epochs (final models) and
-    keep the last weights; None: up to ``max_epochs`` with early stopping when the run has
-    validation images. ``seed`` drives initialisation, data order, augmentation and dropout."""
+    """Trains one network for up to ``max_epochs``, with early stopping when the run has
+    validation images (the weights of the best epoch are kept); without them, all the epochs
+    and the last weights. ``seed`` drives initialisation, data order, augmentation and dropout."""
     if not data.train_ids:
         raise ValueError("no training images")
     seeds = np.random.SeedSequence(seed).generate_state(3, dtype=np.uint64)
     order_generator = np.random.default_rng(int(seeds[0]))
     augment_generator = torch.Generator().manual_seed(int(seeds[1]) & 0x7FFF_FFFF_FFFF_FFFF)
-    epochs_to_run = max_epochs if stop_at is None else min(stop_at, max_epochs)
 
     with _seeded_global_rng(torch, int(seeds[2]) & 0x7FFF_FFFF_FFFF_FFFF, device):
         network = build()
@@ -164,13 +165,14 @@ def train_network(
         )
         use_amp = device == "cuda"
         scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-        early_stopping = stop_at is None and len(data.validation_ids) > 0
+        early_stopping = len(data.validation_ids) > 0
         best: tuple[float, float] | None = None
-        best_epoch = epochs_to_run
+        best_epoch = max_epochs
         best_state: dict[str, Any] | None = None
+        lowest_loss = math.inf
         stale = 0
         try:
-            for epoch in range(epochs_to_run):
+            for epoch in range(max_epochs):
                 network.train()
                 members = epoch_order(data, recipe, order_generator)
                 batches = [members[i : i + recipe.batch_size] for i in range(0, len(members), recipe.batch_size)]
@@ -196,14 +198,22 @@ def train_network(
                         warnings.filterwarnings("ignore", message="Detected call of `lr_scheduler.step")
                         scheduler.step()
                     del x, y, logits, loss
-                    progress((epoch + (index + 1) / len(batches)) / epochs_to_run)
+                    progress((epoch + (index + 1) / len(batches)) / max_epochs)
                 if early_stopping:
                     dice, validation_loss = _validate(torch, network, data.validation_ids, store, name, fold, device, recipe)
                     score = (dice, -validation_loss)
+                    learning = validation_loss < lowest_loss - _LOSS_IMPROVEMENT
+                    if learning:
+                        lowest_loss = validation_loss
                     if best is None or _better(score, best):
                         best = score
                         best_epoch = epoch + 1
                         best_state = {k: v.detach().to("cpu", copy=True) for k, v in network.state_dict().items()}
+                        stale = 0
+                    elif learning:
+                        # The Dice has not moved, but the network is still learning: a decoder
+                        # that starts from nothing first learns "no defect anywhere" and finds
+                        # the defects only later. Stopping here kept a network that found nothing.
                         stale = 0
                     else:
                         stale += 1
@@ -212,7 +222,7 @@ def train_network(
             if early_stopping and best_state is not None:
                 network.load_state_dict(best_state)
             else:
-                best_epoch = epochs_to_run
+                best_epoch = max_epochs
         finally:
             del optimizer, scheduler, scaler, best_state
     progress(1.0)

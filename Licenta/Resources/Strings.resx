@@ -934,7 +934,7 @@
     <value>Training is blocked: the dataset changed after the last evaluation. Evaluate it again.</value>
   </data>
   <data name="Eval_Readiness_Blocked" xml:space="preserve">
-    <value>Training is blocked: the last evaluation is red. Fix the errors below, then evaluate again.</value>
+    <value>Training is blocked: the last evaluation is red. Fix the errors listed in the evaluation report (Dataset page, Evaluation tab), then evaluate again.</value>
   </data>
   <data name="Eval_Readiness_AllowedWithWarnings" xml:space="preserve">
     <value>Training is allowed, with warnings. They are recorded when training starts.</value>

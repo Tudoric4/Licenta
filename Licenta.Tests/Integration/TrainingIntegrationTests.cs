@@ -570,6 +570,9 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
             ("engine version with a space", good with { EngineVersion = "0.6 0" }),
             ("engine version with a trailing space", good with { EngineVersion = "0.6.0 " }),
             ("engine version with a slash", good with { EngineVersion = "../0.6" }),
+            // Both would become plain ASCII ("0.6.0a", "0.6.0") if the value were converted to varchar unchecked.
+            ("engine version with a letter outside ASCII", good with { EngineVersion = "0.6.0ă" }),
+            ("engine version with a full-width digit", good with { EngineVersion = "0.6.０" }),
             ("report that is not JSON", good with { Report = "not json" }),
             ("empty report", good with { Report = "" }),
             ("truncated JSON", good with { Report = "{\"a\":" }),

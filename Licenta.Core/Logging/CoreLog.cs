@@ -261,4 +261,10 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 5051, Level = LogLevel.Warning, Message = "The training failed ({Kind}).")]
     public static partial void TrainingFailed(this ILogger logger, MlErrorKind kind, Exception exception);
+
+    [LoggerMessage(EventId = 5052, Level = LogLevel.Information, Message = "Model folder {ModelKey} of project {ProjectId} belongs to no model and no running training; it was deleted.")]
+    public static partial void OrphanModelFolderDeleted(this ILogger logger, Guid modelKey, int projectId);
+
+    [LoggerMessage(EventId = 5053, Level = LogLevel.Warning, Message = "The leftover model folders of project {ProjectId} could not be looked for ({Reason}).")]
+    public static partial void ModelFoldersNotSwept(this ILogger logger, int projectId, string reason, Exception? exception);
 }

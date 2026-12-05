@@ -28,6 +28,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `docs/api.md` | Contractul dintre aplicație și serverul ML: pornirea procesului, token, endpoint-uri, erori, joburi |
 | `docs/dataset.md` | Proiecte și dataset: tabele, proceduri, coduri de stare, unde stau fișierele pe disc, copia de lucru, setul fix de test |
 | `docs/evaluare-dataset.md` | Evaluarea datasetului: verificările și codurile lor, praguri, scor și verdict, ștampila datasetului, tabelul și procedurile din migrarea 004, poarta antrenării |
+| `docs/antrenare.md` | Antrenarea: ce vede fiecare model, drumul unui job, rețeta, pragul, fișierele unui model, tabelele și procedurile din migrarea 005, partea C# |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
 | `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
 | `tools/test-sql.ps1` | Pregătește o instanță LocalDB pentru testele de integrare pe Windows |
@@ -44,6 +45,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `migrations/002_users_admin.sql` | Administrarea utilizatorilor (listă, activare, resetare parolă, deblocare) și preferințele per utilizator |
 | `migrations/003_projects_dataset.sql` | Proiecte, tipuri de defecte, imagini, adnotări (contract: `docs/dataset.md`) |
 | `migrations/004_dataset_evaluation.sql` | Pragurile proiectului, ștampila datasetului, evaluările păstrate (contract: `docs/evaluare-dataset.md`) |
+| `migrations/005_training.sql` | Antrenări și modele: `TrainingRuns`, `Models`, poarta antrenării, Champion / Challenger (contract: `docs/antrenare.md`) |
 | `setup.ps1` | Creează baza, aplică migrările lipsă; `-Reset` o șterge întâi |
 | `tools/unlock-user.sql` | Scoate un nume din pauză; rulat manual de administratorul bazei |
 | `README.md` | Cum se folosesc scripturile |
@@ -79,8 +81,15 @@ apoi procedurile din `app`: `usp_Projects_List` (recreată, cu pragurile),
 `usp_Projects_SetThresholds`, `usp_DatasetEvaluations_GetStamp / _Save / _List / _Get`.
 Textul curent al lui `usp_Projects_List` se citește din 004, nu din 003.
 
+În `005_training.sql`: tabelele `TrainingRuns` (cele mai noi 50 pe proiect) și `Models` (un
+Champion, un Challenger și cel mult 3 arhivate pe proiect), apoi procedurile din `app`:
+`usp_TrainingRuns_Start` (verifică în bază poarta antrenării: evaluare curentă, verdict diferit
+de roșu), `usp_TrainingRuns_Complete` (înregistrează modelul; primul devine Champion),
+`usp_TrainingRuns_Finish` (eșec sau anulare), `usp_TrainingRuns_List`, `usp_Models_List / _Get /
+_SetChampion`. Toate cer o sesiune de Admin.
+
 O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
-nou, `005_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
+nou, `006_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
 
 ## Serverul ML (`ml/`)
 
@@ -93,18 +102,18 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `requirements.lock` | Toate dependențele serverului și ale testelor, cu hash-uri (generat cu `pip-compile`) |
 | `requirements-pip.lock` | `pip` însuși, cu hash-uri; se instalează primul |
 | `requirements-torch.lock` | PyTorch cu CUDA pentru Windows și dependențele lui, cu hash-uri |
-| `setup.ps1` | Creează `ml\.venv`, instalează totul și descarcă ponderile backbone-ului în `ml\weights`; `-SkipTorch`, `-SkipWeights`, `-Recreate` |
+| `setup.ps1` | Creează `ml\.venv`, instalează totul și descarcă toate fișierele de ponderi preantrenate în `ml\weights`; `-SkipTorch`, `-SkipWeights`, `-Recreate` |
 | `README.md` | Instalare, rularea testelor, cum este pornit serverul |
 | `licenta_ml/server/main.py` | Punctul de intrare (`python -m licenta_ml.server`): setări, socketul pe `127.0.0.1`, linia `LICENTA_ML_READY`, uvicorn, coduri de ieșire |
 | `licenta_ml/server/config.py` | Citește și validează variabilele de mediu; scoate token-ul din mediu |
 | `licenta_ml/server/security.py` | Filtrul aplicat fiecărei cereri: token (timp constant), antetul `Host`, limita de corp |
 | `licenta_ml/server/protocol.py` | Limita de timp pentru antetul unei cereri: conexiunile care nu trimit nimic sunt închise |
 | `licenta_ml/server/app.py` | `create_app`: rutele și transformarea oricărei erori în corpul uniform |
-| `licenta_ml/server/errors.py` | Tabelul codurilor de eroare (cod → stare HTTP și mesaj generic) |
+| `licenta_ml/server/errors.py` | Tabelul codurilor de eroare (cod → stare HTTP și mesaj generic); `JOB_ERRORS`: codurile cu care poate eșua un job (apar doar în obiectul `Job`) |
 | `licenta_ml/server/schemas.py` | Modelele pydantic ale cererilor și răspunsurilor |
 | `licenta_ml/server/gpu.py` | `/gpu`: citirea plăcii prin NVML, fără PyTorch |
-| `licenta_ml/server/jobs.py` | `JobManager`: un singur job activ, progres, anulare, ultimele 20 păstrate |
-| `licenta_ml/server/job_kinds.py` | Tipurile de joburi înregistrate: `environment_check`, `dataset_evaluation` |
+| `licenta_ml/server/jobs.py` | `JobManager`: un singur job activ, progres, anulare, ultimele 20 păstrate; `JobFailedError` (un job care eșuează cu un cod anume) |
+| `licenta_ml/server/job_kinds.py` | Tipurile de joburi înregistrate: `environment_check`, `dataset_evaluation`, `training` |
 | `licenta_ml/server/lifecycle.py` | Oprirea ordonată (`/shutdown`, semnale) și urmărirea intrării standard (aplicația a dispărut); pe Windows pipe-ul este interogat periodic, nu citit blocant |
 | `licenta_ml/server/paths.py` | `resolve_in_root`: validarea căilor relative la rădăcina de date |
 | `licenta_ml/dataset_quality/params.py` | Parametrii jobului `dataset_evaluation`: toate regulile de validare din `docs/api.md` |
@@ -120,9 +129,23 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `licenta_ml/dataset_quality/types.py` | Tipurile comune (`ImageEntry`, `ImageStats`, `Finding`, `GroupResult`) |
 | `licenta_ml/models/backbone.py` | WideResNet50-2: numele, adresa, mărimea și SHA-256 ale fișierului de ponderi; verificare și încărcare doar prin `safetensors` |
 | `licenta_ml/models/wide_resnet.py` | Definiția rețelei (până la `layer3`), cu aceleași nume de parametri ca fișierul de ponderi |
-| `licenta_ml/tools/fetch_weights.py` | Descarcă ponderile (rulat doar de `setup.ps1`, niciodată de server) |
-| `weights/` | Fișierul de ponderi descărcat (ignorat de git) |
-| `tests/` | Teste pytest: securitate, `/health` și `/gpu`, joburi, căi, setări, procesul real pornit ca de aplicație, „fără import de torch”; `test_dq_*` (parametri, citire, cantitate, calitate, scor, job), `test_backbone`, `test_features`, `test_diversity`, `test_estimate`, `test_deep`, `test_fetch_weights` |
+| `licenta_ml/models/pretrained.py` | Registrul fișierelor de ponderi preantrenate (WideResNet50-2, ResNet-34, MiT-B0): nume, adresă cu revizie fixată, mărime, SHA-256, licență; verificare și încărcare doar prin `safetensors` |
+| `licenta_ml/models/patchcore.py` | PatchCore (implementare proprie): trăsături din `layer2` + `layer3`, bancă de memorie redusă prin coreset, scor pe imagine și hartă de anomalie |
+| `licenta_ml/models/mit.py`, `segformer.py` | Encoderul MiT-B0 și SegFormer (definiție proprie, aceleași nume de parametri ca fișierul de ponderi) |
+| `licenta_ml/models/resnet.py`, `unetpp.py` | Encoderul ResNet-34 și U-Net++ (definiție proprie) |
+| `licenta_ml/models/segmentation.py` | Punctul comun al celor două rețele de segmentare: construire după nume, descrierea arhitecturii (scrisă în `meta.json`), normalizarea intrării |
+| `licenta_ml/training/params.py` | Parametrii jobului `training`: toate regulile de validare din `docs/api.md` (inclusiv „un grup nu poate fi și în antrenare, și în test”) |
+| `licenta_ml/training/data.py` | `ImageStore` (citirea imaginilor și a măștilor, memoria tampon limitată), `DataAudit` (cine a citit ce și în ce scop: baza testelor „nicio poză de test nu ajunge la antrenare”), augmentarea |
+| `licenta_ml/training/folds.py` | Părțile validării încrucișate, pe grupuri și stratificate; bucata de validare internă pentru oprirea timpurie |
+| `licenta_ml/training/segtrain.py` | **Rețeta de antrenare a segmentării** (`SegmentationRecipe`): optimizator, rată de învățare, pierdere, oprire timpurie, precizie mixtă; predicția și trăsăturile pentru meta-model |
+| `licenta_ml/training/meta.py` | Meta-modelul: standardizare, regresie logistică (NumPy), forma lui în JSON |
+| `licenta_ml/training/metrics.py` | AUROC, Clopper–Pearson, alegerea pragului, matricea de confuzie, numerele pe tip de defect |
+| `licenta_ml/training/artifacts.py` | Scrierea fișierelor unui model (nume temporar, hash, redenumire), `meta.json`, `load_bundle` (verifică SHA-256 înainte de a citi) și `Bundle.predict` (va fi folosit de inspecție la Pasul 7) |
+| `licenta_ml/training/pipeline.py` | **Jobul `training` cap-coadă**: etapele, progresul, anularea, codurile de eșec, eliberarea memoriei plăcii, ștergerea folderului neterminat |
+| `licenta_ml/tools/fetch_weights.py` | Descarcă ponderile din registru (rulat doar de `setup.ps1`, niciodată de server) |
+| `licenta_ml/tools/validate_patchcore.py` | Validarea PatchCore pe MVTec AD (setul se descarcă separat, în afara repo-ului). Din `ml`: `python -I -m licenta_ml.tools.validate_patchcore <folder MVTec> <categorie>`; opțiunile sunt în capul fișierului |
+| `weights/` | Fișierele de ponderi descărcate (ignorat de git) |
+| `tests/` | Teste pytest: securitate, `/health` și `/gpu`, joburi, căi, setări, procesul real pornit ca de aplicație, „fără import de torch”; `test_dq_*` (parametri, citire, cantitate, calitate, scor, job), `test_backbone`, `test_features`, `test_diversity`, `test_estimate`, `test_deep`, `test_fetch_weights`; pentru antrenare: `test_patchcore`, `test_pretrained`, `test_segformer`, `test_unetpp`, `test_segmentation`, `test_training_*` (parametri, părți, meta-model, metrici, modele, job cu modele false și reale, API), cu generatoarele `training_synthetic.py` și `patchcore_synthetic.py` |
 
 ## Servicii și view-model-uri (`Licenta.Core/`)
 
@@ -141,22 +164,25 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Ui/UiOptions.cs` | Secțiunea `Ui` din configurare (limbă, temă, minute până la blocare) și validarea ei |
 | `Ui/InactivityMonitor.cs` | Timpul de la ultima acțiune a utilizatorului |
 | `Ui/TextKeys.cs` | Cheile de text folosite din C# |
-| `Ui/UiAbstractions.cs` | Ce cer view-model-urile de la interfață: `ILocalizer`, `IAppearanceService`, `IAppNavigator`, `IDialogService`, `ISessionGuard`, `ViewScope` |
+| `Ui/UiAbstractions.cs` | Ce cer view-model-urile de la interfață: `ILocalizer`, `IAppearanceService`, `IAppNavigator`, `IDialogService`, `ISessionGuard` (verificarea sesiunii la cerere și `KeepSessionAlive`, pentru o lucrare lungă), `ViewScope` |
 | `ViewModels/LoginViewModel.cs`, `ViewModels/FirstAdminViewModel.cs` | Ecranele de login și de prim administrator |
-| `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii, deconectarea |
+| `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii (și sub blocare, cât o antrenare a cerut `KeepSessionAlive`), deconectarea |
 | `ViewModels/UsersViewModel.cs` | Pagina Users |
 | `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii |
 | `ViewModels/DashboardViewModel.cs` | Pagina Dashboard: starea serverului ML și verificarea mediului ML (placa grafică prin NVML, PyTorch prin jobul `environment_check`) |
-| `ViewModels/ProjectsViewModel.cs` | Pagina Projects (proiecte, ROI, tipuri de defecte); `DatasetPageViewModel` (baza comună cu pagina Dataset) și `ProjectSelection` (proiectul curent, comun celor două pagini) |
+| `ViewModels/ProjectsViewModel.cs` | Pagina Projects (proiecte, ROI, tipuri de defecte); `DatasetPageViewModel` (baza comună a paginilor Projects, Dataset și Training: `RunAsync` cu steagul „ocupat”, `WhenIdleAsync`) și `ProjectSelection` (proiectul curent, comun celor două pagini) |
 | `ViewModels/DatasetViewModel.cs` | Pagina Dataset: alegerea proiectului, import, filtrul listei, editorul Brush (masca, tipul de defect, salvare), eticheta, ștergerea, camera |
 | `ViewModels/DatasetViewModel.Evaluation.cs` | Fila Evaluation a paginii Dataset: pornire, progres, anulare, raport, istoric, starea „poate fi antrenat”, filtrarea listei după pozele unei constatări |
 | `ViewModels/EvaluationTexts.cs` | Compune textul fiecărei constatări (titlu și recomandare) din cod și numere; **un cod nou de constatare se adaugă aici** |
-| `ViewModels/PlaceholderPages.cs` | View-model-urile paginilor încă goale: Training, Inspection, History. Training și Inspection pornesc serverul ML din timp (`Prestart`) |
+| `ViewModels/TrainingViewModel.cs` | Pagina Training: alegerea proiectului, poarta antrenării, pornire, progres pe etape, anulare, lista de modele și raportul celui ales, „Make champion”, istoricul antrenărilor; pornește serverul ML din timp (`Prestart`) |
+| `ViewModels/TrainingTexts.cs` | Cheile de text și formatele de numere ale paginii Training (etape, stări, mesaje de eșec, procente rotunjite în direcția sigură) |
+| `ViewModels/PlaceholderPages.cs` | View-model-urile paginilor încă goale: Inspection, History. Inspection pornește serverul ML din timp (`Prestart`) |
 | `ViewModels/Common.cs` | `PageViewModel` (baza paginilor), `Choice<T>`, mesajul comun de „prea multe încercări” |
 | `Data/IAuthRepository.cs`, `Data/SqlAuthRepository.cs` | Apelurile către procedurile din migrarea 001; singurul loc cu `SqlClient` |
 | `Data/IUserAdminRepository.cs`, `Data/SqlAuthRepository.Admin.cs` | Apelurile către procedurile din migrarea 002 |
 | `Data/IDatasetRepository.cs`, `Data/SqlAuthRepository.Dataset.cs` | Apelurile către procedurile din migrarea 003; `DatasetDbStatus` |
 | `Data/IEvaluationRepository.cs`, `Data/SqlAuthRepository.Evaluation.cs` | Apelurile către procedurile din migrarea 004 |
+| `Data/ITrainingRepository.cs`, `Data/SqlAuthRepository.Training.cs` | Apelurile către procedurile din migrarea 005; fiecare rând primit este verificat din nou |
 | `Data/SqlConnectionFactory.cs` | Creează conexiunile |
 | `Data/DatabaseOptions.cs`, `Data/DatabaseOptionsValidator.cs` | Connection string-ul și regulile lui (criptare, certificat) |
 | `Data/DataAccessException.cs` | Eroarea de acces la date care ajunge la interfață |
@@ -169,17 +195,22 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Ml/WindowsJobObject.cs` | Job Object-ul care oprește serverul odată cu aplicația, oricum s-ar închide ea |
 | `Ml/MlHttpChannel.cs` | Singurul loc care trimite HTTP către server: antetul cu token, limite de timp și de mărime, erorile → `MlServerException` |
 | `Ml/MlClient.cs` | `IMlClient`: câte o metodă per endpoint; `RunJobAsync` pornește un job și îl urmărește până la capăt |
-| `Ml/MlContracts.cs` | Tipurile din `docs/api.md` (`MlHealth`, `MlGpuInfo`, `MlJob`, `MlEnvironmentReport`) și serializarea lor JSON |
+| `Ml/MlContracts.cs` | Tipurile din `docs/api.md` (`MlHealth`, `MlGpuInfo`, `MlJob`, `MlEnvironmentReport`) și serializarea lor JSON; `MlApi`: numele joburilor, ale etapelor și ale codurilor de eșec |
 | `Ml/MlServerException.cs` | `MlErrorKind` și excepția care ajunge la view-model-uri |
 | `Ml/MlOptions.cs` | Secțiunea `Ml` din configurare (minute până la oprire, folderul serverului, timp maxim de pornire) și validarea ei |
 | `Storage/StorageOptions.cs` | Secțiunea `Storage` din configurare: rădăcina de date (implicit `%LOCALAPPDATA%\Licenta\data`) și validarea ei |
 | `Storage/DataRootGuard.cs` | Creează rădăcina de date cu drepturi explicite și refuză una pe care alt cont Windows o deține sau o poate modifica; rulat la pornire |
 | `Storage/SafeFile.cs` | Acces la fișiere sub rădăcina de date fără a urma legături: forma căii relative, verificarea fiecărui folder, verificarea căii reale a fișierului deschis |
-| `Storage/ProjectStore.cs` | `ProjectPaths` (unde stau originalul, copia de lucru și masca) și `IProjectStore` (citire, scriere atomică, ștergere) |
+| `Storage/ProjectStore.cs` | `ProjectPaths` (unde stau originalul, copia de lucru, masca și folderul unui model) și `IProjectStore` (citire, scriere atomică, ștergere, SHA-256 al unui fișier, ștergerea folderului unui model, `ListModelFolders`) |
 | `Dataset/DatasetModels.cs` | Tipurile datasetului (`ProjectInfo`, `DefectType`, `DatasetImage`, `RegionOfInterest`, `QualityThresholds`, enum-urile) și `DatasetRules`: toate limitele și regulile de validare, aceleași ca în bază |
 | `Evaluation/EvaluationModels.cs` | Raportul unei evaluări (`EvaluationReport`, `EvaluationFinding`…), limitele lui, `TrainingGate` / `TrainingReadiness` (poarta antrenării), `IDatasetEvaluationService` |
 | `Evaluation/EvaluationReportJson.cs` | Citirea strictă și scrierea raportului (aceeași formă de la serverul ML și din bază) |
 | `Evaluation/DatasetEvaluationService.cs` | **Evaluarea cap-coadă**: ștampilă, citirea datasetului, parametrii jobului (`BuildParameters`), job, validare, salvare; istoric; praguri |
+| `Training/TrainingModels.cs` | Tipurile antrenării (`TrainingSettings`, `TrainingStage`, `TrainingStatus`, `TestMetrics`, rezumatele de model și de rulare), `TrainingRules` (**constantele trimise serverului: 5 părți, 60 de epoci, limitele**), `TrainingErrorCodes`, `ITrainingService` |
+| `Training/TrainingMetrics.cs` | Recalcularea metricilor din matricea de confuzie, intervalul Clopper–Pearson, „ținta este susținută de limita de jos” (`TargetSupported`) |
+| `Training/TrainingReportJson.cs` | Citirea strictă a rezultatului jobului `training` și forma păstrată în bază |
+| `Training/TrainingService.cs` | **Antrenarea cap-coadă în aplicație**: poarta, citirea datasetului, rândul din bază, jobul, validarea raportului, hash-ul fișierelor, înregistrarea modelului, curățenia la eșec și a folderelor de model rămase fără rând în bază (`SweepModelFoldersAsync`); listele de modele și de rulări; `SetChampionAsync` |
+| `Dataset/DatasetSnapshotReader.cs` | Citește datasetul între două ștampile egale (folosit de evaluare și de antrenare) |
 | `Dataset/IDatasetServices.cs` | `IProjectService`, `IDatasetService`, `ICameraService` / `ICameraSession`, `DatasetStatus` și tipurile de rezultat |
 | `Dataset/ProjectService.cs` | Proiecte și tipuri de defecte: validare locală, apelul către bază, maparea stărilor |
 | `Dataset/DatasetService.cs` | **Importul** (fișiere, folder, cadru de cameră), eticheta, ștergerea, citirea copiei de lucru, încărcarea și salvarea măștii; ordinea „fișier înaintea rândului, rând înaintea ștergerii” |
@@ -187,7 +218,7 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Dataset/SplitPlanner.cs` | **Setul fix de test**: decide o singură dată partea unei imagini noi (grupuri de aproape-duplicate, proporție pe etichetă) |
 | `Dataset/MaskDocument.cs` | Masca din editorul Brush (desen, radieră, anulare / refacere, „modificat față de ce e salvat”), `MaskCodec` (PNG cu un canal), `OriginalNames` (curățarea numelui de fișier) |
 | `Logging/CoreLog.cs` | Toate mesajele de log din Core |
-| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii), `AddLicentaMl` (serverul ML, singleton), `AddLicentaDataset` (proiecte, dataset, fișiere, evaluarea datasetului) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
+| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii), `AddLicentaMl` (serverul ML, singleton), `AddLicentaDataset` (proiecte, dataset, fișiere, evaluarea datasetului, antrenarea) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
 
 ## Aplicația WPF (`Licenta/`)
 
@@ -211,7 +242,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Views/ProjectsPage.xaml` | Pagina Projects: lista, formularul de proiect (cu ROI și cerințele pentru dataset), tipurile de defecte |
 | `Views/DatasetPage.xaml`, `.xaml.cs` | Pagina Dataset: bara de import, lista de imagini, filele „Mark defects” (editorul) și „Evaluation” (raportul), panoul camerei; codul arată doar previzualizarea camerei |
 | `Views/MaskCanvas.cs` | Suprafața de desen a uneltei Brush (zoom, mutare, pensulă), `DefectPalette` (culorile tipurilor de defecte), `ThumbnailImage` (miniaturile din listă) |
-| `Views/TrainingPage.xaml` … `Views/HistoryPage.xaml` | Paginile încă goale |
+| `Views/TrainingPage.xaml` | Pagina Training: setările și poarta, progresul, lista de modele cu raportul celui ales, istoricul antrenărilor |
+| `Views/InspectionPage.xaml`, `Views/HistoryPage.xaml` | Paginile încă goale |
 | `Views/UsersPage.xaml`, `Views/SettingsPage.xaml` | Paginile Users și Settings |
 | `Views/MessageWindow.xaml` | Mesajele de la pornire și de eroare neașteptată (primește doar chei de resurse) |
 | `Views/MessageBar.cs` | Bara de mesaj din pagini, vizibilă și pentru cititoarele de ecran |
@@ -250,10 +282,15 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Integration/EvaluationIntegrationTests.cs` | Procedurile din migrarea 004 pe SQL Server real: fiecare stare, drumul de la schema 3 la 4 |
 | `Integration/EvaluationHardeningIntegrationTests.cs` | Atacuri: acces direct, ștampila la fiecare fel de schimbare, salvări în cursă cu schimbări, constrângeri, secrete în planuri |
 | `Integration/MlEvaluationIntegrationTests.cs` | Evaluarea peste granița reală: parametrii construiți în C#, jobul rulat de serverul Python, raportul acceptat de C#; rulează doar cu `LICENTA_TEST_ML` |
+| `Training/` | Metricile și intervalul (valori de referință), raportul (fiecare regulă de respingere), serviciul de antrenare cu depozit, stocare și client ML false; `TrainingTestReports.cs` (rapoarte de probă) |
+| `Storage/ModelFolderTests.cs` | Folderul unui model pe disc real: ce intrări sunt recunoscute, hash, ștergere fără a urma legături |
+| `Integration/TrainingIntegrationTests.cs` | Procedurile din migrarea 005 pe SQL Server real: fiecare stare, poarta antrenării, Champion / Challenger, drumul de la schema 4 la 5 |
+| `Integration/TrainingHardeningIntegrationTests.cs` | Atacuri: acces direct, apeluri simultane, constrângeri, secrete în planuri |
+| `Integration/MlTrainingIntegrationTests.cs` | Antrenarea peste granița reală: parametrii construiți în C#, jobul rulat de serverul Python cu modelele reale (2 părți, 2 epoci), raportul și fișierele acceptate de C#; rulează doar cu `LICENTA_TEST_ML` |
 | `Integration/DatasetIntegrationTests.cs` | Procedurile din migrarea 003 pe SQL Server real: fiecare stare din contract |
 | `Integration/DatasetHardeningIntegrationTests.cs` | Atacuri și invariante: acces direct la tabele, `Split` nemodificabil, grupuri, curse între apeluri simultane |
 | `Integration/CapturingAuthRepository.cs` | Reține ce trimite clientul, pentru testul cu planurile |
-| `Fakes/` | Servicii, depozite, localizator, navigator și ceas false; pentru ML: `FakeMlServerHost`, `FakeMlClient`, `FakeMlServerLauncher` (cu `FakeMlServerProcess`); pentru evaluare: `FakeEvaluationRepository`, `FakeDatasetEvaluationService` |
+| `Fakes/` | Servicii, depozite, localizator, navigator și ceas false; pentru ML: `FakeMlServerHost`, `FakeMlClient`, `FakeMlServerLauncher` (cu `FakeMlServerProcess`); pentru evaluare: `FakeEvaluationRepository`, `FakeDatasetEvaluationService`; pentru antrenare: `FakeTrainingRepository`, `FakeTrainingService`; `DispatcherLikeContext` rulează un test de view-model cu ordinea continuărilor din WPF (fiecare într-un pas separat) |
 
 ## Vreau să schimb… → merg la…
 
@@ -268,6 +305,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Ce face pagina Users | `Licenta.Core/ViewModels/UsersViewModel.cs`, `Licenta.Core/Users/UserAdminService.cs`; aspectul în `Licenta/Views/UsersPage.xaml` |
 | Blocarea la inactivitate | Durata: `Ui:AutoLockMinutes` în `appsettings.json` (1–60). Logica: `ShellViewModel` (`LockIfIdle`, `UnlockAsync`, `RunWatchAsync`). Ce se consideră activitate: `OnPreProcessInput` din `Views/ShellWindow.xaml.cs` |
 | Cât de des se verifică sesiunea pe server | `ShellViewModel.WatchInterval` și `SessionCheckEveryTicks` |
+| O lucrare lungă care nu trebuie să-și piardă sesiunea cu ecranul blocat | `ISessionGuard.KeepSessionAlive` (`ShellViewModel`); folosit în `TrainingViewModel.StartTrainingAsync`; regula este în `docs/auth.md` |
+| O încărcare din pagină care nu trebuie pierdută când pagina este ocupată | `DatasetPageViewModel.WhenIdleAsync`, apoi `RunAsync` (exemplu: `TrainingViewModel.LoadChosenDetailAsync`) |
 | Ce face login-ul, logout-ul, crearea de conturi | `Licenta.Core/Auth/AuthService.cs` |
 | După câte minute fără activitate se oprește serverul ML | `Ml:IdleShutdownMinutes` în `appsettings.json` (1–120) |
 | Unde este căutat serverul ML (folderul cu `.venv`) | `Ml:ServerDirectory` în `appsettings.json`; relativ la executabil |
@@ -292,13 +331,30 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Ce intră în ștampila datasetului (ce face o evaluare „depășită”) | `internal.ufn_DatasetStamp` (migrare nouă) și `docs/evaluare-dataset.md`; în pagina Dataset, `MarkEvaluationOutdated` |
 | Ce arată fila Evaluation | `Licenta.Core/ViewModels/DatasetViewModel.Evaluation.cs`; aspectul în `Licenta/Views/DatasetPage.xaml`; textele constatărilor în `EvaluationTexts.cs` |
 | Backbone-ul sau fișierul lui de ponderi | Constantele din `ml/licenta_ml/models/backbone.py` (nume, adresă cu revizie fixată, mărime, SHA-256) și rețeaua din `wide_resnet.py`; întâi `docs/api.md`, „Ponderile backbone-ului” |
+| Un fișier de ponderi preantrenate (altă revizie, alt encoder) | Intrarea din `ml/licenta_ml/models/pretrained.py` (adresă, mărime, SHA-256, licență), apoi `.\ml\setup.ps1`; întâi `docs/api.md`, „Ponderile preantrenate ale rețelelor de segmentare” |
+| Câte părți și câte epoci are o antrenare, seed-ul și rata de ratări implicite | `TrainingRules` din `Licenta.Core/Training/TrainingModels.cs`; limitele acceptate de server: `ml/licenta_ml/training/params.py`; întâi `docs/api.md` |
+| Rețeta de antrenare a segmentării (rată de învățare, lot, augmentare, oprire timpurie) | `SegmentationRecipe` și restul din `ml/licenta_ml/training/segtrain.py`; augmentarea în `training/data.py`; întâi `docs/antrenare.md`, „Precizări de implementare” |
+| Cum se alege rețeaua finală de segmentare (bucata de validare ținută deoparte, cea mai bună epocă) | `_segmentation_final` din `ml/licenta_ml/training/pipeline.py`, `train_network` din `training/segtrain.py`, `inner_split` din `training/folds.py`; motivul este în `docs/antrenare.md`, „Oprirea timpurie” |
+| Cum arată rândurile din listele paginii Training (rupere pe rânduri, culoarea pe rândul selectat) | Stilurile `ListTitleText`, `ListSecondaryText`, `ListErrorText` din `Licenta/Views/TrainingPage.xaml` |
+| PatchCore (straturi, mărimea băncii de memorie, coreset, scor) | `ml/licenta_ml/models/patchcore.py`; după orice schimbare, validarea pe MVTec AD cu `ml/licenta_ml/tools/validate_patchcore.py` |
+| Trăsăturile meta-modelului, regularizarea lui | `ml/licenta_ml/training/segtrain.py` (trăsăturile unei rețele), `training/meta.py` |
+| Cum se alege pragul de decizie | `ml/licenta_ml/training/metrics.py`; regula este în `docs/antrenare.md` |
+| Ce face antrenarea pas cu pas pe server, o etapă nouă, un cod de eșec nou | `ml/licenta_ml/training/pipeline.py`; etapele și codurile sunt și în `docs/api.md`, `Ml/MlContracts.cs` (`MlApi`), `TrainingStage` / `TrainingErrorCodes` și `ViewModels/TrainingTexts.cs` |
+| Ce face antrenarea pas cu pas în aplicație, ce se întâmplă la o eroare sau la anulare | `Licenta.Core/Training/TrainingService.cs` (`TrainAsync`) |
+| Ce trimite aplicația serverului pentru o antrenare | `TrainingService.BuildParameters`; întâi `docs/api.md` și `ml/licenta_ml/training/params.py` |
+| Ce conține raportul unei antrenări, o regulă de validare a lui | `docs/api.md`, apoi `ml/licenta_ml/training/pipeline.py` și `Licenta.Core/Training/TrainingReportJson.cs` |
+| Când se afișează „ținta este atinsă”, intervalul de încredere | `Licenta.Core/Training/TrainingMetrics.cs` (`TargetSupported`); afișarea în `TrainingViewModel` |
+| Ce fișiere are un model și unde stau | `ProjectPaths` din `Licenta.Core/Storage/ProjectStore.cs` și `ml/licenta_ml/training/artifacts.py`; întâi `docs/antrenare.md`, „Fișierele unui model” |
+| Câte modele și câte rulări se păstrează, cine devine Champion | Procedurile din `db/migrations/005_training.sql` (migrare nouă); `docs/antrenare.md` |
+| O procedură a antrenării sau a modelelor | `docs/antrenare.md`, apoi o migrare nouă, `Data/ITrainingRepository.cs` și `Data/SqlAuthRepository.Training.cs`, lista `AllProcedures` din `Integration/UserAdminHardeningIntegrationTests.cs` |
+| Ce arată pagina Training | `Licenta.Core/ViewModels/TrainingViewModel.cs`; aspectul în `Licenta/Views/TrainingPage.xaml`; textele și formatele în `ViewModels/TrainingTexts.cs` |
 | Camera (ce dispozitiv, cum se citește) | `Licenta/Services/OpenCvCameraService.cs`; ce face aplicația cu un cadru: `DatasetService.ImportFrameAsync` |
 | Când pornește, când se oprește și când este repornit serverul ML | `Licenta.Core/Ml/MlServerHost.cs`; limita de căderi: `MaxFailuresInWindow`, `FailureWindow` |
 | Cum este pornit procesul Python (argumente, variabile de mediu, token) | `Licenta.Core/Ml/ProcessMlServerLauncher.cs` și `ml/licenta_ml/server/config.py`; întâi `docs/api.md` |
 | Un endpoint nou al serverului ML | `docs/api.md`, apoi `ml/licenta_ml/server/app.py` și `schemas.py`, apoi `Ml/MlContracts.cs` (tipul și `MlJsonContext`) și `Ml/MlClient.cs` |
 | Un tip nou de job | `docs/api.md`, apoi o funcție și un model de parametri înregistrate în `ml/licenta_ml/server/job_kinds.py`; din C# se pornește cu `IMlClient.RunJobAsync` |
 | Un cod de eroare nou al serverului ML | `docs/api.md`, `ml/licenta_ml/server/errors.py`, maparea din `MlHttpChannel.CreateFailureAsync`; mesajul pentru utilizator: `TextKeys.ForMlError` |
-| Ce pagini pornesc serverul ML din timp | `OnNavigatedToAsync` din view-model-ul paginii (`ViewModels/PlaceholderPages.cs`): apel `IMlServerHost.Prestart()` |
+| Ce pagini pornesc serverul ML din timp | `OnNavigatedToAsync` din view-model-ul paginii (`ViewModels/TrainingViewModel.cs`, `ViewModels/PlaceholderPages.cs`): apel `IMlServerHost.Prestart()` |
 | Ce arată și ce verifică Dashboard-ul | `Licenta.Core/ViewModels/DashboardViewModel.cs`; aspectul în `Licenta/Views/DashboardPage.xaml` |
 | O dependență Python | `ml/pyproject.toml` (versiune exactă), apoi regenerarea `ml/requirements.lock` cu `pip-compile --generate-hashes` (comanda exactă este în antetul fișierului) și `pip-audit` |
 | Un rol nou | `Auth/Role.cs`, `Auth/RoleNames.cs`, constrângerea `CK_Users_Role` și verificările de rol din proceduri |
@@ -327,8 +383,7 @@ Orientativ, ca fișierele noi să ajungă de la început la locul lor; detaliile
 
 | Zonă | Loc planificat | Pas |
 |---|---|---|
-| Modele și antrenare | `ml/licenta_ml/models/` (există deja backbone-ul, de la Pasul 5), `ml/licenta_ml/training/` | 6 |
-| Inferență | `ml/licenta_ml/inference/` | 7 |
+| Inferență | `ml/licenta_ml/inference/` (încărcarea și predicția există deja: `training/artifacts.py`, `load_bundle` și `Bundle.predict`) | 7 |
 | Re-antrenare, Champion / Challenger | `ml/licenta_ml/retraining/` | 8 |
 
 ## Comenzi

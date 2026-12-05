@@ -362,6 +362,9 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
             return;
         }
 
+        // A training can outlast the time a session may stay idle, and the window may be locked
+        // long before it ends: the session is kept alive until the result has been recorded.
+        using var keepAlive = KeepSessionAlive();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ScopeToken);
         using var stopTimer = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
         _trainingCancellation = cancellation;
@@ -373,7 +376,11 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         OnBusyChanged();
         var timer = RefreshElapsedAsync(stopTimer.Token);
 
+        // How the training itself failed, kept apart from the messages of the page: what a click
+        // on a model or a refresh of the history said meanwhile is not the outcome of the training.
         TrainingRunResult? result = null;
+        string? failure = null;
+        var reload = Task.CompletedTask;
         try
         {
             result = await _training.TrainAsync(project.ProjectId, settings, new ProgressSink(this), cancellation.Token);
@@ -385,43 +392,54 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         catch (MlServerException ex)
         {
             Logger.TrainingFailed(ex.Kind, ex);
-            ErrorMessage = Localizer[TextKeys.ForMlError(ex.Kind)];
+            failure = Localizer[TextKeys.ForMlError(ex.Kind)];
         }
         catch (DataAccessException ex)
         {
             Logger.UiDatabaseError(nameof(StartTrainingAsync), ex);
-            ErrorMessage = Localizer[TextKeys.ErrorDatabase];
+            failure = Localizer[TextKeys.ErrorDatabase];
         }
         catch (StorageException ex)
         {
             Logger.DatasetStorageFailed(nameof(StartTrainingAsync), ex);
-            ErrorMessage = Localizer[TextKeys.DatasetErrorStorage];
+            failure = Localizer[TextKeys.DatasetErrorStorage];
         }
         finally
         {
             await stopTimer.CancelAsync();
             await timer;
-            _trainingCancellation = null;
-            _activeRunId = null;
-            IsTraining = false;
-            TrainingProgressValue = 0;
-            OnPropertyChanged(nameof(IsTrainingIndeterminate));
-            OnBusyChanged();
+
+            // The details of a model clicked during the training may still be loading. The page
+            // stays "training" until they are done; then, in one step, the training ends and the
+            // lists are read again (a new model, a new run in the history). In one step, so that
+            // the reload is never skipped as busy and nothing else can be started in between.
+            await WhenIdleAsync(() =>
+            {
+                _trainingCancellation = null;
+                _activeRunId = null;
+                IsTraining = false;
+                TrainingProgressValue = 0;
+                OnPropertyChanged(nameof(IsTrainingIndeterminate));
+                OnBusyChanged();
+
+                // A closing window shows nothing any more.
+                if (!ScopeToken.IsCancellationRequested)
+                {
+                    reload = RunAsync(nameof(StartTrainingAsync), token => LoadProjectDataAsync(project, token, result?.ModelId));
+                }
+            });
         }
 
+        await reload;
         if (ScopeToken.IsCancellationRequested)
         {
-            // The window is closing: nothing is shown any more.
             return;
         }
 
-        // The lists first (a new model, a new run in the history), then how the training ended:
-        // shown even if the reload could not run, and over whatever the reload said.
-        var message = ErrorMessage;
-        await RunAsync(nameof(StartTrainingAsync), token => LoadProjectDataAsync(project, token, result?.ModelId));
-        if (message is not null)
+        // How the training ended: shown even if the reload failed, and over whatever it said.
+        if (failure is not null)
         {
-            ErrorMessage = message;
+            ErrorMessage = failure;
             InfoMessage = null;
         }
         else if (result is not null)
@@ -939,16 +957,37 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
             _activeRunId = runId;
             if (SelectedProject is { } project)
             {
-                _ = RunAsync(nameof(OnTrainingProgress), async token =>
-                {
-                    var runs = await _training.ListRunsAsync(project.ProjectId, token);
-                    if (runs.Status == DatasetStatus.Done && SelectedProject?.ProjectId == project.ProjectId)
-                    {
-                        _runs = runs.Runs;
-                        RebuildRunItems();
-                    }
-                });
+                _ = RefreshRunsOfTrainingAsync(project.ProjectId, runId);
             }
+        }
+    }
+
+    /// <summary>
+    /// Reads the history again while a training runs. Outside the busy flag and without messages:
+    /// a failure here is only logged, since it says nothing about the training, and everything is
+    /// read again when the training ends. Never throws.
+    /// </summary>
+    private async Task RefreshRunsOfTrainingAsync(int projectId, long runId)
+    {
+        try
+        {
+            var runs = await _training.ListRunsAsync(projectId, ScopeToken);
+
+            // Only while that training is still the one running: an answer that arrives later
+            // would put an older list over the one read at the end.
+            if (runs.Status == DatasetStatus.Done && IsTraining && _activeRunId == runId && SelectedProject?.ProjectId == projectId)
+            {
+                _runs = runs.Runs;
+                RebuildRunItems();
+            }
+        }
+        catch (DataAccessException ex)
+        {
+            Logger.UiDatabaseError(nameof(RefreshRunsOfTrainingAsync), ex);
+        }
+        catch (OperationCanceledException)
+        {
+            // The window was closed meanwhile.
         }
     }
 
@@ -999,7 +1038,24 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         // Chosen by the user from the list of models.
         var version = ++_detailVersion;
         ErrorMessage = null;
-        _ = RunAsync(nameof(LoadDetailAsync), token => LoadDetailAsync(value.ModelId, version, token));
+        _ = LoadChosenDetailAsync(value.ModelId, version);
+    }
+
+    /// <summary>
+    /// Loads the details of the model the user chose, after whatever the page is doing: the choice
+    /// is not dropped because the page was busy. A newer choice or a reload replaces it. Never throws.
+    /// </summary>
+    private async Task LoadChosenDetailAsync(long modelId, int version)
+    {
+        var load = Task.CompletedTask;
+        await WhenIdleAsync(() =>
+        {
+            if (version == _detailVersion)
+            {
+                load = RunAsync(nameof(LoadDetailAsync), token => LoadDetailAsync(modelId, version, token));
+            }
+        });
+        await load;
     }
 
     /// <summary>Reports on the calling thread, which is the UI thread: the service resumes on the caller's context.</summary>

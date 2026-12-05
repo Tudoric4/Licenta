@@ -50,6 +50,15 @@ internal static class ProjectPaths
     /// <summary>The output folder of a training run, and the folder of the model it produces.</summary>
     public static string ModelFolder(Guid storageKey, Guid modelKey) => $"projects/{storageKey:N}/models/{modelKey:N}";
 
+    /// <summary>The folder that holds the model folders of a project.</summary>
+    public static string ModelsFolder(Guid storageKey) => $"projects/{storageKey:N}/models";
+
+    /// <summary>
+    /// How many model folders one listing returns. A project keeps at most five models; more
+    /// folders than this are leftovers, and the next listing sees the rest.
+    /// </summary>
+    public const int MaxListedModelFolders = 1000;
+
     public static string ModelFile(Guid storageKey, Guid modelKey, string fileName) =>
         ModelFiles.Contains(fileName, StringComparer.Ordinal)
             ? ModelFolder(storageKey, modelKey) + "/" + fileName
@@ -142,6 +151,13 @@ internal interface IProjectStore
     /// <see cref="StorageException"/> says so). Nothing to do when the folder does not exist.
     /// </summary>
     void DeleteModelFolder(Guid storageKey, Guid modelKey);
+
+    /// <summary>
+    /// The keys of the model folders a project has on disk: the real folders (never links) under
+    /// its <c>models</c> folder whose name is a key. At most <see cref="ProjectPaths.MaxListedModelFolders"/>;
+    /// empty when the project has no <c>models</c> folder.
+    /// </summary>
+    IReadOnlyList<Guid> ListModelFolders(Guid storageKey);
 }
 
 internal sealed class ProjectStore : IProjectStore
@@ -314,6 +330,51 @@ internal sealed class ProjectStore : IProjectStore
         catch (Exception ex) when (IsFileFailure(ex))
         {
             throw new StorageException("A model folder could not be deleted.", ex);
+        }
+    }
+
+    public IReadOnlyList<Guid> ListModelFolders(Guid storageKey)
+    {
+        try
+        {
+            var full = SafeFile.Resolve(Root(), ProjectPaths.ModelsFolder(storageKey));
+            var keys = new List<Guid>();
+            IEnumerable<string> entries;
+            try
+            {
+                if ((File.GetAttributes(full) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
+                {
+                    throw new UnsafePathException("The models folder is a link or not a folder.");
+                }
+
+                entries = Directory.EnumerateDirectories(full);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return keys;
+            }
+
+            foreach (var entry in entries)
+            {
+                var name = Path.GetFileName(entry);
+                if (name.Length == 32
+                    && Guid.TryParseExact(name, "N", out var key)
+                    && string.Equals(key.ToString("N"), name, StringComparison.Ordinal)
+                    && (File.GetAttributes(entry) & FileAttributes.ReparsePoint) == 0)
+                {
+                    keys.Add(key);
+                    if (keys.Count == ProjectPaths.MaxListedModelFolders)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            return keys;
+        }
+        catch (Exception ex) when (IsFileFailure(ex))
+        {
+            throw new StorageException("The model folders could not be listed.", ex);
         }
     }
 
