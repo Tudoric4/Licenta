@@ -16,10 +16,10 @@ antrenarea continuă), iar un proiect nu poate fi antrenat din două ferestre de
 Inspection și History sunt încă goale. Urmează Pasul 7, care pornește când utilizatorul spune
 „fă pasul 7” (protocolul este în skill-ul `pas`, specificația în `docs/plan.md`).
 
-**Baza reală `LicentaDb` este încă la schema 3; aplicația cere acum schema 6.** Până când
-utilizatorul rulează `.\db\setup.ps1` (aplică migrările 004, 005 și 006, fără ștergere), aplicația
-pornită pe `LicentaDb` arată mesajul „baza de date trebuie actualizată” și se închide. Sesiunea
-nu a atins `LicentaDb`. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
+**Baza reală `LicentaDb` este la schema 6**, cea cerută de aplicație: pe 2026-12-05, la cererea
+utilizatorului, sesiunea a rulat `.\db\setup.ps1` (migrările 004, 005 și 006, fără ștergere),
+după o copie de siguranță (vezi „Baza reală”). Aplicația nu a fost pornită pe `LicentaDb` de
+sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 în clona de pe Desktop; în altă clonă se rulează `.\ml\setup.ps1`.
 
 | Pas | Conținut | Stare |
@@ -534,7 +534,7 @@ confirmat raționamentul blocărilor din antetul migrării 006 și drumurile ses
   la 512×512 pentru orice proiect. Pentru produse cu defecte foarte mici ar trebui ca rezoluția
   să fie o setare a proiectului sau ca imaginea să fie împărțită în bucăți; neplanificat,
   trecut la întrebări.
-- `LicentaDb` este la schema 3: `.\db\setup.ps1` aplică 004, 005 și 006.
+- `LicentaDb` a fost adusă la schema 6 pe 2026-12-05 (vezi „Baza reală”).
 - Worktree-urile și branch-urile subagenților acestei completări: cele două aduse în branch și curate au fost șterse; au rămas, neatinse,
   worktree-ul de la Pasul 5 (`.claude/worktrees/agent-a6d9e6c6ea6b2f4ed`) și branch-ul local
   `worktree-agent-a273a184f57f657a8`.
@@ -1234,6 +1234,14 @@ sărite; niciun pachet vulnerabil. De reținut din review: `CultureInfo.CurrentC
 Pasului 2, cu `db\setup.ps1` (doar migrarea 002, fără ștergere). În acel moment avea deja un
 cont, creat de utilizator după Pasul 1; contul a rămas neatins, iar aplicația pornește pe ea
 direct la ecranul de login. **Baza este cea reală: nu se șterge fără o confirmare nouă.**
+
+Pe 2026-12-05, la cererea explicită a utilizatorului („aplică migrările 4 5 6 singur”), sesiunea
+a adus-o de la schema 3 la 6 cu `.\db\setup.ps1` (fără `-Reset`). Înainte avea un cont (Admin
+activ) și niciun proiect; după migrare are același cont, 41 de proceduri în schema `app` și
+tabelele noi goale. Copia de siguranță făcută înainte (schema 3, `COPY_ONLY`):
+`C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema3_20261205.bak`;
+se poate șterge după ce aplicația a fost folosită o dată pe baza nouă. Cererea a acoperit doar
+aceste migrări, nu și următoarele.
 
 ## Ce s-a făcut la Pasul 1
 
