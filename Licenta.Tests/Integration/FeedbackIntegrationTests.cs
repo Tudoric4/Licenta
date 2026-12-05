@@ -823,7 +823,18 @@ public sealed class FeedbackIntegrationTests(SharedDatabaseFixture fixture)
         var challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
         var testImage = await Kit.AddImageAsync(admin, project.ProjectId, FeedbackTestKit.DatasetHash, Guid.NewGuid(), DatasetSplit.Test);
         await ConflictAsync(challenger, FeedbackDbRules.ReasonTestSetChanged);
+
+        // The application measures the Champion on the test set as it is now, so its numbers no
+        // longer add up to the Challenger's counts: still a changed test set, not invalid input.
+        var beforeGrown = await Kit.SnapshotAsync();
+        var grown = await Repo.CompleteRetrainingAsync(admin, new CompletedRetraining(retraining, challenger, 1, 0, 2, 0, 9000, "{}"), None);
+        Assert.Equal(FeedbackDbStatus.Conflict, grown.Status);
+        Assert.Equal(FeedbackDbRules.ReasonTestSetChanged, grown.ReasonCode);
+        Assert.Equal(beforeGrown, await Kit.SnapshotAsync());
         Assert.Equal(DatasetDbStatus.Done, (await Kit.Dataset.Repository.DeleteImageAsync(admin, testImage, None)).Status);
+
+        // A picture added to the training part does not change the test set.
+        await Kit.AddImageAsync(admin, project.ProjectId, FeedbackTestKit.DatasetHash, Guid.NewGuid(), DatasetSplit.Train);
 
         // The image gone, the test set is the one of the start again: the comparison is accepted.
         Assert.Equal(FeedbackDbStatus.Done, (await Repo.CompleteRetrainingAsync(admin, With(challenger), None)).Status);
@@ -854,7 +865,7 @@ public sealed class FeedbackIntegrationTests(SharedDatabaseFixture fixture)
     }
 
     [SqlFact]
-    public async Task Complete_on_an_archived_project_is_refused_with_6_after_the_sums()
+    public async Task Complete_on_an_archived_project_is_refused_with_6_before_the_sums()
     {
         var admin = await Kit.Dataset.AdminTokenAsync();
         var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
@@ -865,9 +876,28 @@ public sealed class FeedbackIntegrationTests(SharedDatabaseFixture fixture)
 
         var before = await Kit.SnapshotAsync();
         var good = new CompletedRetraining(retraining, challenger, 1, 0, 1, 0, 9000, "{}");
-        Assert.Equal(FeedbackDbStatus.InvalidInput, (await Repo.CompleteRetrainingAsync(admin, good with { ChampionTruePositives = 3 }, None)).Status);
-        Assert.Equal(new CompleteRetrainingRecord(FeedbackDbStatus.Archived, null, null, []).Status, (await Repo.CompleteRetrainingAsync(admin, good, None)).Status);
+        // The sums are compared last (after the conflicts): an archived project answers 6 whatever they are.
+        Assert.Equal(FeedbackDbStatus.Archived, (await Repo.CompleteRetrainingAsync(admin, good with { ChampionTruePositives = 3 }, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Archived, (await Repo.CompleteRetrainingAsync(admin, good, None)).Status);
         Assert.Equal(before, await Kit.SnapshotAsync());
+    }
+
+    [SqlFact]
+    public async Task Complete_with_sums_that_do_not_match_an_unchanged_test_set_is_invalid_input_and_writes_nothing()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var retraining = await Kit.BeginAsync(admin, project.ProjectId);
+        var challenger = await Kit.ChallengerAsync(admin, project.ProjectId);
+
+        var before = await Kit.SnapshotAsync();
+        var good = new CompletedRetraining(retraining, challenger, 1, 0, 1, 0, 9000, "{}");
+        Assert.Equal(FeedbackDbStatus.InvalidInput, (await Repo.CompleteRetrainingAsync(admin, good with { ChampionTruePositives = 3 }, None)).Status);
+        Assert.Equal(FeedbackDbStatus.InvalidInput, (await Repo.CompleteRetrainingAsync(admin, good with { ChampionTrueNegatives = 2 }, None)).Status);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // Still running: the right numbers are accepted afterwards.
+        Assert.Equal(FeedbackDbStatus.Done, (await Repo.CompleteRetrainingAsync(admin, good, None)).Status);
     }
 
     // ----- List -----

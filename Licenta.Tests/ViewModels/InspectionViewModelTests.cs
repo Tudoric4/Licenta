@@ -19,6 +19,7 @@ public sealed class InspectionViewModelTests : IDisposable
     private readonly FakeSessionGuard _guard = new();
     private readonly FakeSystemAwake _awake = new();
     private readonly FakeUserActivity _activity = new();
+    private readonly InspectionActivity _inspecting = new();
     private readonly ManualTimeProvider _time = new();
     private readonly FakeLocalizer _localizer = new();
     private readonly ViewScope _scope = new();
@@ -33,7 +34,7 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     private InspectionViewModel Create() =>
-        new(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        new(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
 
     public void Dispose()
     {
@@ -681,11 +682,15 @@ public sealed class InspectionViewModelTests : IDisposable
         var running = _vm.StartCommand.ExecuteAsync(null);
         await WaitUntilAsync(() => _service.AutoRecordCalls.Count == 1);
         Assert.True(_vm.IsRunning);
+
+        // The graphics card counts as taken before the session opens: no automatic re-training starts in between.
+        Assert.True(_inspecting.IsInspecting);
         _vm.StopCommand.Execute(null);
         await Within(running);
 
         Assert.Equal(0, _service.OpenCalls);
         Assert.False(_vm.IsRunning);
+        Assert.False(_inspecting.IsInspecting);
         Assert.Null(_vm.ErrorMessage);
         Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
@@ -1048,10 +1053,10 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public void Missing_parts_are_rejected()
     {
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, null!, _trigger, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, null!, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, null!, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, null!, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, null!, _trigger, _files, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, null!, _files, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, null!, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, null!, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
     }
 }

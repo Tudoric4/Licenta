@@ -211,7 +211,9 @@ Rezultat: `Status, Decision, ReasonCode`; apoi (doar la 0) cheile `ModelKey` ale
 
 - 2: `NULL` (în afară de AUROC), numere negative, AUROC în afara 0 – 10000, raport care nu este
   JSON sau depășește limita; sumele Champion-ului diferite de `TestDefectCount` / `TestOkCount`
-  ale Challenger-ului (verificat sub blocări, după 4).
+  ale Challenger-ului (verificat sub blocări, **după** cele patru motive de 5: un set de test
+  schimbat în timpul antrenării schimbă de obicei și sumele, iar răspunsul pentru el este
+  `test_set_changed`).
 - 4: re-antrenarea sau modelul nu există. 6.
 - 5, cu motivul în `ReasonCode` și **fără nicio scriere** (aplicația închide apoi re-antrenarea
   cu `_Finish`):
@@ -220,6 +222,9 @@ Rezultat: `Status, Decision, ReasonCode`; apoi (doar la 0) cheile `ModelKey` ale
     rularea lui a pornit înaintea re-antrenării;
   - `champion_changed` — Champion-ul proiectului nu mai este cel de la pornire;
   - `test_set_changed` — `internal.ufn_TestSetStamp` de acum diferă de cel de la pornire.
+    (Neacoperit: o etichetă de test schimbată și apoi schimbată înapoi între cele două
+    măsurători lasă aceeași amprentă și aceleași sume. Cere două corecturi inverse ale unui
+    Admin în timpul unei singure antrenări.)
 - La 0, într-o singură tranzacție: decizia (`promoted` dacă
   `ChallengerFN <= ChampionFN` și `ChallengerTP + ChallengerTN > ChampionTP + ChampionTN`,
   altfel `kept` cu `more_missed_defects`, când `ChallengerFN > ChampionFN`, sau `not_better`);
@@ -294,10 +299,11 @@ există o sesiune de inspecție (`409 gpu_busy`).
    `FeedbackStatus.ImageUnavailable`.
 2. Calculează SHA-256 al fișierului și amprenta perceptuală a pozei decodate
    (`ImageProcessor`, aceeași ca la import).
-3. La NOK cu mască: masca este decodată (`MaskCodec`), trebuie să aibă 512×512, doar valori
-   dintre `ClassIndex`-urile **active** ale proiectului și cel puțin un pixel marcat; este
-   recodată de aplicație înainte de scriere (nu se scriu octeții primiți). O mască fără niciun
-   pixel este tratată ca „fără mască”.
+3. La NOK cu mască: masca este decodată (`MaskCodec`), trebuie să aibă 512×512 și doar valori
+   dintre `ClassIndex`-urile proiectului (altfel `InvalidInput`); pixelii unui tip **dezactivat**
+   între timp sunt șterși (datasetul ține doar tipuri active, iar utilizatorul a desenat cu
+   tipurile modelului încărcat); este recodată de aplicație înainte de scriere (nu se scriu
+   octeții primiți). O mască fără niciun pixel rămas este tratată ca „fără mască”.
 4. Scrie fișierele (original, copie de lucru, mască), apoi apelează `usp_Feedback_Add`. Apelul
    către bază nu se anulează odată trimis. La orice stare diferită de 0 și la `Outcome` 2 sau 3
    șterge fișierele scrise.

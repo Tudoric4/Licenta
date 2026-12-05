@@ -841,8 +841,16 @@ internal sealed class RetrainingService : IRetrainingService
 
     private async Task<RetrainingResult> DecidedAsync(RunContext run, CompleteRetrainingRecord record, Guid storageKey, int challengerVersion, TrainingTestResult challengerTest, TrainingTestResult championTest)
     {
-        // The decision is recorded whatever follows; an answer that breaks the contract is an
-        // error to report, but there is nothing left to close.
+        // The decision is recorded whatever follows. The folders of the models the database
+        // deleted go first, so that not even an answer that breaks the contract leaves them
+        // behind; a folder that cannot be deleted now only takes up space until the next training
+        // of the project sweeps it.
+        if (record.DeletedModelKeys.Count > 0)
+        {
+            await DeleteFoldersAsync(storageKey, record.DeletedModelKeys);
+        }
+
+        // An answer that breaks the contract is an error to report, but there is nothing left to close.
         var decision = record.Decision switch
         {
             RetrainingDbDecision.Promoted when record.ReasonCode is null => RetrainingDecision.Promoted,
@@ -873,13 +881,6 @@ internal sealed class RetrainingService : IRetrainingService
             challenger.FalseNegatives,
             challenger.FalsePositives,
             challenger.TrueNegatives);
-
-        if (record.DeletedModelKeys.Count > 0)
-        {
-            // The decision stands whatever happens here: a folder that cannot be deleted now only
-            // takes up space until the next training of the project sweeps it.
-            await DeleteFoldersAsync(storageKey, record.DeletedModelKeys);
-        }
 
         return new RetrainingResult(RetrainingStatus.Done, decision, kept, run.ChampionVersion, challengerVersion, champion, challenger);
     }

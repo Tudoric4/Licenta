@@ -130,8 +130,8 @@ tipurile de defecte nu se șterg, doar se dezactivează, pentru că valoarea lor
 
 Precizări:
 
-- `usp_Images_Add` acceptă doar `@Source` `file` sau `camera`; `feedback` (2) va avea procedura
-  lui la Pasul 8. `@FileKey` și `@GroupKey` nu pot fi GUID-ul zero. O cheie `@FileKey` deja
+- `usp_Images_Add` acceptă doar `@Source` `file` sau `camera`; `feedback` (2) are procedura
+  lui, `usp_Feedback_Add` (migrarea 009, `docs/feedback.md`), care scrie mereu `Split = 'train'`. `@FileKey` și `@GroupKey` nu pot fi GUID-ul zero. O cheie `@FileKey` deja
   folosită este 2 (clientul generează chei aleatoare; o coliziune nu este un caz normal).
 - `usp_Annotations_Save` refuză (2) o cheie `@MaskKey` deja folosită de orice adnotare, inclusiv
   de masca actuală a aceleiași imagini: altfel cheia „veche” întoarsă ar face clientul să

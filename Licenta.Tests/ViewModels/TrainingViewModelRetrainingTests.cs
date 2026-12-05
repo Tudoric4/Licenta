@@ -636,6 +636,28 @@ public sealed class TrainingViewModelRetrainingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_defect_of_the_application_in_an_automatic_start_is_shown_and_never_escapes()
+    {
+        Queue(Due(1, 50, 50));
+        _retraining.Exception = new InvalidOperationException("A defect.");
+        _retraining.ThrowOnCall = nameof(IRetrainingService.RunAsync);
+
+        await _vm.CheckAsync();
+        await Within(_vm.RetrainingRun);
+
+        Assert.True(_vm.RetrainingRun.IsCompletedSuccessfully);
+        Assert.Equal(TextKeys.RetrainErrorFailed, _vm.ErrorMessage);
+        Assert.Null(_vm.InfoMessage);
+        Assert.False(_vm.IsTraining);
+        Assert.True(_logs.Contains(3005));
+
+        // Not started again by itself until the queue of the project changes.
+        await _vm.CheckAsync();
+        await Within(_vm.RetrainingRun);
+        Assert.Single(_retraining.Runs);
+    }
+
+    [Fact]
     public async Task A_refused_project_does_not_hide_the_next_due_one()
     {
         Queue(Due(1), Due(2));

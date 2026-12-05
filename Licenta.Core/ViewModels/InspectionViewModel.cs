@@ -177,6 +177,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private readonly IMlServerHost _server;
     private readonly ISystemAwake _awake;
     private readonly IUserActivity _activity;
+    private readonly InspectionActivity _inspecting;
     private readonly TimeProvider _time;
 
     private CancellationTokenSource? _run;
@@ -202,6 +203,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         ISessionGuard guard,
         ISystemAwake awake,
         IUserActivity activity,
+        InspectionActivity inspecting,
         TimeProvider time,
         ILocalizer localizer,
         ViewScope scope,
@@ -217,6 +219,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         _server = server ?? throw new ArgumentNullException(nameof(server));
         _awake = awake ?? throw new ArgumentNullException(nameof(awake));
         _activity = activity ?? throw new ArgumentNullException(nameof(activity));
+        _inspecting = inspecting ?? throw new ArgumentNullException(nameof(inspecting));
     }
 
     public override AppPage Page => AppPage.Inspection;
@@ -449,6 +452,10 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
         // An inspection nobody touches for a while is still being watched: no locking, no sleep.
         using var active = _activity.HoldActive();
+
+        // Marked from the first step, not only once the session opens: an automatic re-training
+        // asked for while the run is still starting must find the graphics card taken.
+        using var inspecting = _inspecting.Enter();
         using var awake = _awake.KeepAwake();
         IInspectionSession? session = null;
         try

@@ -186,11 +186,44 @@ public sealed class FeedbackServiceTests : IDisposable
         Assert.Equal(2, WrittenFiles().Count);
     }
 
+    [Fact]
+    public async Task The_pixels_of_a_deactivated_type_are_cleared_and_the_rest_is_kept()
+    {
+        // Half of the marked pixels are of "Dent", which is not active any more.
+        var mask = new byte[512 * 512];
+        mask.AsSpan(0, 40).Fill(1);
+        mask.AsSpan(1000, 60).Fill(2);
+
+        var result = await Submit(FeedbackLabel.Defect, MaskCodec.Encode(mask));
+
+        Assert.Equal(FeedbackStatus.Done, result.Status);
+        var row = Assert.Single(_feedback.AddedFeedback);
+        Assert.Equal(40, row.DefectPixels);
+        var pixels = new byte[512 * 512];
+        Assert.True(MaskCodec.TryDecodeInto(_store.Files[ProjectPaths.Mask(_project.StorageKey, row.MaskKey!.Value)], pixels));
+        Assert.Equal(40, pixels.Count(p => p == 1));
+        Assert.Equal(0, pixels.Count(p => p == 2));
+    }
+
+    [Fact]
+    public async Task A_mask_of_a_deactivated_type_only_is_no_mask()
+    {
+        var mask = new byte[512 * 512];
+        mask.AsSpan(1000, 60).Fill(2);
+
+        var result = await Submit(FeedbackLabel.Defect, MaskCodec.Encode(mask));
+
+        Assert.Equal(FeedbackStatus.Done, result.Status);
+        var row = Assert.Single(_feedback.AddedFeedback);
+        Assert.True(row.IsDefect);
+        Assert.Null(row.MaskKey);
+        Assert.Equal(2, WrittenFiles().Count);
+    }
+
     // ----- refused before anything is written
 
     public static TheoryData<string> BadMasks => new()
     {
-        "inactive type",
         "unknown type",
         "not a png",
         "wrong size",
@@ -203,7 +236,6 @@ public sealed class FeedbackServiceTests : IDisposable
     {
         var mask = kind switch
         {
-            "inactive type" => InspectionTestData.MapPng(10, 1, 2, 5),
             "unknown type" => InspectionTestData.MapPng(10, 7),
             "not a png" => [1, 2, 3, 4],
             "wrong size" => InspectionTestData.ImageFile(1, 64),

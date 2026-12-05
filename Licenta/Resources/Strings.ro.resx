@@ -1837,7 +1837,7 @@
     <value>Dataset-ul nu a putut fi evaluat. Detaliile au fost salvate în log.</value>
   </data>
   <data name="Retrain_Err_ChampionUnavailable" xml:space="preserve">
-    <value>Championul nu a putut fi măsurat din nou: fișierele lui lipsesc sau au fost modificate. Detaliile au fost salvate în log.</value>
+    <value>Championul nu a putut fi măsurat din nou pe setul de test: fișierele lui lipsesc sau au fost modificate, setul de test nu are poze OK sau poze cu defect, ori măsurarea a eșuat. Detaliile au fost salvate în log.</value>
   </data>
   <data name="Retrain_Err_Superseded" xml:space="preserve">
     <value>Championul sau setul de test s-a schimbat în timpul re-antrenării. Nu a fost promovat nimic.</value>

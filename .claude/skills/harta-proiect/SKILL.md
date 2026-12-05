@@ -30,6 +30,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `docs/evaluare-dataset.md` | Evaluarea datasetului: verificările și codurile lor, praguri, scor și verdict, ștampila datasetului, tabelul și procedurile din migrarea 004, poarta antrenării |
 | `docs/antrenare.md` | Antrenarea: ce vede fiecare model, drumul unui job, rețeta, pragul, fișierele unui model, tabelele și procedurile din migrările 005 și 006 (lease-ul unei rulări), partea C#, „O antrenare nu este oprită de nicio limită de timp” |
 | `docs/inspectie.md` | Inspecția și istoricul: deciziile pasului, fișierele pe disc, tabelul `Inspections` și procedurile din migrarea 007, ce face serviciul, paginile Inspection și History |
+| `docs/feedback.md` | Feedback-ul și re-antrenarea: deciziile pasului, fișierele pe disc, tabelele `FeedbackItems` și `Retrainings` și procedurile din migrarea 009, jobul `model_evaluation`, ce fac `IFeedbackService` și `IRetrainingService`, cardurile din paginile Inspection și Training, pornirea automată |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
 | `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
 | `tools/test-sql.ps1` | Pregătește o instanță LocalDB pentru testele de integrare pe Windows |
@@ -50,6 +51,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `migrations/006_training_lease.sql` | Lease-ul unei rulări: coloanele `LeaseHash` și `HeartbeatAt`, `usp_TrainingRuns_Heartbeat` (fără sesiune; doar cât contul pornitor este Admin activ), `_Start` refuză cu 7 cât o rulare este vie, `_List` în două instrucțiuni, cu `IsLive` |
 | `migrations/007_inspections.sql` | Inspecții: tabelul `Inspections`, `internal.usp_Session_RequireUser` (orice utilizator activ, nu doar Admin), `usp_Inspection_Projects_List`, `usp_Inspection_Champion_Get`, `usp_Inspections_Add` (doar pentru Champion; păstrează cele mai noi 10 000 pe proiect și întoarce rândurile șterse), `usp_Inspections_List`; re-creează `usp_Projects_SetRoi` (contract: `docs/inspectie.md`) |
 | `migrations/008_inspection_auto_record.sql` | Intervalul de înregistrare automată al camerei, păstrat pe proiect: coloana `Projects.AutoRecordSeconds` (0–3600), `usp_Inspection_AutoRecord_Set` (orice utilizator activ); rescrie `usp_Inspection_Projects_List`, care întoarce și coloana |
+| `migrations/009_feedback_retraining.sql` | Feedback și re-antrenare: coloana `Projects.RetrainThreshold` (0–10000, implicit 50), tabelele `FeedbackItems` și `Retrainings`, `internal.ufn_HammingDistance` (distanța dintre două amprente), `internal.ufn_TestSetStamp` (amprenta setului de test), `usp_Feedback_Add` (orice utilizator activ; scrie poza în `Images` mereu cu `Split = 'train'`), `usp_Retraining_Queue_List`, `usp_Retraining_SetThreshold`, `usp_Retraining_Begin`, `usp_Retraining_Finish`, `usp_Retraining_Complete` (**regula de promovare**, într-o tranzacție), `usp_Retraining_List` |
 | `setup.ps1` | Creează baza, aplică migrările lipsă; `-Reset` o șterge întâi |
 | `tools/unlock-user.sql` | Scoate un nume din pauză; rulat manual de administratorul bazei |
 | `README.md` | Cum se folosesc scripturile |
@@ -95,7 +97,7 @@ de roșu), `usp_TrainingRuns_Complete` (înregistrează modelul; primul devine C
 _SetChampion`. Toate cer o sesiune de Admin.
 
 O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
-nou, `007_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
+nou, `010_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
 
 ## Serverul ML (`ml/`)
 
@@ -150,6 +152,7 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `licenta_ml/training/pipeline.py` | **Jobul `training` cap-coadă**: etapele, progresul, anularea, codurile de eșec, eliberarea memoriei plăcii, ștergerea folderului neterminat |
 | `licenta_ml/inference/engine.py` | **Sesiunea de inspecție** (`InferenceEngine`): cel mult una, modelul Champion încărcat o dată și încălzit, limita de încărcare (150 s), excluderea reciprocă cu joburile (`JobManager.reserve_exclusive`), predicția și forma răspunsului, eliberarea memoriei plăcii |
 | `licenta_ml/inference/images.py` | Citirea unei copii de lucru din folderul de date și decodarea unui PNG primit în cerere (512×512, 8 biți, verificat din antet înainte de decodare) |
+| `licenta_ml/retraining/params.py`, `licenta_ml/retraining/evaluate.py` | Jobul `model_evaluation`: măsoară din nou un model stocat (Champion-ul) pe pozele de test primite, cu `measure_test` din `training/pipeline.py` (același cod ca etapa de test a antrenării); `model_unavailable` când clasele active trimise nu sunt cele ale modelului |
 | `licenta_ml/tools/fetch_weights.py` | Descarcă ponderile din registru (rulat doar de `setup.ps1`, niciodată de server) |
 | `licenta_ml/tools/validate_patchcore.py` | Validarea PatchCore pe MVTec AD (setul se descarcă separat, în afara repo-ului). Din `ml`: `python -I -m licenta_ml.tools.validate_patchcore <folder MVTec> <categorie>`; opțiunile sunt în capul fișierului |
 | `weights/` | Fișierele de ponderi descărcate (ignorat de git) |
@@ -186,6 +189,8 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `ViewModels/TrainingViewModel.cs` | Pagina Training: alegerea proiectului, poarta antrenării, pornire, progres pe etape, anulare, lista de modele și raportul celui ales, „Make champion”, istoricul antrenărilor; pornește serverul ML din timp (`Prestart`); ține sesiunea și calculatorul treaz cât rulează antrenarea și dă serviciului `RenewSessionFromAnyThreadAsync` |
 | `ViewModels/TrainingTexts.cs` | Cheile de text și formatele de numere ale paginii Training (etape, stări, mesaje de eșec, procente rotunjite în direcția sigură) |
 | `ViewModels/InspectionViewModel.cs` | Pagina Inspection: proiectul, sursa (fișier, folder, cameră), pornire și oprire, rezultatul curent, lista rezultatelor (pozele doar pentru cele mai noi), „Record” la cameră, cadrele inutilizabile sărite; ține fereastra neblocată și sistemul treaz cât rulează |
+| `ViewModels/InspectionViewModel.Feedback.cs` | Cardul de feedback din pagina Inspection: OK / NOK pe rezultatul înregistrat ales, Brush-ul rapid (pornește de la harta prezisă), mesajele pentru fiecare rezultat, cererea de verificare a cozii după un feedback care atinge pragul |
+| `ViewModels/TrainingViewModel.Retraining.cs` | Cardul de re-antrenare din pagina Training: coada și pragul proiectului, „Retrain now”, lista re-antrenărilor, **pornirea automată** (`IRetrainingTrigger.CheckAsync`: doar Admin, fereastră deblocată, nimic altceva în lucru; un proiect refuzat nu este reîncercat până nu i se schimbă coada) |
 | `ViewModels/HistoryViewModel.cs` | Pagina History: filtre, pagini, detaliul unei inspecții (poza și harta citite de pe disc), exportul CSV cu progres și anulare |
 | `ViewModels/Common.cs` | `PageViewModel` (baza paginilor), `Choice<T>`, mesajul comun de „prea multe încercări” |
 | `Data/IAuthRepository.cs`, `Data/SqlAuthRepository.cs` | Apelurile către procedurile din migrarea 001; singurul loc cu `SqlClient` |
@@ -194,6 +199,7 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Data/IEvaluationRepository.cs`, `Data/SqlAuthRepository.Evaluation.cs` | Apelurile către procedurile din migrarea 004 |
 | `Data/ITrainingRepository.cs`, `Data/SqlAuthRepository.Training.cs` | Apelurile către procedurile din migrările 005 și 006 (inclusiv `HeartbeatTrainingRunAsync`, singurul apel fără sesiune în afara autentificării); fiecare rând primit este verificat din nou |
 | `Data/IInspectionRepository.cs`, `Data/SqlAuthRepository.Inspection.cs` | Apelurile către procedurile din migrarea 007; `InspectionDbStatus`, `InspectionDbRules` (aceleași limite ca în SQL) |
+| `Data/IFeedbackRepository.cs`, `Data/SqlAuthRepository.Feedback.cs` | Apelurile către procedurile din migrarea 009; `FeedbackDbStatus`, `FeedbackDbOutcome`, `FeedbackDbRules` (limitele și codurile motivelor, aceleași ca în SQL) |
 | `Data/SqlConnectionFactory.cs` | Creează conexiunile |
 | `Data/DatabaseOptions.cs`, `Data/DatabaseOptionsValidator.cs` | Connection string-ul și regulile lui (criptare, certificat) |
 | `Data/DataAccessException.cs` | Eroarea de acces la date care ajunge la interfață |
@@ -231,6 +237,10 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Inspection/InspectionCsv.cs` | Forma fișierului CSV (coloane, separatori, protecția împotriva formulelor) |
 | `Inspection/StoredPng.cs` | Verificarea ieftină a unei poze păstrate (semnătură PNG, 512×512, 8 biți, mărime) înainte de orice decodare |
 | `Inspection/InspectionActivity.cs` | Dacă aplicația are o sesiune de inspecție deschisă; o antrenare întreabă înainte de a scrie ceva |
+| `Feedback/FeedbackModels.cs`, `Feedback/FeedbackService.cs` | **Feedback-ul unei inspecții** (`IFeedbackService.SubmitAsync`): verifică poza păstrată, calculează hash-ul și amprenta, verifică și recodează masca (pixelii unui tip dezactivat sunt șterși), scrie fișierele înaintea rândului și le șterge când poza nu a intrat în dataset |
+| `Retraining/RetrainingModels.cs` | Tipurile re-antrenării (`RetrainingStatus`, `RetrainingResult`, `RetrainingSummary`, `RetrainingRules`), interfețele `IRetrainingService` și `IRetrainingTrigger` |
+| `Retraining/RetrainingService.cs` | **Re-antrenarea cap-coadă** (`RunAsync`): `_Begin`, evaluarea datasetului dacă nu e la zi, antrenarea Challenger-ului (`ITrainingService`), măsurarea Champion-ului pe setul de test curent (jobul `model_evaluation`, clasele din raportul lui stocat, fișierele verificate cu hash), `_Complete` (decizia o ia baza); orice ieșire după `_Begin` închide re-antrenarea |
+| `Retraining/ModelEvaluationJson.cs` | Parametrii jobului `model_evaluation` și citirea strictă a rezultatului lui (numărul de poze, id-urile, clasele, matricea) |
 | `Dataset/SplitPlanner.cs` | **Setul fix de test**: decide o singură dată partea unei imagini noi (grupuri de aproape-duplicate, proporție pe etichetă) |
 | `Dataset/MaskDocument.cs` | Masca din editorul Brush (desen, radieră, anulare / refacere, „modificat față de ce e salvat”), `MaskCodec` (PNG cu un canal), `OriginalNames` (curățarea numelui de fișier) |
 | `Logging/CoreLog.cs` | Toate mesajele de log din Core |
@@ -307,8 +317,14 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Integration/TrainingHardeningIntegrationTests.cs` | Atacuri: acces direct, apeluri simultane, constrângeri, secrete în planuri; lease-ul: curse între reînnoire, pornire, închidere și listă, contul pornitor dezactivat sau retrogradat |
 | `Integration/MlTrainingIntegrationTests.cs` | Antrenarea peste granița reală: parametrii construiți în C#, jobul rulat de serverul Python cu modelele reale (2 părți, 2 epoci), raportul și fișierele acceptate de C#; rulează doar cu `LICENTA_TEST_ML` |
 | `Inspection/` | Serviciul de inspecție cu depozit, stocare și client ML false (fiecare stare, ordinea fișiere – bază, reîncercările, firul pe care se scrie), exportul CSV, `StoredPng`; `InspectionTestData.cs` (date de probă) |
+| `Feedback/FeedbackServiceTests.cs`, `Retraining/RetrainingServiceTests.cs` | Serviciile de feedback și de re-antrenare cu depozite, stocare și client ML false: fiecare stare, ordinea fișiere – bază, curățenia, anularea în fiecare etapă, închiderea re-antrenării pe orice ieșire |
+| `ViewModels/InspectionViewModelFeedbackTests.cs`, `ViewModels/TrainingViewModelRetrainingTests.cs` | Cardul de feedback și cardul de re-antrenare (inclusiv pornirea automată, cu ordinea continuărilor din WPF) |
+| `Fakes/FakeFeedbackRepository.cs`, `Fakes/FakeFeedbackService.cs`, `Fakes/FakeRetrainingService.cs` | Depozitul și serviciile false ale pasului 8 (`FakeRetrainingTrigger` este în ultimul) |
 | `Integration/InspectionIntegrationTests.cs` | Procedurile din migrarea 007 pe SQL Server real: fiecare stare, Operator și Admin, păstrarea celor mai noi rânduri, o singură înregistrare per cheie, zona de interes blocată de un model, drumul de la schema 6 la 7 |
 | `Integration/InspectionHardeningIntegrationTests.cs` | Atacuri: acces direct, apeluri simultane, constrângeri, secrete în planuri |
+| `Integration/FeedbackIntegrationTests.cs` | Procedurile din migrarea 009 pe SQL Server real: fiecare stare, cele trei rezultate ale unei poze confirmate (niciodată în test), coada și pragul, **regula de promovare** (Challenger mai slab nepromovat, mai bun promovat), promovarea întreruptă care lasă Champion-ul intact, drumul de la schema 8 la 9; `FeedbackTestKit` |
+| `Integration/FeedbackHardeningIntegrationTests.cs` | Atacuri: acces direct, apeluri simultane, constrângeri, secrete în planuri |
+| `Integration/MlModelEvaluationIntegrationTests.cs` | Jobul `model_evaluation` pe serverul Python real, citit cu `ModelEvaluationJson` (cere `LICENTA_TEST_ML`) |
 | `Integration/MlInferenceIntegrationTests.cs`, `Integration/MlInspectionIntegrationTests.cs` | Inspecția peste granița reală: sesiunea deschisă de C# pe serverul Python cu un model antrenat acolo, predicția, închiderea; serviciul de inspecție cap-coadă; rulează doar cu `LICENTA_TEST_ML` |
 | `Integration/DatasetIntegrationTests.cs` | Procedurile din migrarea 003 pe SQL Server real: fiecare stare din contract |
 | `Integration/DatasetHardeningIntegrationTests.cs` | Atacuri și invariante: acces direct la tabele, `Split` nemodificabil, grupuri, curse între apeluri simultane |
@@ -384,6 +400,15 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Coloanele exportului CSV | `Licenta.Core/Inspection/InspectionCsv.cs` |
 | Când nu se blochează singură fereastra | `IUserActivity.HoldActive()` (`Ui/UiAbstractions.cs`), numărat în `ViewModels/ShellViewModel.cs`; acum îl cere doar inspecția |
 | Când se poate schimba zona de interes a unui proiect | `usp_Projects_SetRoi` din `db/migrations/007_inspections.sql` (migrare nouă) |
+| Ce se întâmplă la un feedback OK / NOK (verificări, fișiere, ce face cu masca) | `Licenta.Core/Feedback/FeedbackService.cs`; întâi `docs/feedback.md` |
+| Când este refuzată o poză confirmată (aceeași poză, aproape identică cu una de test), limitele, câte rânduri de feedback se păstrează | `usp_Feedback_Add` din `db/migrations/009_feedback_retraining.sql` (migrare nouă), `FeedbackDbRules` din `Data/IFeedbackRepository.cs` |
+| **Regula de promovare** Challenger – Champion | `usp_Retraining_Complete` din `db/migrations/009_feedback_retraining.sql` (migrare nouă; regula este și constrângerea `CK_Retrainings_Decision`); `docs/feedback.md` |
+| Pragul de poze confirmate (valoarea implicită, limitele) | `Projects.RetrainThreshold` și `usp_Retraining_SetThreshold` din migrarea 009 (migrare nouă), `RetrainingRules` din `Retraining/RetrainingModels.cs`; câmpul din pagină: `ViewModels/TrainingViewModel.Retraining.cs` |
+| Pașii unei re-antrenări, ce stare întoarce fiecare eșec | `Licenta.Core/Retraining/RetrainingService.cs`; întâi `docs/feedback.md` |
+| Când pornește singură o re-antrenare | `ViewModels/TrainingViewModel.Retraining.cs` (`CheckAsync`, `IsFreeForAutomaticStart`); cine o cere: bucla din `ViewModels/ShellViewModel.cs`, `ViewModels/InspectionViewModel.cs` (după oprirea unei inspecții) și `InspectionViewModel.Feedback.cs` (după un feedback) |
+| Cardul de feedback și Brush-ul rapid | `ViewModels/InspectionViewModel.Feedback.cs`; aspectul în `Licenta/Views/InspectionPage.xaml` |
+| Cum este măsurat din nou Champion-ul | `ml/licenta_ml/retraining/evaluate.py` și `measure_test` din `ml/licenta_ml/training/pipeline.py`; `docs/api.md`, „Tipul `model_evaluation` (Pasul 8)”; partea C#: `Retraining/ModelEvaluationJson.cs` |
+| O procedură a feedback-ului sau a re-antrenării | `docs/feedback.md`, apoi o migrare nouă, `Data/IFeedbackRepository.cs` și `Data/SqlAuthRepository.Feedback.cs`, lista `AllProcedures` din `Integration/UserAdminHardeningIntegrationTests.cs` |
 | O procedură a antrenării sau a modelelor | `docs/antrenare.md`, apoi o migrare nouă, `Data/ITrainingRepository.cs` și `Data/SqlAuthRepository.Training.cs`, lista `AllProcedures` din `Integration/UserAdminHardeningIntegrationTests.cs` |
 | Ce arată pagina Training | `Licenta.Core/ViewModels/TrainingViewModel.cs`; aspectul în `Licenta/Views/TrainingPage.xaml`; textele și formatele în `ViewModels/TrainingTexts.cs` |
 | Camera (ce dispozitiv, cum se citește) | `Licenta/Services/OpenCvCameraService.cs`; ce face aplicația cu un cadru: `DatasetService.ImportFrameAsync` |
@@ -421,7 +446,7 @@ Orientativ, ca fișierele noi să ajungă de la început la locul lor; detaliile
 
 | Zonă | Loc planificat | Pas |
 |---|---|---|
-| Re-antrenare, Champion / Challenger | `ml/licenta_ml/retraining/` | 8 |
+| (nimic: toate zonele planificate există) | | |
 
 ## Comenzi
 

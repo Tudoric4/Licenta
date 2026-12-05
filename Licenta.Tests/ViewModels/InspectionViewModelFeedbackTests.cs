@@ -31,7 +31,7 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     public InspectionViewModelFeedbackTests()
     {
         _service.Projects.Add(new InspectionProject(1, Guid.NewGuid(), "Line A", null, 3, DateTime.UtcNow));
-        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
     }
 
     public void Dispose()

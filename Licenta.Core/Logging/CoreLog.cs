@@ -97,6 +97,9 @@ internal static partial class CoreLog
     [LoggerMessage(EventId = 3004, Level = LogLevel.Error, Message = "{Operation} got the unexpected status {Status}.")]
     public static partial void UiUnexpectedStatus(this ILogger logger, string operation, string status);
 
+    [LoggerMessage(EventId = 3005, Level = LogLevel.Error, Message = "{Operation} failed unexpectedly.")]
+    public static partial void UiUnexpectedFailure(this ILogger logger, string operation, Exception exception);
+
     [LoggerMessage(EventId = 3010, Level = LogLevel.Information, Message = "The application was locked (user {UserId}).")]
     public static partial void ShellLocked(this ILogger logger, int userId);
 

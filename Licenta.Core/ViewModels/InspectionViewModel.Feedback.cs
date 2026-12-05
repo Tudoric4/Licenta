@@ -71,10 +71,14 @@ public sealed partial class InspectionViewModel
     /// <summary>True while OK and NOK can be answered for that result (not answered yet in this window).</summary>
     public bool CanGiveFeedback => _feedbackTarget is { CanTakeFeedback: true, HasFeedback: false };
 
-    /// <summary>The name of the result the feedback is about (during a camera run, the chosen row, not the live picture).</summary>
-    public string FeedbackTargetTitle => _feedbackTarget?.Title ?? string.Empty;
+    /// <summary>
+    /// The name of the result the feedback is about (during a camera run, the chosen row, not the
+    /// live picture). While the quick Brush is open it stays the result being marked, whatever
+    /// row is chosen meanwhile: Save sends that one.
+    /// </summary>
+    public string FeedbackTargetTitle => (_brushItem ?? _feedbackTarget)?.Title ?? string.Empty;
 
-    public string FeedbackTargetDetail => _feedbackTarget?.DetailText ?? string.Empty;
+    public string FeedbackTargetDetail => (_brushItem ?? _feedbackTarget)?.DetailText ?? string.Empty;
 
     /// <summary>What was confirmed for that result; empty while nothing was.</summary>
     public string FeedbackStateText => _feedbackTarget is { CanTakeFeedback: true } item ? item.FeedbackText ?? string.Empty : string.Empty;
@@ -143,6 +147,7 @@ public sealed partial class InspectionViewModel
             BrushType = types.FirstOrDefault(t => t.ClassIndex == item.Result.DefectClassIndex) ?? types.FirstOrDefault();
             IsBrushEraser = false;
             _brushItem = item;
+            NotifyFeedbackTarget();
             BrushImage = picture;
             BrushMask = new MaskDocument(pixels);
             IsBrushOpen = true;
@@ -308,6 +313,7 @@ public sealed partial class InspectionViewModel
         BrushImage = null;
         BrushTypes.Clear();
         BrushType = null;
+        NotifyFeedbackTarget();
     }
 
     private void SetSending(bool value)

@@ -612,6 +612,38 @@ feedback nu ajunge niciodată în test; promovare întreruptă la jumătate las�
 
 **De verificat pe Windows.** Un ciclu complet: inspecție, feedback, re-antrenare, promovare.
 
+**Cum s-a făcut (abateri și precizări).** Contractul complet este `docs/feedback.md`; partea de
+server este în `docs/api.md`, „Tipul `model_evaluation` (Pasul 8)”.
+
+- **Re-antrenarea este condusă de aplicație (`Licenta.Core/Retraining`), nu de serverul Python.**
+  Ea refolosește evaluarea datasetului și antrenarea existente; `ml/licenta_ml/retraining/` are
+  doar jobul `model_evaluation`, care măsoară din nou Championul pe setul de test curent, cu
+  același cod ca etapa de test a antrenării.
+- **Regula de promovare o aplică baza de date**, într-o singură tranzacție
+  (`app.usp_Retraining_Complete`): Challengerul este promovat dacă nu ratează mai multe defecte
+  decât Championul **și** clasifică corect mai multe poze de test. „Scorul general” este deci
+  numărul de poze de test clasificate corect; la egalitate rămâne Championul (un Admin îl poate
+  schimba de mână). Baza refuză comparația dacă între timp s-a schimbat Championul sau setul de
+  test, ori dacă modelul numit nu a fost antrenat în această re-antrenare.
+- **„Ponderile se înlocuiesc atomic” înseamnă o schimbare de stare în bază.** Fiecare model are
+  folderul lui; promovarea schimbă doar cine este Champion, iar inspecția următoare îl încarcă.
+  O promovare întreruptă nu poate lăsa un Champion pe jumătate.
+- **Re-antrenarea rulează doar într-o sesiune de Admin**, inclusiv cea automată: toate
+  procedurile ei cer rolul Admin. Cu un Operator autentificat, o re-antrenare datorată așteaptă.
+  Pornirea automată se încearcă periodic, după oprirea unei inspecții și după feedback-ul care
+  atinge pragul, doar când fereastra nu este blocată și nimic altceva nu rulează în ea.
+- **Feedback-ul se dă o singură dată pe inspecție, din pagina Inspection**, și nu se mai schimbă;
+  o poză confirmată greșit o corectează un Admin din pagina Dataset.
+- **Poza confirmată este copiată în dataset de baza de date, mereu în partea de antrenare**; este
+  refuzată dacă proiectul are deja aceeași poză sau dacă este aproape identică cu o poză din
+  setul de test (altfel ar ajunge în antrenare o copie a unei poze de test).
+- **Pozele în așteptare sunt consumate la pornirea re-antrenării**, chiar dacă ea eșuează: o
+  re-antrenare care nu poate reuși nu este reluată la nesfârșit; un Admin o poate porni oricând.
+- **Nu există o acțiune separată „reevaluează Championul”.** Setul de test crește doar prin
+  importurile unui Admin, iar Championul este măsurat din nou pe setul curent la fiecare
+  re-antrenare; rezultatul se păstrează în `Retrainings`.
+- Se păstrează cele mai noi 10 000 de rânduri de feedback și 50 de re-antrenări pe proiect.
+
 ---
 
 ## Pasul 9 — Finalizare

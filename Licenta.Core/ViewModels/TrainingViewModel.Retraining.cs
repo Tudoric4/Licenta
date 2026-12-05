@@ -384,6 +384,18 @@ public sealed partial class TrainingViewModel : IRetrainingTrigger
             Logger.DatasetStorageFailed(nameof(RunRetrainingAsync), ex);
             failure = Localizer[TextKeys.DatasetErrorStorage];
         }
+        catch (OperationCanceledException)
+        {
+            // Cancelled by something other than Stop or the closing window.
+            result = new RetrainingResult(RetrainingStatus.Cancelled);
+        }
+        catch (Exception ex)
+        {
+            // A defect of the application (the service has closed the re-training). An automatic
+            // start is awaited by nobody, so nothing may leave this method: the page says it failed.
+            Logger.UiUnexpectedFailure(nameof(RunRetrainingAsync), ex);
+            failure = Localizer[TextKeys.RetrainErrorFailed];
+        }
         finally
         {
             await stopTimer.CancelAsync();

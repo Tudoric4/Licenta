@@ -58,8 +58,10 @@
       from the inspection, never received.
     - The two matrices compared by usp_Retraining_Complete cover the same test set: the
       Challenger's comes from dbo.Models (counted by the database when its run started), the
-      Champion's must add up to those counts (2), and the test set must not have changed since
-      the re-training began (internal.ufn_TestSetStamp, 5 test_set_changed). The rule is applied
+      test set must not have changed since the re-training began (internal.ufn_TestSetStamp,
+      5 test_set_changed), and the Champion's must add up to those counts (2, checked after the
+      conflicts: a changed test set is answered test_set_changed, not 2). Not guarded: a test
+      label changed and changed back between the two measurements (same stamp, same counts). The rule is applied
       here and is also a CHECK constraint of dbo.Retrainings (CK_Retrainings_Decision), so no row
       can record a decision that contradicts its numbers.
     - The promotion is one transaction: the re-training row becomes 'done', the old Champion
@@ -1128,9 +1130,6 @@ BEGIN
             SET @Status = 1;
         ELSE IF @RetrainingState IS NULL OR @ModelProjectId IS NULL
             SET @Status = 4;
-        -- The Champion's matrix must cover exactly the test set the Challenger was measured on.
-        ELSE IF CAST(@ChampTp AS bigint) + @ChampFn <> @TestDefect OR CAST(@ChampFp AS bigint) + @ChampTn <> @TestOk
-            SET @Status = 2;
         ELSE IF @Archived = 1
             SET @Status = 6;
         ELSE IF @RetrainingState <> 'running'
@@ -1165,6 +1164,11 @@ BEGIN
                 SET @Status = 5;
                 SET @Reason = 'test_set_changed';
             END
+            -- The Champion's matrix must cover exactly the test set the Challenger was measured
+            -- on. Checked after the conflicts: a test set that changed while the Challenger was
+            -- trained usually changes these sums too, and the answer for it is test_set_changed.
+            ELSE IF CAST(@ChampTp AS bigint) + @ChampFn <> @TestDefect OR CAST(@ChampFp AS bigint) + @ChampTn <> @TestOk
+                SET @Status = 2;
             ELSE
             BEGIN
                 -- The rule (docs/feedback.md), also CK_Retrainings_Decision. bigint: no overflow.

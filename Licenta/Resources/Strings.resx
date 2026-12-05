@@ -1837,7 +1837,7 @@
     <value>The dataset could not be evaluated. The details were saved to the log.</value>
   </data>
   <data name="Retrain_Err_ChampionUnavailable" xml:space="preserve">
-    <value>The Champion could not be measured again: its files are missing or were changed. The details were saved to the log.</value>
+    <value>The Champion could not be measured again on the test set: its files are missing or were changed, the test set lacks OK or defect pictures, or the measurement failed. The details were saved to the log.</value>
   </data>
   <data name="Retrain_Err_Superseded" xml:space="preserve">
     <value>The Champion or the test set changed while the re-training ran. Nothing was promoted.</value>

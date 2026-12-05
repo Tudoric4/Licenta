@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Security.Cryptography;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
@@ -325,20 +324,41 @@ internal sealed class FeedbackService : IFeedbackService
                     new InvalidDataException("Unexpected status."));
         }
 
-        // Background and the active types only: a type deactivated since is not marked any more.
-        var allowed = new List<byte>(champion.DefectTypes.Count + 1) { 0 };
+        // Background and the project's defect types only. A type deactivated since the model was
+        // loaded is not marked any more (the dataset holds active types only): its pixels are
+        // cleared, so a user who drew with it is not refused for a change he cannot see.
+        var known = new bool[byte.MaxValue + 1];
+        var active = new bool[byte.MaxValue + 1];
+        known[0] = true;
+        active[0] = true;
         foreach (var type in champion.DefectTypes)
         {
-            if (type.IsActive && type.ClassIndex > 0)
+            if (type.ClassIndex > 0)
             {
-                allowed.Add(type.ClassIndex);
+                known[type.ClassIndex] = true;
+                active[type.ClassIndex] = type.IsActive;
             }
         }
 
-        if (pixels.AsSpan().IndexOfAnyExcept(SearchValues.Create([.. allowed])) >= 0)
+        for (var i = 0; i < pixels.Length; i++)
         {
-            _logger.FeedbackMaskRejected(inspectionId, "a value that is not an active defect type");
-            return (FeedbackStatus.InvalidInput, null);
+            var value = pixels[i];
+            if (!known[value])
+            {
+                _logger.FeedbackMaskRejected(inspectionId, "a value that is not a defect type of the project");
+                return (FeedbackStatus.InvalidInput, null);
+            }
+
+            if (!active[value])
+            {
+                pixels[i] = 0;
+                marked--;
+            }
+        }
+
+        if (marked == 0)
+        {
+            return (FeedbackStatus.Done, null);
         }
 
         var png = MaskCodec.Encode(pixels);
