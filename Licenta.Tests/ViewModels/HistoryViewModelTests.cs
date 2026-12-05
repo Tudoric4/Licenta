@@ -273,7 +273,7 @@ public sealed class HistoryViewModelTests : IDisposable
     // ===== export =====
 
     [Fact]
-    public async Task Export_asks_for_a_name_and_reports_the_rows_written()
+    public void Export_asks_for_a_name_and_reports_the_rows_written() => DispatcherLikeContext.Run(async () =>
     {
         _service.ExportResult = new InspectionExportResult(InspectionStatus.Done, 42, false);
         _service.ExportProgress.AddRange([10, 42]);
@@ -291,7 +291,7 @@ public sealed class HistoryViewModelTests : IDisposable
         Assert.False(_vm.IsExporting);
         Assert.Null(_vm.ExportProgressText);
         Assert.Null(_vm.ErrorMessage);
-    }
+    });
 
     [Fact]
     public async Task A_truncated_export_says_so()
@@ -301,8 +301,32 @@ public sealed class HistoryViewModelTests : IDisposable
 
         await _vm.ExportCsvCommand.ExecuteAsync(null);
 
-        Assert.Equal($"{TextKeys.HistoryExportedTruncated}|100000", _vm.InfoMessage);
+        Assert.Equal($"{TextKeys.HistoryExportedTruncated}|100,000", _vm.InfoMessage);
     }
+
+    [Fact]
+    public void Export_progress_reported_from_a_pool_thread_changes_properties_on_the_page_thread() => DispatcherLikeContext.Run(async () =>
+    {
+        _service.ExportResult = new InspectionExportResult(InspectionStatus.Done, 42, false);
+        _service.ExportProgress.AddRange([10, 42]);
+        _service.ReportExportFromPool = true;
+        await _vm.OnNavigatedToAsync();
+        var pageThread = Environment.CurrentManagedThreadId;
+        var threads = new List<int>();
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(HistoryViewModel.ExportProgressText))
+            {
+                threads.Add(Environment.CurrentManagedThreadId);
+            }
+        };
+
+        await _vm.ExportCsvCommand.ExecuteAsync(null);
+
+        Assert.NotEmpty(threads);
+        Assert.All(threads, t => Assert.Equal(pageThread, t));
+        Assert.Equal($"{TextKeys.HistoryExported}|42", _vm.InfoMessage);
+    });
 
     [Fact]
     public async Task Cancelling_the_save_dialog_exports_nothing()

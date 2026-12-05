@@ -577,6 +577,37 @@ public sealed class InspectionIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(3, (await Repo.ListInspectionsAsync(token, page with { BeforeId = long.MaxValue }, None)).Rows.Count);
     }
 
+    // ----- Region of interest and models -----
+
+    [SqlFact]
+    public async Task The_region_of_interest_is_refused_once_the_project_has_a_model_even_without_images()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var roi = new RegionOfInterest(1000, 2000, 5000, 4000);
+
+        // No model and no images: allowed.
+        var plain = await Kit.Dataset.CreateProjectAsync(admin);
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectRoiAsync(admin, plain, roi, None));
+
+        // A model, and then no images any more (they were deleted): the model learned this geometry.
+        var project = await Kit.ProjectWithChampionAsync(admin);
+        await Kit.Dataset.ExecuteAsAdminAsync(
+            "DELETE FROM dbo.Annotations WHERE ImageId IN (SELECT ImageId FROM dbo.Images WHERE ProjectId = @Id); DELETE FROM dbo.Images WHERE ProjectId = @Id;",
+            DatasetTestKit.Int("@Id", project.ProjectId));
+        Assert.Equal(0, await Kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Images WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", project.ProjectId)));
+
+        Assert.Equal(DatasetDbStatus.Conflict, await Kit.Dataset.Repository.SetProjectRoiAsync(admin, project.ProjectId, roi, None));
+        Assert.Null((await Kit.Dataset.ProjectAsync(admin, project.ProjectId)).Roi);
+
+        // The region the project already has is not a change.
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectRoiAsync(admin, project.ProjectId, null, None));
+
+        // Without the model it is allowed again.
+        await Kit.Dataset.ExecuteAsAdminAsync("DELETE FROM dbo.Models WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", project.ProjectId));
+        Assert.Equal(DatasetDbStatus.Done, await Kit.Dataset.Repository.SetProjectRoiAsync(admin, project.ProjectId, roi, None));
+        Assert.Equal(roi, (await Kit.Dataset.ProjectAsync(admin, project.ProjectId)).Roi);
+    }
+
     // ----- Projects and Champion -----
 
     [SqlFact]

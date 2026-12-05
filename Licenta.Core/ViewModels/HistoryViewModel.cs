@@ -241,19 +241,29 @@ public sealed partial class HistoryViewModel : DatasetPageViewModel
         }
 
         var filter = BuildFilter();
+
+        // Created here, on the interface's context: the service reports from a pool thread, and
+        // Progress<T> brings every report back to this context before it touches a property.
+        var progress = new Progress<int>(rows =>
+        {
+            if (IsExporting)
+            {
+                ExportProgressText = Localizer.Format(TextKeys.HistoryExporting, FormatCount(rows));
+            }
+        });
         await RunAsync(nameof(ExportCsvAsync), async token =>
         {
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             _exportCancellation = cancellation;
             IsExporting = true;
-            ExportProgressText = Localizer.Format(TextKeys.HistoryExporting, 0);
+            ExportProgressText = Localizer.Format(TextKeys.HistoryExporting, FormatCount(0));
             try
             {
-                var result = await _service.ExportCsvAsync(filter, path, new ExportProgressSink(this), cancellation.Token);
+                var result = await _service.ExportCsvAsync(filter, path, progress, cancellation.Token);
                 switch (result.Status)
                 {
                     case InspectionStatus.Done:
-                        InfoMessage = Localizer.Format(result.Truncated ? TextKeys.HistoryExportedTruncated : TextKeys.HistoryExported, result.Rows);
+                        InfoMessage = Localizer.Format(result.Truncated ? TextKeys.HistoryExportedTruncated : TextKeys.HistoryExported, FormatCount(result.Rows));
                         break;
                     case InspectionStatus.NotAuthorized:
                         await ShowStatusAsync(result.Status);
@@ -525,8 +535,5 @@ public sealed partial class HistoryViewModel : DatasetPageViewModel
         }
     }
 
-    private sealed class ExportProgressSink(HistoryViewModel owner) : IProgress<int>
-    {
-        public void Report(int value) => owner.ExportProgressText = owner.Localizer.Format(TextKeys.HistoryExporting, value.ToString("N0", owner.Localizer.Culture));
-    }
+    private string FormatCount(int value) => value.ToString("N0", Localizer.Culture);
 }

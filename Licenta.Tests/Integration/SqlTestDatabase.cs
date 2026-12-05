@@ -182,6 +182,31 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// For the sanity half of the "never reach Query Store or cached plans" tests only: searches until the
+    /// source is populated (Query Store writes asynchronously; flushing covers that lag), up to
+    /// ten attempts, and returns the last result. A cached plan can also be evicted under memory pressure
+    /// while many test databases run in parallel; <paramref name="exercise"/> re-runs the calls whose plans
+    /// are searched, before each new attempt. It is required: a search that depends on the plan cache
+    /// and cannot refill it fails whenever the cache was emptied. Never use this method for the
+    /// "secret not found" searches, which must run once and must not be retried.
+    /// </summary>
+    public async Task<PlanSearch> SearchPlansPopulatedAsync(string needle, Func<PlanSearch, bool> isPopulated, Func<Task> exercise)
+    {
+        var found = await SearchPlansAsync(needle);
+        for (var attempt = 1; attempt < 10 && !isPopulated(found); attempt++)
+        {
+            // Make the plans again, write Query Store out, search: a cached plan that is evicted
+            // under memory pressure is only worth anything if it is searched soon after it is made.
+            await Task.Delay(200);
+            await exercise();
+            await FlushQueryStoreAsync();
+            found = await SearchPlansAsync(needle);
+        }
+
+        return found;
+    }
+
     public Task ExpireSessionsByIdleAsync(int userId) => ExecuteAsAdminAsync(
         """
         UPDATE dbo.Sessions

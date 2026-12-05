@@ -152,6 +152,7 @@ public sealed class MlHttpChannel : IDisposable
             (HttpStatusCode.NotFound, "session_not_found") => MlErrorKind.SessionNotFound,
             (HttpStatusCode.UnprocessableEntity, "invalid_image") => MlErrorKind.InvalidImage,
             (HttpStatusCode.UnprocessableEntity, "model_unavailable") => MlErrorKind.ModelUnavailable,
+            (HttpStatusCode.GatewayTimeout, "load_timeout") => MlErrorKind.Timeout,
             (HttpStatusCode.ServiceUnavailable, "pytorch_unavailable") => MlErrorKind.TorchUnavailable,
             (HttpStatusCode.InsufficientStorage, "out_of_memory") => MlErrorKind.OutOfMemory,
             (HttpStatusCode.ServiceUnavailable, _) => MlErrorKind.Unavailable,

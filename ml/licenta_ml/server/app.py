@@ -28,6 +28,7 @@ from licenta_ml.inference.engine import (
     InferenceEngine,
     InferenceMemoryError,
     InferenceResult,
+    LoadTimeoutError,
     ModelUnavailableError,
     SessionInfo,
     SessionNotFoundError,
@@ -218,6 +219,8 @@ def create_app(
             raise ApiError("pytorch_unavailable") from None
         except InferenceMemoryError:
             raise ApiError("out_of_memory") from None
+        except LoadTimeoutError:
+            raise ApiError("load_timeout") from None
         return _json(
             SessionResponse(
                 session_id=info.session_id,

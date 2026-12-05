@@ -513,16 +513,20 @@ public sealed class EvaluationHardeningIntegrationTests(SharedDatabaseFixture fi
         Assert.Equal(DatasetDbStatus.Done, await kit.Dataset.Repository.SetProjectArchivedAsync(admin, projectId, true, None));
         Assert.Equal(DatasetDbStatus.Archived, await repo.SetProjectThresholdsAsync(admin, projectId, QualityThresholds.Default, None));
         Assert.Equal(DatasetDbStatus.Archived, (await repo.SaveEvaluationAsync(admin, EvaluationTestKit.Row(projectId, stamp, EvaluationDbVerdict.Red), None)).Status);
-        foreach (var procedure in EvaluationTestKit.Procedures)
+        async Task CallEveryProcedureAsync()
         {
-            await database.CallAsAppAllAsync(procedure, EvaluationTestKit.WellFormedParameters(procedure, op, projectId, saved.EvaluationId!.Value, stamp));
+            foreach (var procedure in EvaluationTestKit.Procedures)
+            {
+                await database.CallAsAppAllAsync(procedure, EvaluationTestKit.WellFormedParameters(procedure, op, projectId, saved.EvaluationId!.Value, stamp));
+            }
         }
 
+        await CallEveryProcedureAsync();
         await database.FlushQueryStoreAsync();
 
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
-        var table = await database.SearchPlansAsync("DatasetEvaluations");
-        var procedureText = await database.SearchPlansAsync("usp_DatasetEvaluations_Save");
+        var table = await database.SearchPlansPopulatedAsync("DatasetEvaluations", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
+        var procedureText = await database.SearchPlansPopulatedAsync("usp_DatasetEvaluations_Save", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
         output.WriteLine($"sanity: {table} / {procedureText}");
         Assert.True(table.QueryStorePlans > 0, "Query Store has no plan mentioning DatasetEvaluations.");
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning DatasetEvaluations.");

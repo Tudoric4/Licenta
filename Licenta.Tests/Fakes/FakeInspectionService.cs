@@ -45,6 +45,9 @@ internal sealed class FakeInspectionService : IInspectionService
     /// <summary>Row counts reported to the progress of <see cref="ExportCsvAsync"/>.</summary>
     public List<int> ExportProgress { get; } = [];
 
+    /// <summary>Reports the export progress from a thread-pool thread, as the real service does.</summary>
+    public bool ReportExportFromPool { get; set; }
+
     /// <summary>When set, <see cref="ExportCsvAsync"/> waits for it (and for the caller's token).</summary>
     public TaskCompletionSource? ExportGate { get; set; }
 
@@ -110,7 +113,14 @@ internal sealed class FakeInspectionService : IInspectionService
         Exports.Add((filter, destinationPath));
         foreach (var rows in ExportProgress)
         {
-            progress?.Report(rows);
+            if (ReportExportFromPool)
+            {
+                await Task.Run(() => progress?.Report(rows), CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                progress?.Report(rows);
+            }
         }
 
         if (ExportGate is { } gate)

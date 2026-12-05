@@ -9,7 +9,8 @@ fișierele. Partea de server este în `docs/api.md`, „Inferența (Pasul 7)”.
 |---|---|
 | Inspecția folosește doar modelul **Champion** al proiectului. Baza refuză un rezultat dat de alt model (starea 4) | Un Challenger nepromovat nu decide nimic pe linie |
 | **Aplicația** face copia de lucru 512×512 a fiecărei poze (`ImageProcessor.TryPrepare`, cu zona de interes a proiectului), exact ca la import; serverul primește doar copii de lucru PNG de 512×512 | Modelul trebuie să vadă aceeași geometrie ca la antrenare; o a doua implementare, în Python, a orientării EXIF, a decupării și a completării s-ar putea abate |
-| Pentru o poză din folder, copia de lucru este scrisă întâi pe disc și serverul o citește după cale; pentru un cadru de cameră este trimisă în cerere | Poza din folder se păstrează oricum pentru istoric; cadrele de previzualizare nu se păstrează |
+| Copia de lucru, pentru o poză din folder ca și pentru un cadru de cameră, este trimisă serverului în cerere, din memorie (corp PNG); abia după predicție aplicația o scrie pe disc, pentru istoric (la folder imediat, la cameră doar la „Record”). Forma cu cale a endpoint-ului `predict` există în server, dar aplicația nu o folosește | Serverul nu citește nimic din folderele utilizatorului, iar cadrele de previzualizare nu se păstrează |
+| Zona de interes a unui proiect nu se mai poate schimba cât proiectul are imagini **sau modele** (`usp_Projects_SetRoi`, migrarea 007, starea 5) | Inspecția taie pozele cu zona curentă; un model antrenat cu altă zonă ar primi altă geometrie decât a învățat |
 | **Folder:** fiecare fișier este inspectat și înregistrat în istoric o singură dată pe rulare. **Cameră:** verdictul este calculat continuu pe cel mai nou cadru și doar afișat; în istoric ajunge un cadru numai la apăsarea butonului „Record” (cu rezultatul deja afișat, fără o a doua inferență) | Fără un semnal de la linie, înregistrarea fiecărui cadru ar scrie zeci de rânduri și de fișiere pe secundă pentru aceeași piesă |
 | Se păstrează cele mai noi **10 000** de inspecții pe proiect; cele mai vechi sunt șterse la înregistrarea uneia noi, iar aplicația le șterge fișierele | O copie de lucru are câteva sute de KB; fără limită discul s-ar umple. Pentru păstrare îndelungată există exportul CSV |
 | O sesiune de inspecție pe server și un job (antrenare, evaluare) nu există în același timp, în ambele sensuri (`409 gpu_busy`) | Un singur lucru pe placa video (8 GB) |
@@ -27,6 +28,11 @@ Sub rădăcina de date, lângă celelalte foldere ale proiectului (`docs/dataset
 |---|---|
 | `projects/<cheie proiect>/inspections/<cheie imagine>.png` | Copia de lucru inspectată (PNG, 512×512, RGB) |
 | `projects/<cheie proiect>/inspections/<cheie imagine>.mask.png` | Harta de defecte prezisă: PNG cu un canal, 512×512, valoarea = `ClassIndex` (0 fond). Există doar când harta are cel puțin un pixel de defect (`HasMask = 1`) |
+
+La citire (istoric, rezultatele de pe pagina Inspection) un fișier este verificat înainte de
+orice decodor: cel mult 8 MiB (4 MiB pentru hartă), semnătura PNG și antetul IHDR de 512×512
+cu 8 biți (`StoredPng.IsWorkSized`); orice altceva este tratat ca un fișier lipsă („imaginea nu
+este disponibilă”). Decodarea se face pe un fir de fundal.
 
 Cheile sunt GUID-uri alese de aplicație, scrise cu 32 de cifre hexazecimale. Ordinea: fișierele
 întâi, apoi rândul; dacă rândul nu poate fi scris (orice stare în afară de 0), aplicația șterge
@@ -63,9 +69,10 @@ Index pentru listă și pentru curățenie: `(ProjectId, InspectionId DESC)`.
 
 Toate cer o sesiune validă a **oricărui** utilizator activ (Admin sau Operator); rolul și
 utilizatorul sunt citite de bază din sesiune. Token-ul este transformat în hash în primele
-reușit și
-neautorizat; o stare diferită de 0 nu întoarce rânduri și nu schimbă nimic.„reușit” și
-„neautorizat”; o stare diferită de 0 nu întoarce rânduri și nu schimbă nimic.
+instrucțiuni ale fiecărei proceduri și nu apare în nicio interogare. Fiecare procedură întoarce
+întâi un rând `Status`: 0 = reușit, 1 = neautorizat (sesiune lipsă, revocată, expirată sau
+inactivă, ori cont dezactivat), iar celelalte stări sunt cele descrise mai jos; o stare diferită
+de 0 nu întoarce rânduri de date și nu schimbă nimic.
 
 **`usp_Inspection_Projects_List @Token, @IncludeArchived bit`** — proiectele, în ordinea
 numelui: `ProjectId`, `StorageKey`, `Name`, `IsArchived`, zona de interes (`RoiX`, `RoiY`,
@@ -115,6 +122,8 @@ Rândurile, de la cea mai nouă (`InspectionId` descrescător, doar cele cu `Ins
 citește `dbo.Inspections` cu `READPAST` și în două instrucțiuni, deci nu așteaptă niciodată un
 Add în curs: un rând încă necomis (sau pe care curățenia îl șterge chiar atunci) lipsește din
 pagină și apare la următoarea listă; `CreatedAt` crește cu `InspectionId` în același proiect.
+Prin urmare, o pagină de istoric sau un export CSV poate lipsi un rând care este scris chiar în
+acel moment; o listă sau un export nou îl include.
 
 ## Aplicația (`Licenta.Core/Inspection`)
 
@@ -126,9 +135,9 @@ pagină și apare la următoarea listă; `CreatedAt` crește cu `InspectionId` �
     de la `IMlServerHost` (serverul nu se oprește cât sesiunea este deschisă) și deschide
     sesiunea pe server cu folderul și hash-urile modelului. `DisposeAsync` o închide.
   - `IInspectionSession.InspectFileAsync(path)`: citește fișierul (aceleași limite ca la
-    import), face copia de lucru, o scrie pe disc, cere predicția cu imaginea în cerere
-    (`PredictImageAsync`, din memorie: aceeași cale ca la cameră, fără a citi fișierul a doua
-    oară), scrie masca, înregistrează rândul. Un fișier care nu poate fi folosit întoarce un
+    import), face copia de lucru, cere predicția cu imaginea în cerere (`PredictImageAsync`, din
+    memorie: aceeași cale ca la cameră, fără a citi fișierul a doua oară), apoi scrie pe disc
+    copia de lucru și masca și înregistrează rândul. Un fișier care nu poate fi folosit întoarce un
     rezultat „sărit”, cu motivul; nu aruncă și nu oprește lotul. O eroare a discului (copia de
     lucru sau masca nu pot fi scrise) oprește lotul cu starea `StorageFailed`: următoarele
     fișiere ar da aceeași eroare.

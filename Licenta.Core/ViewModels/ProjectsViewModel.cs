@@ -495,7 +495,8 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
                     status = await _projects.SetRoiAsync(target.ProjectId, roi, token);
                     if (status == DatasetStatus.Conflict)
                     {
-                        // Images were added since the form was opened.
+                        // Images were added since the form was opened, or the project has a model
+                        // (the page does not know about models; the database does).
                         await ReloadAsync(token);
                         ErrorMessage = Localizer[TextKeys.ProjectsErrorRoiLocked];
                         return;

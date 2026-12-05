@@ -508,7 +508,7 @@
     <value>Opțional. Din fiecare imagine se folosește doar această parte, în procente din lățimea și înălțimea imaginii. Util când produsul ocupă o parte mică din poză.</value>
   </data>
   <data name="Projects_Roi_Locked" xml:space="preserve">
-    <value>Proiectul are deja imagini, deci zona nu mai poate fi schimbată.</value>
+    <value>Proiectul are deja imagini sau un model antrenat, deci zona nu mai poate fi schimbată.</value>
   </data>
   <data name="Projects_Roi_Use" xml:space="preserve">
     <value>Folosește o zonă de interes</value>
@@ -556,7 +556,7 @@
     <value>Zona de interes nu este validă. Lățimea și înălțimea trebuie să fie de cel puțin 5%, iar zona trebuie să încapă în imagine.</value>
   </data>
   <data name="Projects_Err_RoiLocked" xml:space="preserve">
-    <value>Celelalte detalii au fost salvate, dar zona de interes nu: între timp au fost adăugate imagini în proiect.</value>
+    <value>Celelalte detalii au fost salvate, dar zona de interes nu: proiectul are deja imagini sau un model antrenat.</value>
   </data>
   <data name="Projects_Err_NameTaken" xml:space="preserve">
     <value>Există deja un proiect cu acest nume.</value>
@@ -1600,10 +1600,10 @@
     <value>rezultatul nu a putut fi înregistrat</value>
   </data>
   <data name="Inspection_Done" xml:space="preserve">
-    <value>Inspecție încheiată: {0} inspectate, {1} cu defect, {2} omise.</value>
+    <value>Inspecție încheiată. Inspectate: {0} · Cu defect: {1} · Omise: {2}.</value>
   </data>
   <data name="Inspection_Stopped" xml:space="preserve">
-    <value>Inspecție oprită: {0} inspectate, {1} cu defect, {2} omise.</value>
+    <value>Inspecție oprită. Inspectate: {0} · Cu defect: {1} · Omise: {2}.</value>
   </data>
   <data name="Inspection_Err_NoChampion" xml:space="preserve">
     <value>Acest proiect nu are un model Champion. Antrenează un model și fă-l Champion mai întâi.</value>
@@ -1678,13 +1678,13 @@
     <value>Imaginea acestei inspecții nu este disponibilă pe acest calculator.</value>
   </data>
   <data name="History_Exporting" xml:space="preserve">
-    <value>Export în curs: {0} rânduri scrise.</value>
+    <value>Export în curs. Rânduri scrise: {0}.</value>
   </data>
   <data name="History_Exported" xml:space="preserve">
-    <value>Au fost exportate {0} rânduri.</value>
+    <value>Rânduri exportate: {0}.</value>
   </data>
   <data name="History_ExportedTruncated" xml:space="preserve">
-    <value>Au fost exportate {0} rânduri, cât încape într-un fișier. Restrânge filtrele ca să exporți restul.</value>
+    <value>Rânduri exportate: {0}, cât încape într-un fișier. Restrânge filtrele ca să exporți restul.</value>
   </data>
   <data name="History_ExportFailed" xml:space="preserve">
     <value>Fișierul nu a putut fi scris. Alege alt loc.</value>

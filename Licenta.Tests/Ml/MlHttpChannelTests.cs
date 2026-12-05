@@ -217,6 +217,7 @@ public sealed class MlHttpChannelTests : IDisposable
     [InlineData(405, """{"error":{"code":"method_not_allowed","message":"x"}}""", MlErrorKind.Rejected, "method_not_allowed")]
     [InlineData(503, """{"error":{"code":"shutting_down","message":"x"}}""", MlErrorKind.Unavailable, "shutting_down")]
     [InlineData(500, """{"error":{"code":"internal_error","message":"x"}}""", MlErrorKind.ServerError, "internal_error")]
+    [InlineData(504, """{"error":{"code":"load_timeout","message":"x"}}""", MlErrorKind.Timeout, "load_timeout")]
     [InlineData(502, """{"error":{"code":"bad_gateway","message":"x"}}""", MlErrorKind.ServerError, "bad_gateway")]
     public async Task Error_statuses_map_to_a_kind_and_keep_the_code(int status, string body, MlErrorKind kind, string code)
     {

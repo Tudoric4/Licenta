@@ -628,6 +628,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         try
         {
             signal.Writer.TryWrite(true);
+            var unusable = 0;
             while (true)
             {
                 await signal.Reader.ReadAsync(token);
@@ -638,16 +639,27 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
                 _frameBuffer = frame.Bgra;
                 var result = await session.PreviewAsync(frame, token);
+
+                // One bad frame is skipped; a camera that sends nothing else ends the run.
+                if (result.Status == InspectionStatus.InvalidInput || (result.Status == InspectionStatus.Done && !result.IsInspected))
+                {
+                    if (++unusable >= InspectionRules.MaxUnusableFrames)
+                    {
+                        ErrorMessage = Localizer[TextKeys.DatasetErrorCamera];
+                        return;
+                    }
+
+                    continue;
+                }
+
                 if (result.Status != InspectionStatus.Done)
                 {
                     await ShowStatusAsync(result.Status);
                     return;
                 }
 
-                if (result.IsInspected)
-                {
-                    CurrentResult = result;
-                }
+                unusable = 0;
+                CurrentResult = result;
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -701,10 +713,23 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         }
     }
 
+    /// <summary>Pictures read again for an old result stay only while it is the chosen one.</summary>
+    private void DropPicturesOutsideWindow()
+    {
+        for (var i = ResultsWithImages; i < Results.Count; i++)
+        {
+            if (!ReferenceEquals(Results[i], SelectedResult))
+            {
+                Results[i].DropImages();
+            }
+        }
+    }
+
     private async Task ShowSelectedAsync(InspectionResultItemViewModel item)
     {
         if (!item.Result.IsInspected)
         {
+            DropPicturesOutsideWindow();
             return;
         }
 
@@ -721,6 +746,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         {
             return;
         }
+
+        DropPicturesOutsideWindow();
 
         if (ReferenceEquals(SelectedResult, item) && !(IsRunning && _runIsCamera))
         {

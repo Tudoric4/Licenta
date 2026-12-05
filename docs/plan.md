@@ -551,6 +551,33 @@ fișiere invalide nu oprește lotul; istoricul se scrie o singură dată per ima
 **De verificat pe Windows.** Camera reală, timpul per imagine pe GPU, stabilitate la rulare
 îndelungată (memorie, VRAM).
 
+**Cum s-a făcut (abateri și precizări).** Contractul complet este `docs/inspectie.md`; partea
+de server este în `docs/api.md`, „Inferența (Pasul 7)”.
+
+- **Copia de lucru 512×512 o face aplicația, nu serverul**, cu același cod ca la import și cu
+  zona de interes a proiectului; serverul primește doar PNG-uri de 512×512. O a doua
+  implementare a decupării, în Python, s-ar fi putut abate de la cea de la antrenare.
+- **Aplicația trimite poza în cerere și pentru folder**, nu doar pentru cameră. Forma cu cale de
+  fișier a endpoint-ului există și este testată, dar aplicația nu o folosește: serverul nu
+  citește nimic din folderele utilizatorului.
+- **Camera: verdict continuu pe cel mai nou cadru, doar afișat; în istoric ajunge un cadru numai
+  la „Record”.** Planul nu spunea ce se înregistrează; fără un semnal de la linie, fiecare cadru
+  ar fi însemnat zeci de rânduri pe secundă pentru aceeași piesă.
+- **Se păstrează cele mai noi 10 000 de inspecții pe proiect**; cele mai vechi sunt șterse de
+  baza de date la înregistrarea uneia noi, iar aplicația le șterge fișierele.
+- O sesiune de inspecție pe server există doar cât o inspecție este în curs și nu există în
+  același timp cu un job de antrenare sau de evaluare (`409 gpu_busy`, în ambele sensuri).
+- O inspecție în curs contează ca activitate: fereastra nu se blochează singură cât rulează, iar
+  sistemul nu intră singur în repaus.
+- „Folder cu fișiere invalide nu oprește lotul” este adevărat pentru fișierele care nu sunt poze
+  bune; o eroare de disc sau de bază de date oprește lotul, cu mesaj.
+- Zona de interes a unui proiect nu se mai poate schimba cât proiectul are un model (migrarea
+  007 re-creează `app.usp_Projects_SetRoi`): inspecția taie pozele cu zona curentă.
+- Inspecția folosește doar modelul Champion; baza refuză un rezultat dat de alt model, iar
+  versiunea modelului este scrisă de ea, nu primită de la aplicație.
+- Încărcarea modelului are o limită pe server (150 s, `504 load_timeout`): o încărcare la care
+  aplicația a renunțat nu lasă placa video ocupată.
+
 ---
 
 ## Pasul 8 — Feedback și re-antrenare automată

@@ -22,6 +22,9 @@ internal sealed class FakeProjectStore : IProjectStore
 
     public List<string> Deleted { get; } = [];
 
+    /// <summary>The managed thread of each WriteNewAsync call, in order.</summary>
+    public List<int> WriteThreads { get; } = [];
+
     public Task<byte[]> ReadAsync(string relativePath, long maxBytes, CancellationToken cancellationToken)
     {
         Journal.Add("read:" + relativePath);
@@ -36,6 +39,7 @@ internal sealed class FakeProjectStore : IProjectStore
     public Task WriteNewAsync(string relativePath, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
     {
         Journal.Add("write:" + relativePath);
+        WriteThreads.Add(Environment.CurrentManagedThreadId);
         if ((FailWritesAfter is { } limit && Writes >= limit) || Files.ContainsKey(relativePath))
         {
             return Task.FromException(new StorageException("write failed"));

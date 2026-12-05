@@ -438,16 +438,20 @@ public sealed class InspectionHardeningIntegrationTests(SharedDatabaseFixture fi
         Assert.Equal(InspectionDbStatus.Done, (await repo.ListInspectionsAsync(op, InspectionTestKit.Page(project.ProjectId), None)).Status);
         Assert.Equal(InspectionDbStatus.Done, (await repo.ListInspectionsAsync(admin, InspectionTestKit.Page(null) with { IsDefect = true, Source = InspectionDbSource.Camera, FromUtc = DateTime.UtcNow.AddDays(-1), ToUtc = DateTime.UtcNow.AddDays(1), BeforeId = long.MaxValue }, None)).Status);
         Assert.Equal(InspectionDbStatus.InvalidInput, (await repo.ListInspectionsAsync(op, InspectionTestKit.Page(project.ProjectId) with { Take = 0 }, None)).Status);
-        foreach (var procedure in InspectionTestKit.Procedures)
+        async Task CallEveryProcedureAsync()
         {
-            Assert.Equal((byte)1, await kit.Dataset.StatusAsync(procedure, InspectionTestKit.WellFormedParameters(procedure, stranger, project.ProjectId, project.ChampionKey)));
+            foreach (var procedure in InspectionTestKit.Procedures)
+            {
+                Assert.Equal((byte)1, await kit.Dataset.StatusAsync(procedure, InspectionTestKit.WellFormedParameters(procedure, stranger, project.ProjectId, project.ChampionKey)));
+            }
         }
 
+        await CallEveryProcedureAsync();
         await database.FlushQueryStoreAsync();
 
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
-        var table = await database.SearchPlansAsync("Inspections");
-        var procedureText = await database.SearchPlansAsync("usp_Inspections_Add");
+        var table = await database.SearchPlansPopulatedAsync("Inspections", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
+        var procedureText = await database.SearchPlansPopulatedAsync("usp_Inspections_Add", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
         output.WriteLine($"sanity: {table} / {procedureText}");
         Assert.True(table.QueryStorePlans > 0, "Query Store has no plan mentioning Inspections.");
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning Inspections.");

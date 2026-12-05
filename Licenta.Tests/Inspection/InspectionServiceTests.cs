@@ -490,6 +490,45 @@ public sealed class InspectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task When_the_champion_is_gone_while_recording_the_files_go()
+    {
+        _repo.OnCall = call =>
+        {
+            if (call == nameof(IInspectionRepository.AddInspectionAsync))
+            {
+                _project.Champion = null;
+            }
+        };
+        await using var session = await OpenAsync();
+
+        var result = await session.InspectFileAsync(WriteImage("part.png"));
+
+        Assert.Equal(InspectionStatus.NoChampion, result.Status);
+        Assert.Empty(_repo.Inspections);
+        Assert.Empty(InspectionFiles());
+    }
+
+    [Fact]
+    public async Task When_the_server_cannot_load_the_new_champion_while_recording_the_files_go()
+    {
+        _repo.OnCall = call =>
+        {
+            if (call == nameof(IInspectionRepository.AddInspectionAsync))
+            {
+                _project.Champion = FakeInspectionRepository.Champion(Guid.NewGuid(), 4);
+                _ml.OpenFailure = new MlServerException(MlErrorKind.Busy);
+            }
+        };
+        await using var session = await OpenAsync();
+
+        var failure = await Assert.ThrowsAsync<MlServerException>(() => session.InspectFileAsync(WriteImage("part.png")));
+
+        Assert.Equal(MlErrorKind.Busy, failure.Kind);
+        Assert.Empty(_repo.Inspections);
+        Assert.Empty(InspectionFiles());
+    }
+
+    [Fact]
     public async Task An_image_the_database_already_has_counts_as_recorded_and_is_not_retried_with_another_key()
     {
         _repo.AddScript.Enqueue(new AddInspectionRecord(InspectionDbStatus.AlreadyRecorded, null, null, []));
@@ -934,6 +973,32 @@ public sealed class InspectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_frame_the_server_refuses_is_an_unusable_frame_not_an_error()
+    {
+        _ml.PredictResults.Enqueue(new MlServerException(MlErrorKind.InvalidImage));
+        await using var session = await OpenAsync();
+
+        var result = await session.PreviewAsync(InspectionTestData.Frame());
+
+        Assert.Equal(InspectionStatus.InvalidInput, result.Status);
+        Assert.Empty(_store.Files);
+    }
+
+    [Fact]
+    public void Recording_a_preview_does_not_write_files_on_the_callers_thread() => DispatcherLikeContext.Run(async () =>
+    {
+        // Under the dispatcher-like context the calling thread never serves pool work, as the interface thread does not.
+        await using var session = await OpenAsync();
+        var preview = await session.PreviewAsync(InspectionTestData.Frame());
+        var caller = Environment.CurrentManagedThreadId;
+
+        await session.RecordAsync(preview);
+
+        Assert.NotEmpty(_store.WriteThreads);
+        Assert.All(_store.WriteThreads, t => Assert.NotEqual(caller, t));
+    });
+
+    [Fact]
     public async Task A_result_that_is_recorded_already_cannot_be_recorded_again()
     {
         await using var session = await OpenAsync();
@@ -1037,21 +1102,34 @@ public sealed class InspectionServiceTests : IDisposable
     public async Task The_picture_and_the_map_of_a_row_are_read_from_their_paths()
     {
         var image = Guid.NewGuid();
-        _store.Files[ProjectPaths.Inspection(_project.StorageKey, image)] = [1, 2];
-        _store.Files[ProjectPaths.InspectionMask(_project.StorageKey, image)] = [3];
+        var picture = StoredPngTests.Png();
+        var map = StoredPngTests.Png(extra: 3);
+        _store.Files[ProjectPaths.Inspection(_project.StorageKey, image)] = picture;
+        _store.Files[ProjectPaths.InspectionMask(_project.StorageKey, image)] = map;
 
-        Assert.Equal([1, 2], await _service.ReadImageAsync(_project.StorageKey, image));
-        Assert.Equal([3], await _service.ReadMaskAsync(_project.StorageKey, image));
+        Assert.Equal(picture, await _service.ReadImageAsync(_project.StorageKey, image));
+        Assert.Equal(map, await _service.ReadMaskAsync(_project.StorageKey, image));
         Assert.Null(await _service.ReadImageAsync(_project.StorageKey, Guid.NewGuid()));
         _store.FailReads = true;
         Assert.Null(await _service.ReadImageAsync(_project.StorageKey, image));
     }
 
     [Fact]
-    public async Task Pictures_are_not_read_without_a_session()
+    public async Task A_stored_file_that_is_not_a_work_sized_png_is_unavailable_like_a_missing_one()
     {
         var image = Guid.NewGuid();
         _store.Files[ProjectPaths.Inspection(_project.StorageKey, image)] = [1, 2];
+        _store.Files[ProjectPaths.InspectionMask(_project.StorageKey, image)] = StoredPngTests.Png(width: 4096);
+
+        Assert.Null(await _service.ReadImageAsync(_project.StorageKey, image));
+        Assert.Null(await _service.ReadMaskAsync(_project.StorageKey, image));
+    }
+
+    [Fact]
+    public async Task Pictures_are_not_read_without_a_session()
+    {
+        var image = Guid.NewGuid();
+        _store.Files[ProjectPaths.Inspection(_project.StorageKey, image)] = StoredPngTests.Png();
         _session.SignOut();
 
         Assert.Null(await _service.ReadImageAsync(_project.StorageKey, image));

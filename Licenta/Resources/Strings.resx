@@ -508,7 +508,7 @@
     <value>Optional. Only this part of every image is used, in percent of the image width and height. Useful when the product fills a small part of the picture.</value>
   </data>
   <data name="Projects_Roi_Locked" xml:space="preserve">
-    <value>The project already has images, so the region can no longer be changed.</value>
+    <value>The project already has images or a trained model, so the region can no longer be changed.</value>
   </data>
   <data name="Projects_Roi_Use" xml:space="preserve">
     <value>Use a region of interest</value>
@@ -556,7 +556,7 @@
     <value>The region of interest is not valid. Width and height must be at least 5%, and the region must fit inside the image.</value>
   </data>
   <data name="Projects_Err_RoiLocked" xml:space="preserve">
-    <value>The other details were saved, but the region of interest was not: images were added to the project in the meantime.</value>
+    <value>The other details were saved, but the region of interest was not: the project already has images or a trained model.</value>
   </data>
   <data name="Projects_Err_NameTaken" xml:space="preserve">
     <value>Another project already has this name.</value>
@@ -1600,10 +1600,10 @@
     <value>the result could not be recorded</value>
   </data>
   <data name="Inspection_Done" xml:space="preserve">
-    <value>Inspection finished: {0} inspected, {1} with defects, {2} skipped.</value>
+    <value>Inspection finished. Inspected: {0} · With defects: {1} · Skipped: {2}.</value>
   </data>
   <data name="Inspection_Stopped" xml:space="preserve">
-    <value>Inspection stopped: {0} inspected, {1} with defects, {2} skipped.</value>
+    <value>Inspection stopped. Inspected: {0} · With defects: {1} · Skipped: {2}.</value>
   </data>
   <data name="Inspection_Err_NoChampion" xml:space="preserve">
     <value>This project has no Champion model. Train a model and make it the Champion first.</value>
@@ -1678,13 +1678,13 @@
     <value>The image of this inspection is not available on this computer.</value>
   </data>
   <data name="History_Exporting" xml:space="preserve">
-    <value>Exporting: {0} rows written.</value>
+    <value>Exporting. Rows written: {0}.</value>
   </data>
   <data name="History_Exported" xml:space="preserve">
-    <value>Exported {0} rows.</value>
+    <value>Rows exported: {0}.</value>
   </data>
   <data name="History_ExportedTruncated" xml:space="preserve">
-    <value>Exported {0} rows, the most that one file holds. Narrow the filters to export the rest.</value>
+    <value>Rows exported: {0}, the most that one file holds. Narrow the filters to export the rest.</value>
   </data>
   <data name="History_ExportFailed" xml:space="preserve">
     <value>The file could not be written. Choose another place.</value>

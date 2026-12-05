@@ -23,6 +23,7 @@ ERRORS: Final[dict[str, tuple[int, str]]] = {
     "model_unavailable": (422, "The model cannot be loaded."),
     "internal_error": (500, "An unexpected error occurred."),
     "shutting_down": (503, "The server is shutting down."),
+    "load_timeout": (504, "Loading the model took too long."),
     "pytorch_unavailable": (503, "PyTorch is not available."),
     "out_of_memory": (507, "Not enough memory."),
 }

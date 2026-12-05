@@ -362,16 +362,20 @@ public sealed class DatasetHardeningIntegrationTests(SharedDatabaseFixture fixtu
         Assert.Equal(DatasetDbStatus.Done, await repo.SetProjectArchivedAsync(admin, projectId, true, None));
         Assert.Equal(DatasetDbStatus.Done, (await repo.ListProjectsAsync(admin, true, None)).Status);
         Assert.Equal(DatasetDbStatus.Archived, (await repo.AddDefectTypeAsync(admin, projectId, "Late", None)).Status);
-        foreach (var procedure in DatasetTestKit.Procedures)
+        async Task CallEveryProcedureAsync()
         {
-            await database.CallAsAppAllAsync(procedure, DatasetTestKit.WellFormedParameters(procedure, op, projectId, image, type.DefectTypeId!.Value));
+            foreach (var procedure in DatasetTestKit.Procedures)
+            {
+                await database.CallAsAppAllAsync(procedure, DatasetTestKit.WellFormedParameters(procedure, op, projectId, image, type.DefectTypeId!.Value));
+            }
         }
 
+        await CallEveryProcedureAsync();
         await database.FlushQueryStoreAsync();
 
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
-        var table = await database.SearchPlansAsync("Annotations");
-        var procedureText = await database.SearchPlansAsync("usp_Images_Add");
+        var table = await database.SearchPlansPopulatedAsync("Annotations", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
+        var procedureText = await database.SearchPlansPopulatedAsync("usp_Images_Add", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
         output.WriteLine($"sanity: {table} / {procedureText}");
         Assert.True(table.QueryStorePlans > 0, "Query Store has no plan mentioning Annotations.");
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning Annotations.");

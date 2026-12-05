@@ -407,6 +407,36 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Pictures_read_again_for_an_old_result_are_dropped_when_another_result_is_chosen()
+    {
+        for (var i = 0; i < 25; i++)
+        {
+            _service.Session.FolderResults.Add(FakeInspectionSession.Result(fileName: $"{i}.png", source: InspectionSource.Folder, recorded: true, isDefect: true, pixels: 10, typeName: "Scratch"));
+        }
+
+        await Within(await StartFolderAsync());
+        var key = _service.Session.Project.StorageKey;
+        var older = _vm.Results[^1];
+        var oldest = _vm.Results[^2];
+        foreach (var item in new[] { older, oldest })
+        {
+            _service.Images[(key, item.Result.ImageKey)] = [9, 9];
+            _service.Masks[(key, item.Result.ImageKey)] = [8];
+        }
+
+        _vm.SelectedResult = older;
+        await Within(_vm.SelectionLoad);
+        Assert.True(older.HasImages);
+
+        _vm.SelectedResult = oldest;
+        await Within(_vm.SelectionLoad);
+
+        Assert.True(oldest.HasImages);
+        Assert.False(older.HasImages);
+        Assert.Equal(1, _vm.Results.Skip(InspectionViewModel.ResultsWithImages).Count(r => r.HasImages));
+    }
+
+    [Fact]
     public async Task The_mask_can_be_switched_off()
     {
         _service.Session.FolderResults.Add(FakeInspectionSession.Result(isDefect: true, pixels: 5, typeName: "Scratch", mask: [1], source: InspectionSource.Folder));
@@ -515,7 +545,9 @@ public sealed class InspectionViewModelTests : IDisposable
 
         await _vm.OnNavigatedFromAsync();
 
-        Assert.True(running.IsCompleted);
+        // The run signals its end from its last statement, so the continuation of the wait above can run
+        // before the run's own task is marked complete; the state below is already final.
+        await Within(running);
         Assert.False(_vm.IsRunning);
         Assert.True(_camera.Session!.IsDisposed);
         Assert.Equal(1, _service.Session.Disposed);
@@ -565,6 +597,55 @@ public sealed class InspectionViewModelTests : IDisposable
 
         _vm.StopCommand.Execute(null);
         await Within(running);
+    }
+
+    [Fact]
+    public async Task A_run_of_unusable_frames_shorter_than_the_limit_does_not_end_the_camera_run()
+    {
+        for (var i = 0; i < InspectionRules.MaxUnusableFrames - 1; i++)
+        {
+            _service.Session.PreviewResults.Enqueue(FakeInspectionSession.Result() with { Status = InspectionStatus.InvalidInput });
+        }
+
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() =>
+        {
+            _camera.Session?.RaiseFrameAvailable();
+            return _service.Session.Previews >= InspectionRules.MaxUnusableFrames && _vm.CurrentResult is not null;
+        });
+
+        Assert.True(_vm.IsRunning);
+        Assert.Null(_vm.ErrorMessage);
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task A_camera_that_sends_only_unusable_frames_ends_the_run_with_the_camera_message()
+    {
+        for (var i = 0; i < InspectionRules.MaxUnusableFrames + 5; i++)
+        {
+            _service.Session.PreviewResults.Enqueue(FakeInspectionSession.Result() with { Status = InspectionStatus.InvalidInput });
+        }
+
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        while (!running.IsCompleted)
+        {
+            _camera.Session?.RaiseFrameAvailable();
+            await Task.Delay(1);
+            Assert.True(_service.Session.Previews <= InspectionRules.MaxUnusableFrames);
+        }
+
+        await Within(running);
+        Assert.Equal(TextKeys.DatasetErrorCamera, _vm.ErrorMessage);
+        Assert.Equal(InspectionRules.MaxUnusableFrames, _service.Session.Previews);
+        Assert.False(_vm.IsRunning);
+        Assert.True(_camera.Session!.IsDisposed);
     }
 
     // ===== life of the page =====

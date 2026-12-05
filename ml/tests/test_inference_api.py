@@ -352,6 +352,54 @@ def test_out_of_memory_while_loading(server: Server, trained: Trained, failure: 
     app.state.jobs.shutdown(2.0)
 
 
+def test_load_after_the_deadline_is_closed_and_releases_the_device(
+    settings: Settings, token: str, controls: JobControls, trained: Trained, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A negative deadline: any load ends after it.
+    monkeypatch.setattr(engine_module, "LOAD_DEADLINE_SECONDS", -1.0)
+    log = FakeLog()
+    app = create_app(
+        settings, port=TEST_PORT, job_kinds=fake_job_kinds(controls),
+        inference_loaders=fake_factories(log=log).loaders, inference_device="cpu",
+    )
+    with TestClient(app, base_url=BASE_URL, headers={"Authorization": f"Bearer {token}"}, raise_server_exceptions=False) as client:
+        assert_error(client.post("/inference/sessions", json=trained.open_body), 504, "load_timeout")
+        assert client.get("/health").json()["inference_session_id"] is None
+        assert log.backbones and all(b.closed for b in log.backbones)
+        assert client.post("/jobs", json={"kind": "instant"}).status_code == 202
+    app.state.jobs.shutdown(2.0)
+
+
+def test_engine_measures_the_deadline_from_entering_open(
+    settings: Settings, controls: JobControls, trained: Trained
+) -> None:
+    from licenta_ml.server.jobs import JobManager
+
+    log = FakeLog()
+    ticks = iter([0.0, 151.0, 152.0])  # entering open, then after the load
+    jobs = JobManager(fake_job_kinds(controls))
+    engine = engine_module.InferenceEngine(
+        settings.data_root, jobs, loaders=fake_factories(log=log).loaders, device="cpu",
+        clock=lambda: next(ticks),
+    )
+    with pytest.raises(engine_module.LoadTimeoutError):
+        engine.open(trained.model_dir, trained.hashes)
+    assert engine.session_id is None
+    assert all(b.closed for b in log.backbones)
+    jobs.submit("instant", {})  # the reservation was released
+    jobs.shutdown(2.0)
+
+    # Just inside the deadline the session is kept.
+    ticks = iter([0.0, 149.0, 150.0])
+    engine = engine_module.InferenceEngine(
+        settings.data_root, JobManager(fake_job_kinds(controls)), loaders=fake_factories(log=log).loaders,
+        device="cpu", clock=lambda: next(ticks),
+    )
+    info = engine.open(trained.model_dir, trained.hashes)
+    assert engine.session_id == info.session_id
+    engine.close_for_shutdown()
+
+
 def test_failed_replacement_leaves_no_session(server: Server, trained: Trained) -> None:
     first = server.open(trained)
     bad = trained.open_body

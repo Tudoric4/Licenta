@@ -49,6 +49,21 @@ public sealed partial class ResourceFilesTests
         Assert.Empty(different);
     }
 
+    [Theory]
+    [InlineData("History_Exporting")]
+    [InlineData("History_Exported")]
+    [InlineData("History_ExportedTruncated")]
+    [InlineData("Inspection_Done")]
+    [InlineData("Inspection_Stopped")]
+    public void A_count_is_never_followed_by_a_noun_that_would_need_a_plural_form(string key)
+    {
+        // "1 rows" and "20 rânduri" are wrong; the count stands after a label ("Rows exported: {0}").
+        var nounAfterCount = new Regex(@"\{\d\}\s+\p{L}");
+
+        Assert.DoesNotMatch(nounAfterCount, English[key]);
+        Assert.DoesNotMatch(nounAfterCount, Romanian[key]);
+    }
+
     [Fact]
     public void Every_key_used_from_code_exists()
     {

@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Licenta.Core.Inspection;
 
 namespace Licenta.Views;
 
@@ -124,6 +125,12 @@ public sealed class InspectionOverlay : FrameworkElement
                 {
                     Present();
                 }
+                else if (image is not null && ReferenceEquals(image, ImageBytes))
+                {
+                    // A picture that cannot be shown is shown as nothing, not as the previous one.
+                    _bitmap = null;
+                    InvalidateVisual();
+                }
 
                 if (_pending is not { } next)
                 {
@@ -160,6 +167,12 @@ public sealed class InspectionOverlay : FrameworkElement
     /// <summary>Pool thread. False when the picture is not a 512×512 image.</summary>
     private bool Compose(byte[] image, byte[]? mask)
     {
+        // Nothing reaches the decoder before its header says 512×512, 8 bits, and the size is sane.
+        if (!StoredPng.IsWorkSized(image, InspectionRules.MaxStoredFileBytes))
+        {
+            return false;
+        }
+
         try
         {
             using var imageStream = new MemoryStream(image, writable: false);
@@ -188,6 +201,11 @@ public sealed class InspectionOverlay : FrameworkElement
 
     private bool ReadMap(byte[] mask)
     {
+        if (!StoredPng.IsWorkSized(mask, InspectionRules.MaxStoredMaskBytes))
+        {
+            return false;
+        }
+
         try
         {
             using var stream = new MemoryStream(mask, writable: false);

@@ -8,7 +8,9 @@
     transaction, so this file contains no BEGIN TRAN / COMMIT of its own. It applies on top of a
     database at version 6 that already holds data: there are no inspections yet. The only change
     to an existing table is one more unique constraint on dbo.DefectTypes (DefectTypeId,
-    ProjectId), which every existing row satisfies (DefectTypeId alone is the primary key).
+    ProjectId), which every existing row satisfies (DefectTypeId alone is the primary key). The
+    one existing procedure that changes is app.usp_Projects_SetRoi (end of this file): it also
+    refuses a region change once the project has a model.
 
     Security model: unchanged from 001-006 (see their headers), with one difference that is the
     point of this step: the four procedures accept a valid session of ANY active user, Admin or
@@ -664,6 +666,123 @@ BEGIN
     JOIN dbo.Users AS u ON u.UserId = r.UserId
     LEFT JOIN dbo.DefectTypes AS d ON d.DefectTypeId = r.DefectTypeId
     ORDER BY r.InspectionId DESC;
+END;
+GO
+
+/* ------------------------------------------------------------------------------------------
+   app.usp_Projects_SetRoi, re-created (its text of 003 is the current one: no later migration
+   touched it). One more refusal, status 5 like "the project has images": the project has a
+   model. A model learned the geometry of the working copies cut with the region of the day it was
+   trained, and an inspection cuts new ones with the project's current region, so the region may
+   not change once a model exists (a new region needs a project without images and without
+   models). The check runs under the project's row lock, where usp_TrainingRuns_Complete (which
+   inserts the model) also takes its first lock: no model can appear between the check and the
+   update.
+------------------------------------------------------------------------------------------ */
+
+ALTER PROCEDURE app.usp_Projects_SetRoi
+    @SessionToken binary(32),
+    @ProjectId    int,
+    @RoiX         int,
+    @RoiY         int,
+    @RoiWidth     int,
+    @RoiHeight    int
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    -- Never inside a caller's transaction (see the header of 002).
+    SET IMPLICIT_TRANSACTIONS OFF;
+    IF @@TRANCOUNT > 0
+        THROW 50002, N'This procedure cannot be called inside a transaction.', 1;
+
+    -- Parameters -> locals. No statement below uses a parameter.
+    DECLARE @TokenHash binary(32) = CAST(HASHBYTES('SHA2_256', @SessionToken) AS binary(32));
+    DECLARE @TargetId int = @ProjectId;
+    DECLARE @X int = @RoiX;
+    DECLARE @Y int = @RoiY;
+    DECLARE @W int = @RoiWidth;
+    DECLARE @H int = @RoiHeight;
+
+    DECLARE @Now datetime2(3) = SYSUTCDATETIME();
+
+    DECLARE @ActorId int, @ActorKey varchar(50);
+    EXEC internal.usp_Session_RequireAdmin @TokenHash, @Now, @ActorId OUTPUT, @ActorKey OUTPUT;
+
+    IF @ActorId IS NULL
+    BEGIN
+        SELECT CAST(1 AS tinyint) AS Status;
+        RETURN;
+    END;
+
+    -- All four NULL (no region) or all four set and inside the image; bigint: no overflow.
+    DECLARE @NoRoi bit = CASE WHEN @X IS NULL AND @Y IS NULL AND @W IS NULL AND @H IS NULL THEN 1 ELSE 0 END;
+    DECLARE @RoiOk bit = CASE
+        WHEN @NoRoi = 1 THEN 1
+        WHEN @X >= 0 AND @Y >= 0 AND @W >= 500 AND @H >= 500
+         AND CAST(@X AS bigint) + @W <= 10000 AND CAST(@Y AS bigint) + @H <= 10000 THEN 1
+        ELSE 0 END;
+
+    IF @TargetId IS NULL OR @RoiOk = 0
+    BEGIN
+        SELECT CAST(2 AS tinyint) AS Status;
+        RETURN;
+    END;
+
+    DECLARE @Status tinyint, @StillAdmin bit = 0, @Found bit = 0, @Archived bit,
+            @CurX int, @CurY int, @CurW int, @CurH int, @HasImages bit = 0, @HasModels bit = 0;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        -- Lock order (header): the project row first. usp_Images_Add and usp_TrainingRuns_Complete
+        -- take the same lock, so no image and no model can be added between the checks below and
+        -- the update.
+        SELECT @Found = 1, @Archived = IsArchived, @CurX = RoiX, @CurY = RoiY, @CurW = RoiWidth, @CurH = RoiHeight
+        FROM dbo.Projects WITH (UPDLOCK, HOLDLOCK)
+        WHERE ProjectId = @TargetId;
+
+        SELECT @StillAdmin = 1
+        FROM internal.tvf_ValidSession(@TokenHash, @Now)
+        WHERE UserId = @ActorId AND Role = 'Admin';
+
+        IF @StillAdmin = 0
+            SET @Status = 1;
+        ELSE IF @Found = 0
+            SET @Status = 4;
+        ELSE IF @Archived = 1
+            SET @Status = 6;
+        -- The requested region is already the project's: done, nothing is written.
+        ELSE IF (@NoRoi = 1 AND @CurX IS NULL)
+                OR (@NoRoi = 0 AND @CurX = @X AND @CurY = @Y AND @CurW = @W AND @CurH = @H)
+            SET @Status = 0;
+        ELSE
+        BEGIN
+            -- The working copies of existing images were cut with the current region, and every
+            -- model was trained on working copies cut with it.
+            SELECT @HasImages = 1 WHERE EXISTS (SELECT 1 FROM dbo.Images WHERE ProjectId = @TargetId);
+            SELECT @HasModels = 1 WHERE EXISTS (SELECT 1 FROM dbo.Models WHERE ProjectId = @TargetId);
+
+            IF @HasImages = 1 OR @HasModels = 1
+                SET @Status = 5;
+            ELSE
+            BEGIN
+                UPDATE dbo.Projects
+                SET RoiX = @X, RoiY = @Y, RoiWidth = @W, RoiHeight = @H, UpdatedAt = @Now
+                WHERE ProjectId = @TargetId;
+                SET @Status = 0;
+            END;
+        END;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+
+    SELECT @Status AS Status;
 END;
 GO
 

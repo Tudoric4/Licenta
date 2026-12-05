@@ -22,6 +22,7 @@ import math
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -41,6 +42,8 @@ __all__ = [
     "InferenceEngine",
     "InferenceMemoryError",
     "InferenceResult",
+    "LOAD_DEADLINE_SECONDS",
+    "LoadTimeoutError",
     "ModelUnavailableError",
     "SessionInfo",
     "SessionNotFoundError",
@@ -49,6 +52,9 @@ __all__ = [
 ]
 
 _WORK_SIZE: Final = 512
+# The application waits at most 180 s for ``open``; past this deadline the answer would arrive
+# when nobody is listening, so the session is closed instead of kept.
+LOAD_DEADLINE_SECONDS: Final = 150.0
 
 
 class SessionNotFoundError(Exception):
@@ -65,6 +71,10 @@ class TorchUnavailableError(Exception):
 
 class InferenceMemoryError(Exception):
     """The card or the computer ran out of memory."""
+
+
+class LoadTimeoutError(Exception):
+    """Loading and warming up ended after the deadline; the session was not kept."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,12 +117,17 @@ class InferenceEngine:
         *,
         loaders: ModelLoaders | None = None,
         device: str | None = None,
+        load_deadline: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """``loaders`` and ``device`` are replaced by tests (fake models on the CPU)."""
+        """``loaders``, ``device``, ``load_deadline`` and ``clock`` are replaced by tests (fake
+        models on the CPU, a small deadline, a fake clock)."""
         self._root = root
         self._jobs = jobs
         self._loaders = loaders
         self._device = device
+        self._load_deadline = LOAD_DEADLINE_SECONDS if load_deadline is None else load_deadline
+        self._clock = clock
         self._ops = threading.Lock()  # the session lock
         self._session: _Session | None = None
         self._session_id: str | None = None  # readable without the lock (/health)
@@ -127,7 +142,8 @@ class InferenceEngine:
 
     def open(self, model_dir: str, sha256: dict[str, str]) -> SessionInfo:
         """Loads the model and warms it up. Raises GpuBusyError, ShuttingDownError,
-        ModelUnavailableError, TorchUnavailableError or InferenceMemoryError."""
+        ModelUnavailableError, TorchUnavailableError, InferenceMemoryError or LoadTimeoutError."""
+        entered = self._clock()
         with self._ops:
             if self._closed or not self._jobs.accepting:
                 raise ShuttingDownError()
@@ -138,6 +154,11 @@ class InferenceEngine:
                 self._reserved = True
             try:
                 session, info = self._load(model_dir, sha256)
+                if self._clock() - entered > self._load_deadline:
+                    # The client gave up waiting (it does at 180 s): nobody knows this session,
+                    # so it must not keep the model or the device reservation.
+                    self._close_bundle(session.bundle)
+                    raise LoadTimeoutError()
             except BaseException:
                 self._release()
                 raise

@@ -1319,23 +1319,28 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.Equal(DatasetDbStatus.Archived, await repo.FinishTrainingRunAsync(admin, running.TrainingRunId!.Value, TrainingRunDbState.Cancelled, null, 1, None));
         Assert.Equal(DatasetDbStatus.Archived, (await repo.CompleteTrainingRunAsync(admin, TrainingTestKit.Completed(running.TrainingRunId!.Value, running.Counts!), None)).Status);
         Assert.Equal(DatasetDbStatus.Archived, (await repo.SetChampionAsync(admin, champion.ModelId!.Value, None)).Status);
-        foreach (var procedure in TrainingTestKit.Procedures)
+        async Task CallEveryProcedureAsync()
         {
-            await database.CallAsAppAllAsync(procedure, TrainingTestKit.WellFormedParameters(procedure, op, projectId, running.TrainingRunId!.Value, champion.ModelId!.Value, stamp));
+            foreach (var procedure in TrainingTestKit.Procedures)
+            {
+                await database.CallAsAppAllAsync(procedure, TrainingTestKit.WellFormedParameters(procedure, op, projectId, running.TrainingRunId!.Value, champion.ModelId!.Value, stamp));
+            }
         }
+
+        await CallEveryProcedureAsync();
 
         await database.FlushQueryStoreAsync();
 
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
-        var table = await database.SearchPlansAsync("TrainingRuns");
-        var procedureText = await database.SearchPlansAsync("usp_TrainingRuns_Start");
+        var table = await database.SearchPlansPopulatedAsync("TrainingRuns", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
+        var procedureText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Start", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
         output.WriteLine($"sanity: {table} / {procedureText}");
         Assert.True(table.QueryStorePlans > 0, "Query Store has no plan mentioning TrainingRuns.");
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning TrainingRuns.");
         Assert.True(table.CachedPlans > 0, "The plan cache has no plan mentioning TrainingRuns.");
         Assert.True(procedureText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Start.");
-        var heartbeatText = await database.SearchPlansAsync("usp_TrainingRuns_Heartbeat");
-        var leaseColumn = await database.SearchPlansAsync("LeaseHash");
+        var heartbeatText = await database.SearchPlansPopulatedAsync("usp_TrainingRuns_Heartbeat", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
+        var leaseColumn = await database.SearchPlansPopulatedAsync("LeaseHash", s => s.QueryStorePlans > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
         output.WriteLine($"sanity (lease): {heartbeatText} / {leaseColumn}");
         Assert.True(heartbeatText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_TrainingRuns_Heartbeat.");
         Assert.True(leaseColumn.QueryStorePlans > 0, "Query Store has no plan mentioning LeaseHash.");

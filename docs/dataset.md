@@ -117,7 +117,7 @@ tipurile de defecte nu se șterg, doar se dezactivează, pentru că valoarea lor
 | `usp_Projects_Create` | `@Name nvarchar(100), @Description nvarchar(500), @TestPercent tinyint` | `Status, ProjectId, StorageKey` | — |
 | `usp_Projects_Update` | `@ProjectId int, @Name, @Description` | `Status` | — |
 | `usp_Projects_SetArchived` | `@ProjectId int, @IsArchived bit` | `Status` (nu întoarce niciodată 6) | — |
-| `usp_Projects_SetRoi` | `@ProjectId int, @RoiX, @RoiY, @RoiWidth, @RoiHeight int` (toate `NULL` = fără ROI) | `Status` | proiectul are deja imagini |
+| `usp_Projects_SetRoi` | `@ProjectId int, @RoiX, @RoiY, @RoiWidth, @RoiHeight int` (toate `NULL` = fără ROI) | `Status` | proiectul are deja imagini sau cel puțin un model (migrarea 007) |
 | `usp_DefectTypes_List` | `@ProjectId int` | `Status`; apoi `DefectTypeId, ProjectId, ClassIndex, Name, IsActive`, după `ClassIndex` | — |
 | `usp_DefectTypes_Add` | `@ProjectId int, @Name nvarchar(60)` | `Status, DefectTypeId, ClassIndex` | proiectul are deja 32 de tipuri |
 | `usp_DefectTypes_Update` | `@DefectTypeId int, @Name nvarchar(60), @IsActive bit` | `Status` | — |
@@ -139,7 +139,12 @@ Precizări:
 - Orice parametru `NULL` (în afara celor patru de la ROI și a descrierii) este 2;
   `@AfterImageId` negativ este 2.
 - `usp_Projects_SetRoi` cu zona pe care proiectul o are deja întoarce 0 fără să scrie, chiar
-  dacă proiectul are imagini.
+  dacă proiectul are imagini sau modele.
+- Din migrarea 007, `usp_Projects_SetRoi` refuză (5) și o zonă nouă când proiectul are cel puțin
+  un model în `dbo.Models`, chiar fără imagini (de exemplu după ștergerea lor): un model a
+  învățat geometria copiilor de lucru tăiate cu zona de la antrenare, iar inspecția taie
+  imaginile noi cu zona curentă. Verificarea se face sub blocarea rândului proiectului, ca
+  cea pentru imagini.
 - Un proiect arhivat poate fi listat și dezarhivat; orice altă modificare întoarce 6.
 - `usp_Projects_Update` și `usp_DefectTypes_Update` cu aceleași valori întorc 0 fără să scrie.
 - Ordinea blocărilor: rândul din `dbo.Projects` (blocare de actualizare) înaintea oricărui

@@ -510,6 +510,61 @@ public sealed class ImageProcessorTests
         Assert.Null(ImageProcessor.EncodeFrame(new CameraFrame(width, height, new byte[Math.Max(0, Math.Min(width * height * 4, 1 << 20))])));
     }
 
+    public static TheoryData<int, int, bool> FrameShapes
+    {
+        get
+        {
+            var data = new TheoryData<int, int, bool>();
+            foreach (var (width, height) in new[] { (640, 480), (480, 640), (48, 32), (32, 48), (512, 512), (1500, 900), (900, 1500), (2000, 1100) })
+            {
+                data.Add(width, height, false);
+                data.Add(width, height, true);
+            }
+
+            return data;
+        }
+    }
+
+    /// <summary>
+    /// What the models were trained on is the working copy of an imported file; the live camera path
+    /// skips the encode and decode in between and must give the very same pixels.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FrameShapes))]
+    public void A_frame_gives_the_same_working_copy_pixels_as_the_import_of_its_png(int width, int height, bool withRoi)
+    {
+        var bgra = new byte[width * height * 4];
+        var random = new Random(width * 31 + height);
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var p = ((y * width) + x) * 4;
+
+                // Noise on top of a gradient and a few hard edges: resampling shows differences in all of them.
+                bgra[p] = (byte)((x * 255 / width) ^ random.Next(0, 40));
+                bgra[p + 1] = (byte)((y * 255 / height) + random.Next(0, 30));
+                bgra[p + 2] = (byte)(((x / 16) + (y / 16)) % 2 == 0 ? 220 : random.Next(0, 256));
+                bgra[p + 3] = 255;
+            }
+        }
+
+        var frame = new CameraFrame(width, height, bgra);
+        RegionOfInterest? roi = withRoi ? new RegionOfInterest(1000, 2000, 5000, 4000) : null;
+
+        var direct = ImageProcessor.TryPrepareFrame(frame, roi);
+        var encoded = ImageProcessor.EncodeFrame(frame);
+        Assert.NotNull(direct);
+        Assert.NotNull(encoded);
+        var imported = Accept(encoded, roi);
+
+        using var a = TestImages.Decode(direct);
+        using var b = TestImages.Decode(imported.WorkPng);
+        Assert.Equal((512, 512), (a.Width, a.Height));
+        Assert.Equal((512, 512), (b.Width, b.Height));
+        Assert.True(a.Bytes.AsSpan().SequenceEqual(b.Bytes), "The working copy of the frame differs from the one of the imported PNG.");
+    }
+
     [Fact]
     public void A_null_frame_is_an_argument_error()
     {

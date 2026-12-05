@@ -140,7 +140,7 @@ internal sealed class InspectionService : IInspectionService
         ReadStoredAsync(ProjectPaths.Inspection(storageKey, imageKey), InspectionRules.MaxStoredFileBytes, cancellationToken);
 
     public Task<byte[]?> ReadMaskAsync(Guid storageKey, Guid imageKey, CancellationToken cancellationToken = default) =>
-        ReadStoredAsync(ProjectPaths.InspectionMask(storageKey, imageKey), MaskCodec.MaxFileBytes, cancellationToken);
+        ReadStoredAsync(ProjectPaths.InspectionMask(storageKey, imageKey), InspectionRules.MaxStoredMaskBytes, cancellationToken);
 
     public async Task<InspectionExportResult> ExportCsvAsync(InspectionHistoryFilter filter, string destinationPath, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
@@ -165,7 +165,10 @@ internal sealed class InspectionService : IInspectionService
             var status = InspectionStatus.Done;
             var builder = new StringBuilder(64 * 1024);
 
-            var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            // Created on the thread pool: nothing here may touch the disk on the caller's thread.
+            var stream = await Task.Run(
+                () => new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan),
+                cancellationToken).ConfigureAwait(false);
             await using (stream.ConfigureAwait(false))
             {
                 var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), bufferSize: 64 * 1024);
@@ -330,7 +333,10 @@ internal sealed class InspectionService : IInspectionService
         SessionContext.Zero(current.Token);
         try
         {
-            return await _store.ReadAsync(relativePath, maxBytes, cancellationToken).ConfigureAwait(false);
+            var content = await _store.ReadAsync(relativePath, maxBytes, cancellationToken).ConfigureAwait(false);
+
+            // Not what the application wrote (a replaced or damaged file): shown as unavailable, never decoded.
+            return StoredPng.IsWorkSized(content, maxBytes) ? content : null;
         }
         catch (StorageException)
         {
@@ -555,7 +561,8 @@ internal sealed class InspectionService : IInspectionService
                 return Task.FromResult(InspectionResult.Stop(InspectionSource.Camera, null, InspectionStatus.SessionClosed));
             }
 
-            return RunAsync(InspectionSource.Camera, null, ct => PersistAsync(preview, null, ct), cancellationToken);
+            // On the thread pool: the first part of the file writes would otherwise run on the caller's thread.
+            return RunAsync(InspectionSource.Camera, null, ct => Task.Run(() => PersistAsync(preview, null, ct), ct), cancellationToken);
         }
 
         public async ValueTask DisposeAsync()
@@ -712,7 +719,8 @@ internal sealed class InspectionService : IInspectionService
         private async Task<InspectionResult> InspectFileCoreAsync(string path, string name, CancellationToken cancellationToken)
         {
             var started = _service._time.GetTimestamp();
-            var content = await ReadSourceAsync(path, cancellationToken).ConfigureAwait(false);
+            // On the thread pool: opening the file must not happen on the caller's thread.
+            var content = await Task.Run(() => ReadSourceAsync(path, cancellationToken), cancellationToken).ConfigureAwait(false);
             if (content is null || content.Length == 0)
             {
                 return Skipped(name, content is null ? ImageRejection.Unreadable : ImageRejection.FileSize);
@@ -755,7 +763,17 @@ internal sealed class InspectionService : IInspectionService
                 return InspectionResult.Stop(InspectionSource.Camera, null, InspectionStatus.InvalidInput);
             }
 
-            var prediction = await PredictAsync(work, cancellationToken).ConfigureAwait(false);
+            MlPrediction prediction;
+            try
+            {
+                prediction = await PredictAsync(work, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MlServerException ex) when (ex.Kind == MlErrorKind.InvalidImage)
+            {
+                // One bad frame: the caller skips it and carries on with the next one.
+                return InspectionResult.Stop(InspectionSource.Camera, null, InspectionStatus.InvalidInput);
+            }
+
             return Build(prediction, work, InspectionSource.Camera, null, started);
         }
 
@@ -1034,9 +1052,9 @@ internal sealed class InspectionService : IInspectionService
                         return result with { ImageKey = imageKey, IsRecorded = true, FileName = originalName };
 
                     case InspectionDbStatus.NotChampion when attempt == 0:
-                        await ReopenAsync("champion changed", cancellationToken).ConfigureAwait(false);
                         try
                         {
+                            await ReopenAsync("champion changed", cancellationToken).ConfigureAwait(false);
                             var again = await PredictAsync(work, cancellationToken).ConfigureAwait(false);
                             var rebuilt = Build(again, work, result.Source, result.FileName, _service._time.GetTimestamp());
                             _service.DeleteLeftover(maskPath);

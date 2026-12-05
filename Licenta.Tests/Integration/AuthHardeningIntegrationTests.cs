@@ -46,8 +46,15 @@ public sealed partial class AuthHardeningIntegrationTests(SharedDatabaseFixture 
         await database.FlushQueryStoreAsync();
 
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
-        var tables = await database.SearchPlansAsync("AuthAttempts");
-        var procedure = await database.SearchPlansAsync("usp_Auth_Complete");
+        async Task LoginAgainAsync()
+        {
+            // Begin, Complete and Logout once more; the new token is captured and searched below.
+            Assert.Equal(LoginStatus.Success, (await app.Auth.LoginAsync("Qs.Operator", "qs operator password 2")).Status);
+            await app.Auth.LogoutAsync();
+        }
+
+        var tables = await database.SearchPlansPopulatedAsync("AuthAttempts", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, LoginAgainAsync);
+        var procedure = await database.SearchPlansPopulatedAsync("usp_Auth_Complete", s => s.CachedSqlTexts > 0, LoginAgainAsync);
         output.WriteLine($"sanity: {tables} / {procedure}");
         Assert.True(tables.QueryStorePlans > 0, "Query Store has no plan mentioning AuthAttempts.");
         Assert.True(tables.QueryStoreTexts > 0, "Query Store has no query text mentioning AuthAttempts.");

@@ -792,9 +792,21 @@ public sealed class UserAdminIntegrationTests(SharedDatabaseFixture fixture, ITe
         await database.FlushQueryStoreAsync();
 
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
-        var table = await database.SearchPlansAsync("UserPreferences");
-        var throttle = await database.SearchPlansAsync("LoginThrottle");
-        var procedure = await database.SearchPlansAsync("usp_Users_ResetPassword");
+        async Task CallAgainAsync()
+        {
+            // Refused calls (nobody's token): enough to put both procedures' plans back in the cache.
+            await database.CallAsAppAsync("app.usp_Preferences_Get", TokenParameter(RandomNumberGenerator.GetBytes(32)));
+            await database.CallAsAppAsync(
+                "app.usp_Users_ResetPassword",
+                TokenParameter(RandomNumberGenerator.GetBytes(32)),
+                IntParameter("@UserId", int.MaxValue),
+                VarChar("@Salt", 29, "$2a$10$" + new string('a', 22)),
+                VarChar("@Proof", 100, "$2a$10$" + new string('a', 22) + new string('b', 31)));
+        }
+
+        var table = await database.SearchPlansPopulatedAsync("UserPreferences", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, CallAgainAsync);
+        var throttle = await database.SearchPlansPopulatedAsync("LoginThrottle", s => s.QueryStorePlans > 0, CallAgainAsync);
+        var procedure = await database.SearchPlansPopulatedAsync("usp_Users_ResetPassword", s => s.CachedSqlTexts > 0, CallAgainAsync);
         output.WriteLine($"sanity: {table} / {throttle} / {procedure}");
         Assert.True(table.QueryStorePlans > 0, "Query Store has no plan mentioning UserPreferences.");
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning UserPreferences.");

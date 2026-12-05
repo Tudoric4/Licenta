@@ -553,6 +553,12 @@ Verifică SHA-256 al celor patru fișiere, încarcă modelul și îl încălzeș
 imagine neagră. O sesiune existentă este închisă întâi (și rămâne închisă dacă încărcarea celei
 noi eșuează). Poate dura zeci de secunde la prima încărcare (importul PyTorch).
 
+Termen: dacă încărcarea și încălzirea se termină la mai mult de 150 s de la intrarea în
+`open` (inclusiv așteptarea lacătului sesiunii), serverul închide modelul, eliberează placa
+video și răspunde `504 load_timeout`, nu o sesiune. Motivul: aplicația renunță la 180 s, deci o
+sesiune terminată după aceea ar rămâne necunoscută și ar ține placa video (`409 gpu_busy` la
+orice job).
+
 Răspuns `201`:
 
 ```json
@@ -569,7 +575,7 @@ Răspuns `201`:
 `classes`: `ClassIndex`-urile tipurilor de defecte pe care le cunoaște modelul. Erori:
 `409 gpu_busy`, `422 invalid_request`, `422 model_unavailable` (fișier lipsă, hash diferit,
 conținut invalid, cale respinsă), `503 pytorch_unavailable`, `507 out_of_memory`,
-`503 shutting_down`.
+`503 shutting_down`, `504 load_timeout`.
 `model_dir` și hash-urile sunt verificate ca formă înainte de orice (cale de forma
 `projects/<32 hex>/models/<32 hex>`, patru hash-uri de 64 de cifre hexazecimale mici, nimic în
 plus), altfel `422 invalid_request`. Cât o încărcare este în curs, `/health` încă are
@@ -618,8 +624,8 @@ Precizări de implementare:
   decodării, deci un PNG declarat uriaș nu este decodat niciodată.
 - Un identificator care nu are 32 de cifre hexazecimale mici este tratat ca necunoscut
   (`404 session_not_found`), fără alt mesaj.
-- Verificarea identificatorului (`404`) se face înaintea citirii imaginii, iar `415` înaintea
-  ambelor.
+- Ordinea verificărilor: forma identificatorului (`404`), apoi `Content-Type` (`415`), apoi
+  existența sesiunii (`404`), apoi citirea imaginii.
 - `load_ms` este timpul de la primirea cererii până la modelul încărcat (include importul
   PyTorch la prima sesiune), `warmup_ms` doar predicția de încălzire. Un prag, o probabilitate
   și scorurile sunt întoarse cu toate cifrele (nerotunjite), ca `defect_probability >= threshold`
@@ -651,6 +657,7 @@ Are în plus câmpul `inference_session_id` (`null` fără sesiune).
 | 422 | `invalid_image` | Imaginea nu este o copie de lucru validă |
 | 422 | `model_unavailable` | Modelul nu poate fi încărcat |
 | 503 | `pytorch_unavailable` | PyTorch nu este instalat |
+| 504 | `load_timeout` | Încărcarea modelului a durat peste 150 s (aplicația renunță la 180 s); sesiunea nu este păstrată |
 | 507 | `out_of_memory` | Memorie insuficientă (placă video sau calculator) |
 
 ### Partea C#
@@ -660,7 +667,8 @@ Are în plus câmpul `inference_session_id` (`null` fără sesiune).
 png, ct)` (60 s, corpul nu este copiat) și `CloseInferenceAsync(sessionId, ct)` (15 s); tipurile
 sunt `MlInferenceSession`, `MlPrediction` (cu `MlModelScores`) și `MlModelHashes`. `MlHealth`
 primește `InferenceSessionId`. `MlErrorKind` primește `SessionNotFound`, `InvalidImage`,
-`ModelUnavailable`, `TorchUnavailable` și `OutOfMemory`; `gpu_busy` rămâne `Busy`.
+`ModelUnavailable`, `TorchUnavailable` și `OutOfMemory`; `gpu_busy` rămâne `Busy`, iar
+`load_timeout` este `Timeout`.
 `OpenInferenceAsync` nu este întreruptibilă după trimitere (ca un job): la anulare, sesiunea
 rezultată este închisă și se aruncă `OperationCanceledException`, ca să nu rămână o sesiune
 necunoscută care ține placa video. Tot ce vine de la server este verificat înainte de

@@ -21,8 +21,14 @@ public static class InspectionRules
     public static string SuggestedExportName(DateTimeOffset localNow) =>
         string.Create(System.Globalization.CultureInfo.InvariantCulture, $"inspections-{localNow:yyyyMMdd-HHmmss}.csv");
 
+    /// <summary>Camera frames in a row that cannot be used before a live run gives up (a camera that only sends rubbish).</summary>
+    public const int MaxUnusableFrames = 30;
+
     /// <summary>The working copy of an inspected image and its defect map are far smaller; anything larger is not ours.</summary>
     public const long MaxStoredFileBytes = 8L * 1024 * 1024;
+
+    /// <summary>The largest stored defect map; the same limit as a stored mask of the dataset.</summary>
+    public const long MaxStoredMaskBytes = 4L * 1024 * 1024;
 
     /// <summary>The extensions a folder run takes, the same as the import (the content decides what a file really is).</summary>
     internal static readonly string[] ImageExtensions = [".jpg", ".jpeg", ".png", ".bmp", ".webp"];

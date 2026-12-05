@@ -67,7 +67,7 @@ public interface IProjectService
     /// <summary>An archived project is kept as it is: nothing in it can be changed until it is restored.</summary>
     Task<DatasetStatus> SetArchivedAsync(int projectId, bool isArchived, CancellationToken cancellationToken = default);
 
-    /// <summary>Sets or removes the region of interest. Conflict: the project already has images.</summary>
+    /// <summary>Sets or removes the region of interest. Conflict: the project already has images or a model.</summary>
     Task<DatasetStatus> SetRoiAsync(int projectId, RegionOfInterest? roi, CancellationToken cancellationToken = default);
 
     Task<DefectTypeListResult> ListDefectTypesAsync(int projectId, CancellationToken cancellationToken = default);

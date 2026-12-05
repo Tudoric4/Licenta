@@ -265,6 +265,7 @@ public sealed class MlInferenceClientTests : IDisposable
         { HttpStatusCode.UnprocessableEntity, "invalid_image", MlErrorKind.InvalidImage },
         { HttpStatusCode.UnprocessableEntity, "model_unavailable", MlErrorKind.ModelUnavailable },
         { HttpStatusCode.ServiceUnavailable, "pytorch_unavailable", MlErrorKind.TorchUnavailable },
+        { HttpStatusCode.GatewayTimeout, "load_timeout", MlErrorKind.Timeout },
         { HttpStatusCode.InsufficientStorage, "out_of_memory", MlErrorKind.OutOfMemory },
         { HttpStatusCode.ServiceUnavailable, "shutting_down", MlErrorKind.Unavailable },
         { HttpStatusCode.UnprocessableEntity, "invalid_request", MlErrorKind.Rejected },
