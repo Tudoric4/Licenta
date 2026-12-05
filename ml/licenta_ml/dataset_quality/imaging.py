@@ -51,6 +51,24 @@ def load_mask(root: Path, relative: str) -> npt.NDArray[np.uint8]:
         image.close()
 
 
+def read_work_bytes(root: Path, relative: str) -> bytes:
+    """The bytes of a working copy: path re-resolved under ``root``, regular file, size-limited."""
+    return _read(root, relative)
+
+
+def decode_work_bytes(data: bytes) -> npt.NDArray[np.uint8]:
+    """A working copy already in memory (a request body) as an RGB array of shape (512, 512, 3).
+
+    Same checks as ``load_work_image``; ``data`` must not be larger than ``MAX_FILE_BYTES``."""
+    if not data or len(data) > MAX_FILE_BYTES:
+        raise UnreadableFileError()
+    image = _decode(data, _WORK_MODES)
+    try:
+        return np.asarray(image.convert("RGB"), dtype=np.uint8)
+    finally:
+        image.close()
+
+
 def _read(root: Path, relative: str) -> bytes:
     try:
         path = resolve_in_root(root, relative)

@@ -7,7 +7,7 @@ using Licenta.Tests.Fakes;
 namespace Licenta.Tests.Ml;
 
 /// <summary>What a request looked like when it reached the (fake) network.</summary>
-internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? Body, string? Accept);
+internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, string? Authorization, string? Body, string? Accept, string? ContentType = null, byte[]? BodyBytes = null);
 
 /// <summary>
 /// An <see cref="HttpMessageHandler"/> that records every request and answers from a queue of
@@ -46,12 +46,15 @@ internal sealed class FakeMlHttpHandler : HttpMessageHandler
     {
         cancellationToken.ThrowIfCancellationRequested();
         string? body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+        byte[]? bodyBytes = request.Content is null ? null : await request.Content.ReadAsByteArrayAsync(cancellationToken);
         _requests.Enqueue(new RecordedRequest(
             request.Method,
             request.RequestUri!,
             request.Headers.Authorization?.ToString(),
             body,
-            request.Headers.Accept.ToString()));
+            request.Headers.Accept.ToString(),
+            request.Content?.Headers.ContentType?.ToString(),
+            bodyBytes));
 
         if (_answers.TryDequeue(out var answer))
         {

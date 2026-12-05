@@ -11,14 +11,20 @@ ERRORS: Final[dict[str, tuple[int, str]]] = {
     "unauthorized": (401, "Unauthorized."),
     "not_found": (404, "The resource does not exist."),
     "job_not_found": (404, "The job does not exist."),
+    "session_not_found": (404, "The inspection session does not exist."),
     "method_not_allowed": (405, "Method not allowed."),
-    "gpu_busy": (409, "Another job is already active."),
+    "gpu_busy": (409, "Another job or an inspection session is already using the device."),
     "payload_too_large": (413, "The request body is too large."),
+    "unsupported_media_type": (415, "The content type is not supported."),
     "invalid_request": (422, "The request is invalid."),
     "invalid_path": (422, "The path is not allowed."),
     "unknown_job_kind": (422, "Unknown job kind."),
+    "invalid_image": (422, "The image is not a valid working copy."),
+    "model_unavailable": (422, "The model cannot be loaded."),
     "internal_error": (500, "An unexpected error occurred."),
     "shutting_down": (503, "The server is shutting down."),
+    "pytorch_unavailable": (503, "PyTorch is not available."),
+    "out_of_memory": (507, "Not enough memory."),
 }
 
 

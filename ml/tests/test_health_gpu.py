@@ -32,6 +32,7 @@ def test_health_content(client: TestClient) -> None:
         "uptime_seconds",
         "torch_loaded",
         "active_job_id",
+        "inference_session_id",
     }
     assert body["status"] == "ok"
     assert body["api_version"] == 1

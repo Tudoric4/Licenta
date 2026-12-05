@@ -33,6 +33,30 @@ public interface IMlClient
     /// too, then <see cref="OperationCanceledException"/> is thrown.
     /// </summary>
     Task<MlJob> RunJobAsync(string kind, JsonElement? parameters = null, IProgress<MlJob>? progress = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Loads a model into an inspection session on the server (replacing any session it had) and
+    /// warms it up; the first call can take tens of seconds. The request is not abandoned once
+    /// it is sent: when <paramref name="cancellationToken"/> is cancelled meanwhile, the session
+    /// that results is closed and <see cref="OperationCanceledException"/> is thrown, so no
+    /// session is left that nobody knows about.
+    /// </summary>
+    /// <param name="modelDir">Folder of the model relative to the data root, <c>projects/&lt;32 hex&gt;/models/&lt;32 hex&gt;</c>.</param>
+    /// <param name="hashes">The SHA-256 of the four files, as recorded in the database.</param>
+    /// <exception cref="MlServerException"><see cref="MlErrorKind.Busy"/> while a job runs, <see cref="MlErrorKind.ModelUnavailable"/>,
+    /// <see cref="MlErrorKind.TorchUnavailable"/>, <see cref="MlErrorKind.OutOfMemory"/>.</exception>
+    Task<MlInferenceSession> OpenInferenceAsync(string modelDir, MlModelHashes hashes, CancellationToken cancellationToken = default);
+
+    /// <summary>Predicts one working copy that is on disk, by its path relative to the data root.</summary>
+    /// <exception cref="MlServerException"><see cref="MlErrorKind.SessionNotFound"/>, <see cref="MlErrorKind.InvalidImage"/> (also a missing file),
+    /// <see cref="MlErrorKind.OutOfMemory"/>, <see cref="MlErrorKind.Rejected"/> for a path the server does not allow.</exception>
+    Task<MlPrediction> PredictPathAsync(string sessionId, string relativePath, CancellationToken cancellationToken = default);
+
+    /// <summary>Predicts one working copy sent in the request: a PNG of exactly 512 x 512, 8 bits per channel, at most 8 MiB. The bytes are not copied.</summary>
+    Task<MlPrediction> PredictImageAsync(string sessionId, ReadOnlyMemory<byte> png, CancellationToken cancellationToken = default);
+
+    /// <summary>Closes the session and frees the card; it waits for the prediction in progress. <see cref="MlErrorKind.SessionNotFound"/> when it is already gone.</summary>
+    Task CloseInferenceAsync(string sessionId, CancellationToken cancellationToken = default);
 }
 
 /// <inheritdoc cref="IMlClient"/>
@@ -43,6 +67,12 @@ public sealed class MlClient : IMlClient
 
     /// <summary>How often a running job is asked for its progress.</summary>
     internal static readonly TimeSpan JobPollInterval = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>Time allowed to load and warm up a model (the first load imports PyTorch).</summary>
+    internal static readonly TimeSpan OpenInferenceTimeout = TimeSpan.FromSeconds(180);
+
+    /// <summary>Time allowed for one prediction, including the wait for the ones before it.</summary>
+    internal static readonly TimeSpan PredictTimeout = TimeSpan.FromSeconds(60);
 
     /// <summary>Time allowed to tell the server that a job was cancelled by the user.</summary>
     internal static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(5);
@@ -128,6 +158,152 @@ public sealed class MlClient : IMlClient
         }
     }
 
+    // No ConfigureAwait(false) after the request is sent, on purpose: the caller's context is
+    // kept for what follows, like in RunJobAsync.
+    public async Task<MlInferenceSession> OpenInferenceAsync(string modelDir, MlModelHashes hashes, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(hashes);
+        if (!IsModelDir(modelDir) || !hashes.IsWellFormed())
+        {
+            throw new ArgumentException("Not a model folder or not SHA-256 hashes.");
+        }
+
+        using JsonContent content = JsonContent.Create(new MlOpenSessionRequest(modelDir, hashes), MlJsonContext.Default.MlOpenSessionRequest);
+        using IMlServerLease lease = await _host.AcquireAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Not cancellable once it is sent, like a job: the server would finish loading anyway and
+        // keep the card for a session nobody knows the id of. The call is bounded by its timeout.
+        MlInferenceSession session = ValidatedSession(
+            await _channel.SendAsync(lease.Connection, HttpMethod.Post, "inference/sessions", content, MlJsonContext.Default.MlInferenceSession, OpenInferenceTimeout, CancellationToken.None));
+        if (cancellationToken.IsCancellationRequested)
+        {
+            await CloseQuietlyAsync(session.SessionId);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        _logger.MlInferenceSessionOpened(session.Device, session.LoadMs, session.WarmupMs);
+        return session;
+    }
+
+    public async Task<MlPrediction> PredictPathAsync(string sessionId, string relativePath, CancellationToken cancellationToken = default)
+    {
+        string path = SessionPath(sessionId, "/predict");
+        if (relativePath is not { Length: > 0 and <= MlApi.MaxInferencePathLength })
+        {
+            throw new ArgumentException("Not a path of a working copy.", nameof(relativePath));
+        }
+
+        using JsonContent content = JsonContent.Create(new MlPredictPathRequest(relativePath), MlJsonContext.Default.MlPredictPathRequest);
+        MlPrediction prediction = await SendAsync(HttpMethod.Post, path, content, MlJsonContext.Default.MlPrediction, cancellationToken, PredictTimeout).ConfigureAwait(false);
+        return ValidatedPrediction(prediction);
+    }
+
+    public async Task<MlPrediction> PredictImageAsync(string sessionId, ReadOnlyMemory<byte> png, CancellationToken cancellationToken = default)
+    {
+        string path = SessionPath(sessionId, "/predict");
+        if (png.IsEmpty || png.Length > MlApi.MaxInferenceImageBytes)
+        {
+            throw new ArgumentException("Not a working copy of an acceptable size.", nameof(png));
+        }
+
+        // Sent from the caller's memory, not copied.
+        using var content = new ReadOnlyMemoryContent(png);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+        MlPrediction prediction = await SendAsync(HttpMethod.Post, path, content, MlJsonContext.Default.MlPrediction, cancellationToken, PredictTimeout).ConfigureAwait(false);
+        return ValidatedPrediction(prediction);
+    }
+
+    public async Task CloseInferenceAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        MlInferenceClosed closed = await SendAsync(HttpMethod.Delete, SessionPath(sessionId, string.Empty), null, MlJsonContext.Default.MlInferenceClosed, cancellationToken).ConfigureAwait(false);
+        if (!closed.Closed)
+        {
+            throw new MlServerException(MlErrorKind.InvalidResponse);
+        }
+    }
+
+    private static string SessionPath(string sessionId, string suffix) =>
+        MlApi.IsValidSessionId(sessionId) ? "inference/sessions/" + sessionId + suffix : throw new ArgumentException("Not a session id.", nameof(sessionId));
+
+    /// <summary><c>projects/&lt;32 hex&gt;/models/&lt;32 hex&gt;</c>, the only form the server accepts.</summary>
+    private static bool IsModelDir(string? modelDir) =>
+        modelDir is { Length: 81 }
+        && modelDir.StartsWith("projects/", StringComparison.Ordinal)
+        && modelDir.AsSpan(41, 8).SequenceEqual("/models/")
+        && MlApi.IsLowerHex(modelDir.Substring(9, 32), 32)
+        && MlApi.IsLowerHex(modelDir.Substring(49, 32), 32);
+
+    /// <summary>The server's answer is checked like any other input before the application relies on it.</summary>
+    private static MlInferenceSession ValidatedSession(MlInferenceSession session)
+    {
+        if (!MlApi.IsValidSessionId(session.SessionId)
+            || session.Device is not ("cuda" or "cpu")
+            || !IsUnit(session.Threshold)
+            || session.LoadMs < 0
+            || session.WarmupMs < 0
+            || session.Classes is not { Count: >= 1 and <= MlApi.MaxClassIndex })
+        {
+            throw new MlServerException(MlErrorKind.InvalidResponse);
+        }
+
+        var seen = new HashSet<int>();
+        foreach (int classIndex in session.Classes)
+        {
+            if (classIndex is < 1 or > MlApi.MaxClassIndex || !seen.Add(classIndex))
+            {
+                throw new MlServerException(MlErrorKind.InvalidResponse);
+            }
+        }
+
+        return session;
+    }
+
+    private static MlPrediction ValidatedPrediction(MlPrediction p)
+    {
+        bool valid =
+            IsUnit(p.DefectProbability)
+            && IsUnit(p.Threshold)
+            && p.IsDefect == (p.DefectProbability >= p.Threshold)
+            && p.Scores is not null
+            && double.IsFinite(p.Scores.Patchcore) && p.Scores.Patchcore >= 0d
+            && IsUnit(p.Scores.Segformer)
+            && IsUnit(p.Scores.Unetpp)
+            && p.DefectPixels is >= 0 and <= MlApi.MaxDefectPixels
+            && p.InferenceMs is >= 0 and <= MlApi.MaxInferenceMs
+            && IsValidDefectType(p)
+            && IsValidMask(p);
+        return valid ? p : throw new MlServerException(MlErrorKind.InvalidResponse);
+    }
+
+    /// <summary>A defect type belongs to a DEFECT verdict with defect pixels, and is a class index.</summary>
+    private static bool IsValidDefectType(MlPrediction p) =>
+        p.DefectType is not { } type || (p.IsDefect && p.DefectPixels > 0 && type is >= 1 and <= MlApi.MaxClassIndex);
+
+    /// <summary>The map is there exactly when pixels are marked, and is base64 of a PNG within the size cap.</summary>
+    private static bool IsValidMask(MlPrediction p)
+    {
+        if (p.MaskPng is null)
+        {
+            return p.DefectPixels == 0;
+        }
+
+        if (p.DefectPixels == 0 || p.MaskPng.Length == 0 || p.MaskPng.Length > (MlApi.MaxMaskBytes + 2) / 3 * 4)
+        {
+            return false;
+        }
+
+        // Decoded into a buffer of the cap's size: more than that fails, nothing is kept.
+        byte[] buffer = new byte[MlApi.MaxMaskBytes];
+        return Convert.TryFromBase64String(p.MaskPng, buffer, out int written)
+            && written >= PngSignature.Length
+            && buffer.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature);
+    }
+
+    private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    private static bool IsUnit(double value) => double.IsFinite(value) && value is >= 0d and <= 1d;
+
     private static string JobPath(string jobId) =>
         MlApi.IsValidJobId(jobId) ? "jobs/" + jobId : throw new ArgumentException("Not a job id.", nameof(jobId));
 
@@ -137,11 +313,25 @@ public sealed class MlClient : IMlClient
             ? job with { Progress = Math.Clamp(job.Progress, 0d, 1d) }
             : throw new MlServerException(MlErrorKind.InvalidResponse);
 
-    private async Task<TResponse> SendAsync<TResponse>(HttpMethod method, string path, HttpContent? content, JsonTypeInfo<TResponse> responseType, CancellationToken cancellationToken)
+    private async Task<TResponse> SendAsync<TResponse>(HttpMethod method, string path, HttpContent? content, JsonTypeInfo<TResponse> responseType, CancellationToken cancellationToken, TimeSpan? timeout = null)
         where TResponse : class
     {
         using IMlServerLease lease = await _host.AcquireAsync(cancellationToken).ConfigureAwait(false);
-        return await _channel.SendAsync(lease.Connection, method, path, content, responseType, CallTimeout, cancellationToken).ConfigureAwait(false);
+        return await _channel.SendAsync(lease.Connection, method, path, content, responseType, timeout ?? CallTimeout, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>A session that nobody wants any more must not keep the card. Never throws.</summary>
+    private async Task CloseQuietlyAsync(string sessionId)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(CancelTimeout);
+            await CloseInferenceAsync(sessionId, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is MlServerException or OperationCanceledException)
+        {
+            _logger.MlInferenceCloseFailed(ex);
+        }
     }
 
     /// <summary>The user gave up waiting: the job must not keep the GPU busy. Never throws.</summary>

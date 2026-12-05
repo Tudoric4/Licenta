@@ -30,6 +30,7 @@ class Lifecycle:
         self._shutting_down = threading.Event()
         self._stop_server: Callable[[], None] | None = None
         self._stop_requested = False
+        self._cleanups: list[Callable[[], None]] = []
 
     @property
     def shutting_down(self) -> bool:
@@ -50,7 +51,20 @@ class Lifecycle:
         self._shutting_down.set()
         self._jobs.begin_shutdown()
 
+    def add_cleanup(self, cleanup: Callable[[], None]) -> None:
+        """Registers something to release at shutdown (the inspection session). It must be
+        idempotent: it runs when the server is asked to stop and again when it has stopped."""
+        self._cleanups.append(cleanup)
+
+    def run_cleanups(self) -> None:
+        for cleanup in list(self._cleanups):
+            try:
+                cleanup()
+            except Exception:
+                _LOG.exception("A shutdown cleanup failed")
+
     def stop_server(self) -> None:
+        self.run_cleanups()
         with self._lock:
             self._stop_requested = True
             stop = self._stop_server

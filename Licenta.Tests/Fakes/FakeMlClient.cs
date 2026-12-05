@@ -87,6 +87,99 @@ internal sealed class FakeMlClient : IMlClient
         return Task.FromResult(Job(MlJobState.Cancelled));
     }
 
+    // ----- inspection sessions
+
+    public const string SessionId = "fedcba9876543210fedcba9876543210";
+
+    /// <summary>What <see cref="OpenInferenceAsync"/> returns.</summary>
+    public MlInferenceSession Session { get; set; } = new(SessionId, "cuda", [1, 2], 0.8956, 2140, 380);
+
+    /// <summary>
+    /// What the next predictions return, one per call: an <see cref="MlPrediction"/> or an
+    /// <see cref="Exception"/> (thrown). When it is empty, <see cref="DefaultPrediction"/> is returned.
+    /// </summary>
+    public Queue<object> PredictResults { get; } = new();
+
+    public MlPrediction DefaultPrediction { get; set; } = Prediction();
+
+    public Exception? OpenFailure { get; set; }
+
+    public Exception? CloseFailure { get; set; }
+
+    /// <summary>When set, a prediction waits for it (and for the caller's token) before it answers.</summary>
+    public TaskCompletionSource? PredictGate { get; set; }
+
+    /// <summary>The model folder and hashes of each <see cref="OpenInferenceAsync"/> call.</summary>
+    public List<(string ModelDir, MlModelHashes Hashes)> OpenedModels { get; } = [];
+
+    /// <summary>The path of each <see cref="PredictPathAsync"/> call.</summary>
+    public List<(string SessionId, string Path)> PredictedPaths { get; } = [];
+
+    /// <summary>A copy of the bytes of each <see cref="PredictImageAsync"/> call (the caller may reuse its buffer).</summary>
+    public List<(string SessionId, byte[] Png)> PredictedImages { get; } = [];
+
+    public List<string> ClosedSessions { get; } = [];
+
+    public static MlPrediction Prediction(
+        bool isDefect = false,
+        double probability = 0.1,
+        double threshold = 0.8956,
+        int? defectType = null,
+        int defectPixels = 0,
+        string? maskPng = null,
+        int inferenceMs = 40) =>
+        new(isDefect, probability, threshold, defectType, new MlModelScores(3.5, 0.2, 0.1), defectPixels, maskPng, inferenceMs);
+
+    public Task<MlInferenceSession> OpenInferenceAsync(string modelDir, MlModelHashes hashes, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(OpenInferenceAsync));
+        OpenedModels.Add((modelDir, hashes));
+        cancellationToken.ThrowIfCancellationRequested();
+        return OpenFailure is { } failure ? Task.FromException<MlInferenceSession>(failure) : Task.FromResult(Session);
+    }
+
+    public Task<MlPrediction> PredictPathAsync(string sessionId, string relativePath, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(PredictPathAsync));
+        PredictedPaths.Add((sessionId, relativePath));
+        return NextPredictionAsync(cancellationToken);
+    }
+
+    public Task<MlPrediction> PredictImageAsync(string sessionId, ReadOnlyMemory<byte> png, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(PredictImageAsync));
+        PredictedImages.Add((sessionId, png.ToArray()));
+        return NextPredictionAsync(cancellationToken);
+    }
+
+    public Task CloseInferenceAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        Calls.Add(nameof(CloseInferenceAsync));
+        ClosedSessions.Add(sessionId);
+        return CloseFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+    }
+
+    private async Task<MlPrediction> NextPredictionAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (PredictGate is { } gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        if (PredictResults.TryDequeue(out object? next))
+        {
+            return next switch
+            {
+                Exception failure => throw failure,
+                MlPrediction prediction => prediction,
+                _ => throw new InvalidOperationException("A scripted prediction is an MlPrediction or an Exception."),
+            };
+        }
+
+        return DefaultPrediction;
+    }
+
     public async Task<MlJob> RunJobAsync(string kind, JsonElement? parameters = null, IProgress<MlJob>? progress = null, CancellationToken cancellationToken = default)
     {
         Calls.Add(nameof(RunJobAsync) + ":" + kind);

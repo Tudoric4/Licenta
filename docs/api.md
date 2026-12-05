@@ -129,7 +129,7 @@ Răspuns rapid, fără GPU și fără PyTorch.
 {
   "status": "ok",
   "api_version": 1,
-  "server_version": "0.6.0",
+  "server_version": "0.7.0",
   "uptime_seconds": 12.4,
   "torch_loaded": false,
   "active_job_id": null
@@ -433,7 +433,7 @@ Rezultat:
 
 ```json
 {
-  "engine_version": "0.6.0",
+  "engine_version": "0.7.0",
   "duration_seconds": 1834.2,
   "device": "cuda",
   "seed": 1,
@@ -570,6 +570,10 @@ Răspuns `201`:
 `409 gpu_busy`, `422 invalid_request`, `422 model_unavailable` (fișier lipsă, hash diferit,
 conținut invalid, cale respinsă), `503 pytorch_unavailable`, `507 out_of_memory`,
 `503 shutting_down`.
+`model_dir` și hash-urile sunt verificate ca formă înainte de orice (cale de forma
+`projects/<32 hex>/models/<32 hex>`, patru hash-uri de 64 de cifre hexazecimale mici, nimic în
+plus), altfel `422 invalid_request`. Cât o încărcare este în curs, `/health` încă are
+`inference_session_id` `null`.
 
 ### `POST /inference/sessions/{id}/predict`
 
@@ -602,6 +606,29 @@ Răspuns `200`:
   base64; `null` când `defect_pixels` este 0. Este întoarsă oricare ar fi verdictul.
 - `inference_ms`: doar calculul modelelor (fără citirea și decodarea imaginii).
 
+Precizări de implementare:
+
+- O cale cu forma respinsă (regulile de cale de mai sus, și o legătură care duce în afara
+  rădăcinii) este `invalid_path`; un fișier care lipsește, este un folder, depășește 8 MiB sau
+  nu este un PNG valid este `invalid_image`. Corpul JSON are cel mult 4 KiB și doar câmpul
+  `path` (altfel `invalid_request`); un corp `image/png` peste 8 MiB este `invalid_image`, iar
+  unul peste limita de corp a serverului este `413`.
+- „8 biți” înseamnă antetul PNG (adâncime 8, tip gri, RGB sau RGBA): un PNG pe 16 biți, cu paletă
+  sau gri cu transparență este `invalid_image`. Dimensiunea se citește din antet înaintea
+  decodării, deci un PNG declarat uriaș nu este decodat niciodată.
+- Un identificator care nu are 32 de cifre hexazecimale mici este tratat ca necunoscut
+  (`404 session_not_found`), fără alt mesaj.
+- Verificarea identificatorului (`404`) se face înaintea citirii imaginii, iar `415` înaintea
+  ambelor.
+- `load_ms` este timpul de la primirea cererii până la modelul încărcat (include importul
+  PyTorch la prima sesiune), `warmup_ms` doar predicția de încălzire. Un prag, o probabilitate
+  și scorurile sunt întoarse cu toate cifrele (nerotunjite), ca `defect_probability >= threshold`
+  să fie exact.
+- Aceeași imagine dă exact același rezultat prin cale și prin corp, și prin `Bundle.predict`
+  cu o singură imagine. Evaluarea pe test de la antrenare prezice cele 8 poze într-un singur lot;
+  față de ea rezultatul diferă cel mult în ultimele cifre ale calculelor în virgulă mobilă pe 32
+  de biți (măsurat: 1e-7), niciodată în verdict sau în harta de defecte.
+
 Erori: `404 session_not_found` (identificator necunoscut: sesiunea a fost închisă sau serverul
 a repornit), `422 invalid_image`, `422 invalid_path`, `422 invalid_request`,
 `415 unsupported_media_type`, `507 out_of_memory`, `500 internal_error`.
@@ -628,12 +655,19 @@ Are în plus câmpul `inference_session_id` (`null` fără sesiune).
 
 ### Partea C#
 
-`IMlClient` primește `OpenInferenceAsync` (limită de timp 180 s), `PredictPathAsync`,
-`PredictImageAsync` (60 s) și `CloseInferenceAsync`; tipurile sunt `MlInferenceSession` și
-`MlPrediction`. `MlErrorKind` primește `SessionNotFound`, `InvalidImage` și `ModelUnavailable`;
-`gpu_busy` rămâne `Busy`, `out_of_memory` și `pytorch_unavailable` se mapează pe felurile
-existente dacă există, altfel pe unele noi. Tot ce vine de la server este verificat înainte de
-a fi folosit (identificator de 32 hex, numere finite, câmpuri obligatorii).
+`IMlClient` primește `OpenInferenceAsync(modelDir, MlModelHashes, ct)` (limită de timp 180 s),
+`PredictPathAsync(sessionId, relativePath, ct)`, `PredictImageAsync(sessionId, ReadOnlyMemory<byte>
+png, ct)` (60 s, corpul nu este copiat) și `CloseInferenceAsync(sessionId, ct)` (15 s); tipurile
+sunt `MlInferenceSession`, `MlPrediction` (cu `MlModelScores`) și `MlModelHashes`. `MlHealth`
+primește `InferenceSessionId`. `MlErrorKind` primește `SessionNotFound`, `InvalidImage`,
+`ModelUnavailable`, `TorchUnavailable` și `OutOfMemory`; `gpu_busy` rămâne `Busy`.
+`OpenInferenceAsync` nu este întreruptibilă după trimitere (ca un job): la anulare, sesiunea
+rezultată este închisă și se aruncă `OperationCanceledException`, ca să nu rămână o sesiune
+necunoscută care ține placa video. Tot ce vine de la server este verificat înainte de
+a fi folosit (identificator de 32 hex, numere finite, câmpuri obligatorii, probabilitate și prag în
+[0, 1], `is_defect` egal cu `probabilitate >= prag`, tip de defect doar la verdict DEFECT cu pixeli
+marcați, `mask_png` base64 valid de PNG de cel mult 1 MiB și prezent exact când `defect_pixels` este
+mai mare ca 0); orice abatere este `MlErrorKind.InvalidResponse`.
 
 ## Endpoint-uri planificate pentru Pasul 8
 

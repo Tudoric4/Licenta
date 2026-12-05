@@ -24,7 +24,7 @@ _ACTIVE_STATES: Final = frozenset({"queued", "running"})
 
 
 class GpuBusyError(Exception):
-    """Another job is queued or running."""
+    """Another job is queued or running, or an inspection session holds the device."""
 
 
 class ShuttingDownError(Exception):
@@ -144,6 +144,7 @@ class JobManager:
         self._jobs: OrderedDict[str, _Job] = OrderedDict()
         self._active: _Job | None = None
         self._pending: _Job | None = None
+        self._exclusive = False
         self._accepting = True
         self._stopping = False
         self._worker: threading.Thread | None = None
@@ -162,7 +163,7 @@ class JobManager:
         with self._lock:
             if not self._accepting:
                 raise ShuttingDownError()
-            if self._active is not None:
+            if self._active is not None or self._exclusive:
                 raise GpuBusyError()
             job = _Job(id=uuid.uuid4().hex, kind=kind, params=params, created_at=_now())
             self._jobs[job.id] = job
@@ -171,6 +172,22 @@ class JobManager:
             self._ensure_worker()
             self._wakeup.notify_all()
             return job.snapshot()
+
+    def reserve_exclusive(self) -> None:
+        """Takes the device for an inspection session. Raises GpuBusyError while a job is queued
+        or running (or the device is already reserved), ShuttingDownError once shutdown began.
+
+        Checked and taken under the same lock as ``submit``, so no job can start in between."""
+        with self._lock:
+            if not self._accepting:
+                raise ShuttingDownError()
+            if self._active is not None or self._exclusive:
+                raise GpuBusyError()
+            self._exclusive = True
+
+    def release_exclusive(self) -> None:
+        with self._lock:
+            self._exclusive = False
 
     def get(self, job_id: str) -> JobResponse:
         with self._lock:

@@ -149,6 +149,11 @@ public sealed class MlHttpChannel : IDisposable
         {
             (HttpStatusCode.Conflict, _) => MlErrorKind.Busy,
             (HttpStatusCode.NotFound, "job_not_found") => MlErrorKind.NotFound,
+            (HttpStatusCode.NotFound, "session_not_found") => MlErrorKind.SessionNotFound,
+            (HttpStatusCode.UnprocessableEntity, "invalid_image") => MlErrorKind.InvalidImage,
+            (HttpStatusCode.UnprocessableEntity, "model_unavailable") => MlErrorKind.ModelUnavailable,
+            (HttpStatusCode.ServiceUnavailable, "pytorch_unavailable") => MlErrorKind.TorchUnavailable,
+            (HttpStatusCode.InsufficientStorage, "out_of_memory") => MlErrorKind.OutOfMemory,
             (HttpStatusCode.ServiceUnavailable, _) => MlErrorKind.Unavailable,
             ( >= HttpStatusCode.InternalServerError, _) => MlErrorKind.ServerError,
             _ => MlErrorKind.Rejected,

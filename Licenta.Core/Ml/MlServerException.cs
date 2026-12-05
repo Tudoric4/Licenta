@@ -35,6 +35,21 @@ public enum MlErrorKind
 
     /// <summary>The application is closing; the server is not started any more.</summary>
     HostStopped,
+
+    /// <summary>The inspection session is not known to the server (closed, replaced, or the server restarted).</summary>
+    SessionNotFound,
+
+    /// <summary>The image was refused: not a valid 512 x 512 working copy.</summary>
+    InvalidImage,
+
+    /// <summary>The model cannot be loaded: a file is missing, differs from its hash or is invalid.</summary>
+    ModelUnavailable,
+
+    /// <summary>PyTorch is not installed (or cannot be loaded) on the server.</summary>
+    TorchUnavailable,
+
+    /// <summary>The graphics card or the computer ran out of memory.</summary>
+    OutOfMemory,
 }
 
 /// <summary>

@@ -140,5 +140,6 @@ def _serve(settings: Settings, sock: socket.socket, ready_fd: int) -> int:
         jobs = app.state.jobs
         if not jobs.shutdown(JOB_STOP_TIMEOUT_SECONDS):
             _LOG.warning("The active job did not stop in time")
+        lifecycle.run_cleanups()
         _LOG.info("Server stopped")
     return EXIT_OK if server.started else EXIT_FAILURE

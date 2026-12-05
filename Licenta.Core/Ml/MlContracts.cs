@@ -54,15 +54,41 @@ public static class MlApi
     public const string ErrorOutputUnavailable = "output_unavailable";
     public const string ErrorInternal = "internal_error";
 
+    /// <summary>Largest working copy the server accepts (PNG, 512 x 512), in bytes.</summary>
+    public const int MaxInferenceImageBytes = 8 * 1024 * 1024;
+
+    /// <summary>Longest relative path of a working copy sent to <c>predict</c>.</summary>
+    public const int MaxInferencePathLength = 1024;
+
+    /// <summary>Largest defect-map PNG (512 x 512, one 8-bit channel) accepted in an answer; the worst case is about 270 KB.</summary>
+    public const int MaxMaskBytes = 1024 * 1024;
+
+    /// <summary>Largest <c>ClassIndex</c> of a defect type.</summary>
+    public const int MaxClassIndex = 255;
+
+    /// <summary>Pixels of a 512 x 512 working copy: the largest <c>defect_pixels</c>.</summary>
+    public const int MaxDefectPixels = 512 * 512;
+
+    /// <summary>Largest <c>inference_ms</c> accepted (the history column has the same limit).</summary>
+    public const int MaxInferenceMs = 600_000;
+
     /// <summary>A job id is 32 lower-case hexadecimal digits; anything else never reaches a URL.</summary>
-    public static bool IsValidJobId(string? id)
+    public static bool IsValidJobId(string? id) => IsHex32(id);
+
+    /// <summary>An inspection session id has the same form as a job id.</summary>
+    public static bool IsValidSessionId(string? id) => IsHex32(id);
+
+    private static bool IsHex32(string? id) => IsLowerHex(id, 32);
+
+    /// <summary>True when <paramref name="value"/> is exactly <paramref name="length"/> lower-case hexadecimal digits.</summary>
+    internal static bool IsLowerHex(string? value, int length)
     {
-        if (id is not { Length: 32 })
+        if (value is null || value.Length != length)
         {
             return false;
         }
 
-        foreach (char c in id)
+        foreach (char c in value)
         {
             if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
             {
@@ -81,7 +107,8 @@ public sealed record MlHealth(
     string ServerVersion,
     double UptimeSeconds,
     bool TorchLoaded,
-    string? ActiveJobId);
+    string? ActiveJobId,
+    string? InferenceSessionId = null);
 
 /// <summary><c>GET /gpu</c>: the first NVIDIA card, read through NVML. Everything but <see cref="Available"/> is null without one.</summary>
 public sealed record MlGpuInfo(
@@ -169,6 +196,62 @@ public sealed record MlEnvironmentReport(
     string? DeviceName,
     bool GpuTestPassed);
 
+/// <summary>The SHA-256 (64 lower-case hex digits) of the four files of a model, as recorded in the database.</summary>
+public sealed record MlModelHashes(string Patchcore, string Segformer, string Unetpp, string Meta)
+{
+    /// <summary>True when every hash is 64 lower-case hexadecimal digits.</summary>
+    public bool IsWellFormed() => MlApi.IsLowerHex(Patchcore, 64) && MlApi.IsLowerHex(Segformer, 64) && MlApi.IsLowerHex(Unetpp, 64) && MlApi.IsLowerHex(Meta, 64);
+}
+
+/// <summary><c>POST /inference/sessions</c> answer: a model loaded on the server, gated by the contract of <c>docs/api.md</c>.</summary>
+/// <param name="SessionId">32 lower-case hex digits.</param>
+/// <param name="Device"><c>cuda</c> or <c>cpu</c>.</param>
+/// <param name="Classes"><c>ClassIndex</c> of the defect types the model knows.</param>
+/// <param name="Threshold">The decision threshold of the model, between 0 and 1.</param>
+public sealed record MlInferenceSession(
+    string SessionId,
+    string Device,
+    IReadOnlyList<int> Classes,
+    double Threshold,
+    int LoadMs,
+    int WarmupMs);
+
+/// <summary>The image score of each of the three models of a prediction.</summary>
+/// <param name="Patchcore">Anomaly score, 0 or more.</param>
+/// <param name="Segformer">Largest defect probability of the network, between 0 and 1.</param>
+/// <param name="Unetpp">Largest defect probability of the network, between 0 and 1.</param>
+public sealed record MlModelScores(double Patchcore, double Segformer, double Unetpp);
+
+/// <summary>
+/// <c>predict</c> answer. Everything in it was checked by the client before it was returned:
+/// probability and threshold in [0, 1], <see cref="IsDefect"/> equal to
+/// <c>probability >= threshold</c>, a defect type only with a DEFECT verdict and defect pixels,
+/// and a defect map that is valid base64 of a PNG, present exactly when there are defect pixels.
+/// </summary>
+/// <param name="DefectType"><c>ClassIndex</c> of the type with the largest area; null for OK or when no pixel is marked.</param>
+/// <param name="DefectPixels">Pixels that are not background in the combined map of the two segmentations.</param>
+/// <param name="MaskPng">One-channel 8-bit 512 x 512 PNG (value = <c>ClassIndex</c>, 0 background) in base64; null when <paramref name="DefectPixels"/> is 0.</param>
+/// <param name="InferenceMs">The server's compute time only.</param>
+public sealed record MlPrediction(
+    bool IsDefect,
+    double DefectProbability,
+    double Threshold,
+    int? DefectType,
+    MlModelScores Scores,
+    int DefectPixels,
+    string? MaskPng,
+    int InferenceMs)
+{
+    /// <summary>The defect map as PNG bytes; null when there is none.</summary>
+    public byte[]? GetMaskBytes() => MaskPng is null ? null : Convert.FromBase64String(MaskPng);
+}
+
+internal sealed record MlInferenceClosed(bool Closed);
+
+internal sealed record MlPredictPathRequest(string Path);
+
+internal sealed record MlOpenSessionRequest(string ModelDir, MlModelHashes Sha256);
+
 internal sealed record MlStartJobRequest(string Kind, JsonElement? Params);
 
 internal sealed record MlShutdownResponse(string Status);
@@ -189,6 +272,12 @@ internal sealed record MlErrorResponse(MlError Error);
 [JsonSerializable(typeof(MlGpuInfo))]
 [JsonSerializable(typeof(MlJob))]
 [JsonSerializable(typeof(MlEnvironmentReport))]
+[JsonSerializable(typeof(MlModelHashes))]
+[JsonSerializable(typeof(MlInferenceSession))]
+[JsonSerializable(typeof(MlPrediction))]
+[JsonSerializable(typeof(MlInferenceClosed))]
+[JsonSerializable(typeof(MlPredictPathRequest))]
+[JsonSerializable(typeof(MlOpenSessionRequest))]
 [JsonSerializable(typeof(MlStartJobRequest))]
 [JsonSerializable(typeof(MlShutdownResponse))]
 [JsonSerializable(typeof(MlErrorResponse))]

@@ -96,6 +96,18 @@ _MEMORY_MARKERS: Final = (
 """Texts of the plain RuntimeErrors PyTorch raises when memory runs out, on the host or on the
 card, without using ``torch.cuda.OutOfMemoryError``."""
 
+def is_out_of_memory(torch: Any, error: BaseException) -> bool:
+    """Whether ``error`` is a lack of memory on the card or the host (also used by inference).
+
+    ``torch`` may be None (not imported yet): then only the plain-text markers and MemoryError
+    are recognised."""
+    if isinstance(error, MemoryError):
+        return True
+    if torch is not None and isinstance(error, torch.cuda.OutOfMemoryError):
+        return True
+    return isinstance(error, RuntimeError) and any(marker in str(error) for marker in _MEMORY_MARKERS)
+
+
 STAGES: Final[tuple[tuple[str, float], ...]] = (
     ("reading_images", 0.04),
     ("loading_models", 0.01),
@@ -746,10 +758,7 @@ class _TrainingJob:
         """The contract code of an exception, or None for an unexpected one."""
         if self.factories is not None and isinstance(error, self.factories.weights_errors):
             return "weights_unavailable"
-        torch = self.torch
-        if torch is not None and isinstance(error, torch.cuda.OutOfMemoryError):
-            return "out_of_memory"
-        if isinstance(error, RuntimeError) and any(marker in str(error) for marker in _MEMORY_MARKERS):
+        if is_out_of_memory(self.torch, error):
             return "out_of_memory"
         return None
 
