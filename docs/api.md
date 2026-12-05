@@ -519,25 +519,130 @@ de la o revizie fixată, cu mărimea și SHA-256 verificate. Numele, adresa, mă
 licența fiecărui fișier sunt constante în `licenta_ml/models/pretrained.py`. Fără ele jobul
 `training` eșuează cu `weights_unavailable`; serverul nu le descarcă niciodată singur.
 
-## Endpoint-uri planificate pentru pașii 7–8
+## Inferența (Pasul 7)
 
-Fixate aici ca formă, pentru ca sistemul de joburi și clientul să nu trebuiască refăcute.
-Câmpurile exacte ale parametrilor și rezultatelor se completează la pasul respectiv, în acest
-fișier, înainte de cod. Pasul 4 (proiecte, import, Brush) nu are nevoie de server: imaginile
-sunt prelucrate de aplicație.
+O **sesiune de inspecție** este un model încărcat în memoria plăcii video (sau pe procesor,
+fără placă), gata de predicții. Există cel mult una. Codul este în `ml/licenta_ml/inference/`;
+încărcarea și predicția sunt cele de la evaluarea pe test a antrenării (`load_bundle` și
+`Bundle.predict` din `training/artifacts.py`), deci o poză primește aici exact rezultatul pe
+care l-ar fi primit acolo.
+
+Reguli:
+
+- O sesiune și un job nu există în același timp: `POST /inference/sessions` cât un job este
+  activ și `POST /jobs` cât există o sesiune dau `409 gpu_busy`. Verificarea și ocuparea se fac
+  sub același lacăt cu pornirea unui job (fără fereastră între ele).
+- Cererile unei sesiuni sunt executate pe rând (un lacăt al sesiunii); închiderea așteaptă
+  predicția în curs.
+- Serverul primește **doar copii de lucru**: PNG, exact 512×512, 8 biți pe canal (RGB, RGBA
+  sau gri; transformat în RGB), cel mult 8 MiB. Sunt decodate efectiv; orice altceva este
+  `422 invalid_image`. Aplicația face copia de lucru (`docs/inspectie.md`).
+- La oprirea serverului sesiunea este închisă și memoria plăcii eliberată.
+- PyTorch este importat abia la prima sesiune, nu la pornirea serverului.
+
+### `POST /inference/sessions`
+
+```json
+{
+  "model_dir": "projects/0f…32 hex/models/7a…32 hex",
+  "sha256": { "patchcore": "…64 hex", "segformer": "…", "unetpp": "…", "meta": "…" }
+}
+```
+
+Verifică SHA-256 al celor patru fișiere, încarcă modelul și îl încălzește cu o predicție pe o
+imagine neagră. O sesiune existentă este închisă întâi (și rămâne închisă dacă încărcarea celei
+noi eșuează). Poate dura zeci de secunde la prima încărcare (importul PyTorch).
+
+Răspuns `201`:
+
+```json
+{
+  "session_id": "32 hex",
+  "device": "cuda",
+  "classes": [1, 2],
+  "threshold": 0.8956,
+  "load_ms": 2140,
+  "warmup_ms": 380
+}
+```
+
+`classes`: `ClassIndex`-urile tipurilor de defecte pe care le cunoaște modelul. Erori:
+`409 gpu_busy`, `422 invalid_request`, `422 model_unavailable` (fișier lipsă, hash diferit,
+conținut invalid, cale respinsă), `503 pytorch_unavailable`, `507 out_of_memory`,
+`503 shutting_down`.
+
+### `POST /inference/sessions/{id}/predict`
+
+Două forme ale cererii:
+
+- `Content-Type: application/json`, `{ "path": "projects/…/inspections/….png" }` — o copie de
+  lucru de sub rădăcina de date (regulile de cale de mai sus);
+- `Content-Type: image/png`, corpul fiind fișierul PNG (cadru de cameră).
+
+Răspuns `200`:
+
+```json
+{
+  "is_defect": true,
+  "defect_probability": 0.9731,
+  "threshold": 0.8956,
+  "defect_type": 2,
+  "scores": { "patchcore": 31.42, "segformer": 0.998, "unetpp": 0.991 },
+  "defect_pixels": 1840,
+  "mask_png": "iVBORw0KGgo…",
+  "inference_ms": 46
+}
+```
+
+- `is_defect` este exact `defect_probability >= threshold`.
+- `defect_type`: `ClassIndex`-ul tipului cu cea mai mare arie prezisă, doar la verdict DEFECT;
+  `null` la OK sau când niciun pixel nu este marcat.
+- `defect_pixels`: numărul de pixeli diferiți de fond din harta comună a celor două segmentări.
+- `mask_png`: harta (PNG cu un canal de 8 biți, 512×512, valoarea = `ClassIndex`, 0 fond), în
+  base64; `null` când `defect_pixels` este 0. Este întoarsă oricare ar fi verdictul.
+- `inference_ms`: doar calculul modelelor (fără citirea și decodarea imaginii).
+
+Erori: `404 session_not_found` (identificator necunoscut: sesiunea a fost închisă sau serverul
+a repornit), `422 invalid_image`, `422 invalid_path`, `422 invalid_request`,
+`415 unsupported_media_type`, `507 out_of_memory`, `500 internal_error`.
+
+### `DELETE /inference/sessions/{id}`
+
+Închide sesiunea și eliberează memoria plăcii. Răspuns `200`: `{ "closed": true }`. O sesiune
+necunoscută: `404 session_not_found`.
+
+### `GET /health`
+
+Are în plus câmpul `inference_session_id` (`null` fără sesiune).
+
+### Coduri de eroare noi
+
+| Stare | `code` | Când |
+|---|---|---|
+| 404 | `session_not_found` | Sesiune de inspecție necunoscută |
+| 415 | `unsupported_media_type` | `predict` cu alt `Content-Type` decât cele două |
+| 422 | `invalid_image` | Imaginea nu este o copie de lucru validă |
+| 422 | `model_unavailable` | Modelul nu poate fi încărcat |
+| 503 | `pytorch_unavailable` | PyTorch nu este instalat |
+| 507 | `out_of_memory` | Memorie insuficientă (placă video sau calculator) |
+
+### Partea C#
+
+`IMlClient` primește `OpenInferenceAsync` (limită de timp 180 s), `PredictPathAsync`,
+`PredictImageAsync` (60 s) și `CloseInferenceAsync`; tipurile sunt `MlInferenceSession` și
+`MlPrediction`. `MlErrorKind` primește `SessionNotFound`, `InvalidImage` și `ModelUnavailable`;
+`gpu_busy` rămâne `Busy`, `out_of_memory` și `pytorch_unavailable` se mapează pe felurile
+existente dacă există, altfel pe unele noi. Tot ce vine de la server este verificat înainte de
+a fi folosit (identificator de 32 hex, numere finite, câmpuri obligatorii).
+
+## Endpoint-uri planificate pentru Pasul 8
 
 | Pas | Cerere | Rol |
 |---|---|---|
-| 7 | `POST /inference/sessions` | Încarcă modelul Champion al unui proiect în VRAM și îl încălzește. `409 gpu_busy` dacă rulează un job. Răspuns: `session_id` |
-| 7 | `POST /inference/sessions/{id}/predict` | O imagine: fie `{ "path": "..." }`, fie corp `image/png` / `image/jpeg` (cameră). Răspuns: verdict, tipul defectului, scoruri, masca (PNG, base64), timpul de calcul |
-| 7 | `DELETE /inference/sessions/{id}` | Eliberează modelul din VRAM |
 | 8 | `POST /jobs`, `kind: "retraining"` | Antrenează un Challenger și îl compară cu Championul pe același set fix de test. Rezultat: metricile ambelor modele și decizia de promovare |
 
-Reguli care se aplică deja acestor endpoint-uri:
+Reguli care se aplică și acolo:
 
-- O sesiune de inspecție și un job nu există în același timp (`409 gpu_busy` în ambele sensuri).
-- Orice imagine primită este verificată: format real (PNG / JPEG / BMP decodate efectiv, nu
-  după extensie), dimensiuni maxime, limita de corp de mai sus.
 - Ponderile se încarcă doar din `safetensors`, din interiorul rădăcinii de date, după
   compararea SHA-256 cu valoarea primită de la aplicație (care o are din baza de date).
 - Setul fix de test este marcat de aplicație în parametrii jobului; serverul refuză un job de

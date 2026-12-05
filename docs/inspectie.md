@@ -1,0 +1,151 @@
+# Inspecția și istoricul (Pasul 7)
+
+Contractul pasului: ce face aplicația, ce păstrează baza de date (migrarea 007), unde stau
+fișierele. Partea de server este în `docs/api.md`, „Inferența (Pasul 7)”.
+
+## Decizii
+
+| Decizie | Motiv |
+|---|---|
+| Inspecția folosește doar modelul **Champion** al proiectului. Baza refuză un rezultat dat de alt model (starea 4) | Un Challenger nepromovat nu decide nimic pe linie |
+| **Aplicația** face copia de lucru 512×512 a fiecărei poze (`ImageProcessor.TryPrepare`, cu zona de interes a proiectului), exact ca la import; serverul primește doar copii de lucru PNG de 512×512 | Modelul trebuie să vadă aceeași geometrie ca la antrenare; o a doua implementare, în Python, a orientării EXIF, a decupării și a completării s-ar putea abate |
+| Pentru o poză din folder, copia de lucru este scrisă întâi pe disc și serverul o citește după cale; pentru un cadru de cameră este trimisă în cerere | Poza din folder se păstrează oricum pentru istoric; cadrele de previzualizare nu se păstrează |
+| **Folder:** fiecare fișier este inspectat și înregistrat în istoric o singură dată pe rulare. **Cameră:** verdictul este calculat continuu pe cel mai nou cadru și doar afișat; în istoric ajunge un cadru numai la apăsarea butonului „Record” (cu rezultatul deja afișat, fără o a doua inferență) | Fără un semnal de la linie, înregistrarea fiecărui cadru ar scrie zeci de rânduri și de fișiere pe secundă pentru aceeași piesă |
+| Se păstrează cele mai noi **10 000** de inspecții pe proiect; cele mai vechi sunt șterse la înregistrarea uneia noi, iar aplicația le șterge fișierele | O copie de lucru are câteva sute de KB; fără limită discul s-ar umple. Pentru păstrare îndelungată există exportul CSV |
+| O sesiune de inspecție pe server și un job (antrenare, evaluare) nu există în același timp, în ambele sensuri (`409 gpu_busy`) | Un singur lucru pe placa video (8 GB) |
+| Sesiunea de pe server există doar cât o inspecție este **în curs** (o rulare pe folder sau camera pornită); la sfârșit este închisă | Altfel o pagină uitată deschisă ar bloca antrenarea |
+| O inspecție în curs contează ca activitate: fereastra **nu** se blochează singură cât rulează | Un ecran blocat ar ascunde verdictele; operatorul nu atinge tastatura cât urmărește linia |
+| Părăsirea paginii Inspection oprește camera; o rulare pe folder continuă | Camera nu are rost fără ecran; un lot lung nu trebuie păzit |
+| Operatorul vede toate proiectele nearhivate și tot istoricul | Sunt datele liniei pe care lucrează; nu poate schimba nimic din ele |
+| Când sesiunea utilizatorului se încheie, inspecția se oprește (ca orice altă pagină) | Un rezultat se înregistrează în numele unui utilizator autentificat |
+
+## Fișiere pe disc
+
+Sub rădăcina de date, lângă celelalte foldere ale proiectului (`docs/dataset.md`):
+
+| Cale | Conținut |
+|---|---|
+| `projects/<cheie proiect>/inspections/<cheie imagine>.png` | Copia de lucru inspectată (PNG, 512×512, RGB) |
+| `projects/<cheie proiect>/inspections/<cheie imagine>.mask.png` | Harta de defecte prezisă: PNG cu un canal, 512×512, valoarea = `ClassIndex` (0 fond). Există doar când harta are cel puțin un pixel de defect (`HasMask = 1`) |
+
+Cheile sunt GUID-uri alese de aplicație, scrise cu 32 de cifre hexazecimale. Ordinea: fișierele
+întâi, apoi rândul; dacă rândul nu poate fi scris (orice stare în afară de 0), aplicația șterge
+fișierele. Baza păstrează chei, niciodată căi.
+
+## Baza de date (migrarea `007_inspections.sql`)
+
+`SchemaInfo.ExpectedVersion` devine 7.
+
+### Tabelul `dbo.Inspections`
+
+| Coloană | Tip | Reguli |
+|---|---|---|
+| `InspectionId` | `bigint IDENTITY` | cheie primară |
+| `ProjectId` | `int` | FK `Projects` |
+| `ImageKey` | `uniqueidentifier` | unic, diferit de GUID-ul gol |
+| `HasMask` | `bit` | `HasMask = 1` exact când `DefectPixels > 0` |
+| `Source` | `tinyint` | 1 = folder, 2 = cameră |
+| `OriginalName` | `nvarchar(260) NULL` | numele fișierului (fără folder), text valid (`internal.ufn_IsValidText`); obligatoriu la folder, `NULL` la cameră |
+| `ModelKey`, `ModelVersion` | `uniqueidentifier`, `int` | **copiate de bază** din Champion-ul proiectului; fără FK (istoricul rămâne după ștergerea modelului) |
+| `IsDefect` | `bit` | `IsDefect = 1` exact când `DefectProbability >= Threshold` |
+| `DefectProbability`, `Threshold` | `float` | între 0 și 1 |
+| `DefectTypeId` | `int NULL` | FK `DefectTypes`, al aceluiași proiect; `NULL` când `IsDefect = 0`; poate fi `NULL` și la DEFECT (segmentarea nu a marcat niciun pixel) |
+| `PatchcoreScore` | `float` | ≥ 0 |
+| `SegformerScore`, `UnetppScore` | `float` | între 0 și 1 |
+| `DefectPixels` | `int` | 0 – 262 144 |
+| `InferenceMs` | `int` | 0 – 600 000 (timpul de calcul raportat de server) |
+| `UserId` | `int` | FK `Users`: utilizatorul sesiunii, pus de bază |
+| `CreatedAt` | `datetime2(3)` | pus de bază (UTC) |
+
+Index pentru listă și pentru curățenie: `(ProjectId, InspectionId DESC)`.
+
+### Proceduri (schema `app`)
+
+Toate cer o sesiune validă a **oricărui** utilizator activ (Admin sau Operator); rolul și
+utilizatorul sunt citite de bază din sesiune. Token-ul este transformat în hash în primele
+instrucțiuni, ca în toate procedurile. Stările 0 și 1 înseamnă peste tot „reușit” și
+„neautorizat”; o stare diferită de 0 nu întoarce rânduri și nu schimbă nimic.
+
+**`usp_Inspection_Projects_List @Token, @IncludeArchived bit`** — proiectele, în ordinea
+numelui: `ProjectId`, `StorageKey`, `Name`, `IsArchived`, zona de interes (`RoiX`, `RoiY`,
+`RoiWidth`, `RoiHeight`), `ChampionVersion` (`NULL` fără Champion), `ChampionCreatedAt`.
+
+**`usp_Inspection_Champion_Get @Token, @ProjectId`** — stări: 2 = proiect inexistent sau
+arhivat, 3 = proiectul nu are Champion. Primul set de rânduri (un rând): `ModelKey`,
+`Version`, cele patru `…Sha256` și `…Size`, `EngineVersion`, `CreatedAt`. Al doilea set: toate
+tipurile de defecte ale proiectului (`DefectTypeId`, `ClassIndex`, `Name`, `IsActive`).
+
+**`usp_Inspections_Add`** — parametri: `@Token`, `@ProjectId`, `@ImageKey`, `@HasMask`,
+`@Source`, `@OriginalName`, `@ModelKey`, `@IsDefect`, `@DefectProbability`, `@Threshold`,
+`@DefectClassIndex tinyint NULL`, `@PatchcoreScore`, `@SegformerScore`, `@UnetppScore`,
+`@DefectPixels`, `@InferenceMs`. Ieșiri: `@InspectionId`, `@CreatedAt`.
+
+| Stare | Când |
+|---|---|
+| 0 | Înregistrat. Setul de rânduri întors: `ImageKey`, `HasMask` ale inspecțiilor șterse de limita de 10 000 (de obicei niciunul) |
+| 2 | Valori invalide (orice regulă din tabel; număr nefinit; `@DefectClassIndex` care nu este un tip al proiectului sau este dat la un verdict OK) |
+| 3 | Proiect inexistent sau arhivat |
+| 4 | `@ModelKey` nu este Champion-ul de acum al proiectului |
+| 5 | `@ImageKey` există deja: nu se scrie nimic (o inspecție se înregistrează o singură dată) |
+
+Verificările, înregistrarea și curățenia sunt într-o singură tranzacție; două apeluri simultane
+cu aceeași cheie dau un 0 și un 5, niciodată două rânduri și niciodată o eroare.
+
+**`usp_Inspections_List`** — parametri: `@Token`, `@ProjectId int NULL`, `@IsDefect bit NULL`,
+`@Source tinyint NULL`, `@FromUtc datetime2(3) NULL` (inclusiv), `@ToUtc datetime2(3) NULL`
+(exclusiv), `@BeforeId bigint NULL`, `@Take int` (1 – 500). Starea 2 = parametri invalizi.
+Rândurile, de la cea mai nouă (`InspectionId` descrescător, doar cele cu `InspectionId <
+@BeforeId` când este dat): toate coloanele tabelului, plus `ProjectName`, `StorageKey`,
+`Username`, `DefectTypeName`, `DefectClassIndex`. Include și proiectele arhivate.
+
+## Aplicația (`Licenta.Core/Inspection`)
+
+- **`IInspectionRepository`** (`Data/`): câte o metodă per procedură; fiecare rând primit este
+  verificat din nou (aceleași reguli ca în tabel), ca în celelalte depozite.
+- **`IInspectionService`**:
+  - lista proiectelor și Champion-ul unui proiect;
+  - `OpenAsync(project)` → `IInspectionSession`: citește Champion-ul din bază, ia un „motiv”
+    de la `IMlServerHost` (serverul nu se oprește cât sesiunea este deschisă) și deschide
+    sesiunea pe server cu folderul și hash-urile modelului. `DisposeAsync` o închide.
+  - `IInspectionSession.InspectFileAsync(path)`: citește fișierul (aceleași limite ca la
+    import), face copia de lucru, o scrie pe disc, cere predicția după cale, scrie masca,
+    înregistrează rândul. Un fișier care nu poate fi folosit întoarce un rezultat „sărit”, cu
+    motivul; nu aruncă și nu oprește lotul.
+  - `IInspectionSession.PreviewAsync(frame)`: copia de lucru a cadrului, predicție cu imaginea
+    în cerere; nimic pe disc, nimic în bază.
+  - `IInspectionSession.RecordAsync(preview)`: scrie copia de lucru și masca previzualizării
+    și înregistrează rândul (sursa 2).
+  - Starea 4 la înregistrare (Champion schimbat între timp): sesiunea citește noul Champion,
+    redeschide sesiunea de pe server, repetă predicția aceleiași copii de lucru și înregistrarea,
+    o singură dată. `session_not_found` de la server (serverul a repornit): sesiunea este
+    redeschisă și predicția repetată, o singură dată.
+  - istoricul (`ListHistoryAsync`, pagini de 200), poza și masca unei inspecții, exportul CSV.
+- **Răspunsul serverului este verificat** înainte de a fi folosit: probabilitate și prag între
+  0 și 1, verdict egal cu `probabilitate >= prag`, tipul de defect printre tipurile
+  proiectului, masca decodată de 512×512 cu valori doar dintre `ClassIndex`-urile proiectului
+  și cu numărul de pixeli nenuli egal cu `defect_pixels`.
+- **Rulare pe folder:** fișierele de pe primul nivel al folderului, cu extensiile acceptate la
+  import, în ordinea numelui, cel mult 5000; progres după fiecare fișier; anularea păstrează ce
+  s-a înregistrat.
+- **Cameră:** un singur cadru în lucru; cât durează predicția, cadrele noi sunt aruncate și
+  este luat doar cel mai nou (`ICameraSession.GetLatestFrame`).
+- **Export CSV** (`InspectionCsv`): UTF-8 cu BOM, separator `,`, RFC 4180, numere și date în
+  format invariant (ISO 8601 UTC), antet în engleză. O celulă de text care începe cu `=`, `+`,
+  `-`, `@`, tab sau CR primește un apostrof în față (formule în Excel). Exportă rândurile
+  filtrului curent, cel mult 100 000, citite pagină cu pagină; fișierul este ales de utilizator
+  printr-un dialog de salvare și este scris întâi sub un nume temporar.
+
+## Paginile
+
+**Inspection** (Admin și Operator): proiectul (doar cele cu Champion pot porni), sursa (folder
+sau cameră), Start / Stop, „Record” (doar la cameră, doar cu un rezultat afișat). Pentru
+rezultatul curent: poza cu harta de defecte desenată peste ea (culorile din `DefectPalette`,
+cu un comutator pentru ascunderea ei), verdictul OK / DEFECT, tipul defectului, probabilitatea
+și pragul, scorurile celor trei modele, timpul de răspuns (calculul pe server și totalul văzut
+de aplicație), versiunea modelului. La folder: progres, numărul de poze OK, cu defect și sărite,
+lista rezultatelor rulării (clic pe un rând îl arată). Mesaje distincte pentru: proiect fără
+Champion, placa video ocupată (o antrenare sau o evaluare rulează), model care nu poate fi
+încărcat, server indisponibil, cameră indisponibilă.
+
+**History** (Admin și Operator): filtre (proiect, verdict, sursă, interval de date), lista cu
+„Load more”, detaliul rândului ales (poza cu harta, toate valorile), „Export CSV”.

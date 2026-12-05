@@ -31,7 +31,7 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 4 | Proiecte, import poze OK, unealta Brush, dataset 512×512 | gata; verificat pe Windows, inclusiv cu camera reală |
 | 5 | Modulul de evaluare a datasetului | gata; verificat pe Windows cu poze sintetice (pragurile rămân de verificat pe poze reale) |
 | 6 | Antrenarea inițială, model Champion v1 | gata; verificat pe Windows cu poze sintetice, inclusiv antrenare completă pe placa video (metricile rămân de văzut pe poze reale) |
-| 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | neînceput |
+| 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | în lucru (branch `pas-7-inspectie`; contractul este scris: `docs/inspectie.md` și `docs/api.md`, „Inferența (Pasul 7)”) |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | neînceput |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
 
