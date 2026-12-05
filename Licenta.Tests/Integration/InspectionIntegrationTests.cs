@@ -921,7 +921,8 @@ public sealed class InspectionIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(8, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
         using (var app = database.CreateApp())
         {
-            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 8), await app.AppState.GetDatabaseStateAsync());
+            // This build expects a newer schema (009 and later).
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 8), await app.AppState.GetDatabaseStateAsync());
         }
 
         // The old data is intact; every project, the archived one too, has the interval 0.

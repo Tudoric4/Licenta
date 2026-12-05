@@ -99,12 +99,16 @@ public sealed class DatasetHardeningIntegrationTests(SharedDatabaseFixture fixtu
         var names = writers.Select(r => (string)r[0]!).ToList();
         output.WriteLine("modules that write Images.Split: " + string.Join(", ", names));
 
-        // Sanity: the dependency information does see the one legitimate writer.
-        Assert.Equal(["app.usp_Images_Add"], names);
+        // Sanity: the dependency information does see the legitimate writers (usp_Feedback_Add of
+        // migration 009 inserts feedback pictures, always in train).
+        Assert.Equal(["app.usp_Feedback_Add", "app.usp_Images_Add"], names.Order(StringComparer.Ordinal));
 
-        // And usp_Images_Add only inserts: it contains no UPDATE of dbo.Images.
-        var definition = await Kit.ScalarAsAdminAsync<string>("SELECT OBJECT_DEFINITION(OBJECT_ID(N'app.usp_Images_Add'));");
-        Assert.DoesNotMatch(@"(?is)UPDATE\s+dbo\.Images\b", definition);
+        // And both only insert: neither contains an UPDATE of dbo.Images.
+        foreach (var writer in names)
+        {
+            var definition = await Kit.ScalarAsAdminAsync<string>("SELECT OBJECT_DEFINITION(OBJECT_ID(@Name));", DatasetTestKit.NVarChar("@Name", writer));
+            Assert.DoesNotMatch(@"(?is)UPDATE\s+dbo\.Images\b", definition);
+        }
 
         // Behaviour: every procedure that touches an image leaves its Split as it was.
         var token = await Kit.AdminTokenAsync();

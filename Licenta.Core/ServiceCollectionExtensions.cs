@@ -53,6 +53,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IEvaluationRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<ITrainingRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IInspectionRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
+        services.TryAddSingleton<IFeedbackRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
         services.TryAddSingleton<IPasswordHasher, BCryptPasswordHasher>();
 
         services.TryAddSingleton<SessionContext>();
