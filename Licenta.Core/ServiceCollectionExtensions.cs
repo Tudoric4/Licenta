@@ -151,6 +151,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ProjectsViewModel>();
         services.TryAddScoped<DatasetViewModel>();
         services.TryAddScoped<TrainingViewModel>();
+        services.TryAddScoped<IRetrainingTrigger>(static sp => sp.GetRequiredService<TrainingViewModel>());
         services.TryAddScoped<InspectionViewModel>();
         services.TryAddScoped<HistoryViewModel>();
         services.TryAddScoped<UsersViewModel>();

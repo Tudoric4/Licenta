@@ -11,6 +11,8 @@ namespace Licenta.Tests.ViewModels;
 public sealed class InspectionViewModelTests : IDisposable
 {
     private readonly FakeInspectionService _service = new();
+    private readonly FakeFeedbackService _feedback = new();
+    private readonly FakeRetrainingTrigger _trigger = new();
     private readonly FakeFilePicker _files = new() { Folder = @"C:\parts" };
     private readonly FakeCameraService _camera = new();
     private readonly FakeMlServerHost _server = new();
@@ -31,7 +33,7 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     private InspectionViewModel Create() =>
-        new(_service, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        new(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
 
     public void Dispose()
     {
@@ -1046,8 +1048,10 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public void Missing_parts_are_rejected()
     {
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, _server, _guard, _awake, null!, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _files, _camera, null!, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, null!, _trigger, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, null!, _files, _camera, _server, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, null!, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, null!, _guard, _awake, _activity, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
     }
 }

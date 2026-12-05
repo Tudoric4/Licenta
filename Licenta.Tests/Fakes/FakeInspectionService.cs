@@ -179,6 +179,8 @@ internal sealed class FakeInspectionSession : IInspectionSession
 
     public int ModelVersion { get; set; } = 1;
 
+    public IReadOnlyList<InspectionDefectType> DefectTypes { get; set; } = [new(1, "Scratch", true), new(2, "Dent", false), new(3, "Stain", true)];
+
     public int Disposed { get; private set; }
 
     public List<string> InspectedFiles { get; } = [];

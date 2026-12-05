@@ -58,6 +58,9 @@ public abstract partial class DatasetPageViewModel : PageViewModel
 
     protected bool IsIdle() => !IsBusy;
 
+    /// <summary>See <see cref="ISessionGuard.IsLocked"/>.</summary>
+    protected bool IsWindowLocked => _guard.IsLocked;
+
     /// <summary>See <see cref="ISessionGuard.KeepSessionAlive"/>.</summary>
     protected IDisposable KeepSessionAlive() => _guard.KeepSessionAlive();
 

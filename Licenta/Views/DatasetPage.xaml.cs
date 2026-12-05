@@ -16,7 +16,13 @@ public sealed class ClassIndexToBrushConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        var brush = new SolidColorBrush(DefectPalette.ColorFor(value is byte index ? index : 1));
+        var index = value switch
+        {
+            byte b => b,
+            int i when i is > 0 and <= byte.MaxValue => (byte)i,
+            _ => (byte)1,
+        };
+        var brush = new SolidColorBrush(DefectPalette.ColorFor(index));
         brush.Freeze();
         return brush;
     }

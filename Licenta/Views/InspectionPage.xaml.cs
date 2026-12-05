@@ -27,6 +27,8 @@ public partial class InspectionPage : Page
     // Raised every time the page is shown; expected failures are handled by the view-model.
     private async void OnLoaded(object sender, RoutedEventArgs e) => await _viewModel.OnNavigatedToAsync();
 
+    private void OnFeedbackFitViewClick(object sender, RoutedEventArgs e) => FeedbackCanvas.ResetView();
+
     private async void OnUnloaded(object sender, RoutedEventArgs e) => await _viewModel.OnNavigatedFromAsync();
 
     private async void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)

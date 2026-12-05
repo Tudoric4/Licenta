@@ -1,11 +1,14 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
+using Licenta.Core.Inspection;
 using Licenta.Core.Logging;
 using Licenta.Core.Ml;
+using Licenta.Core.Retraining;
 using Licenta.Core.Storage;
 using Licenta.Core.Training;
 using Licenta.Core.Ui;
@@ -185,14 +188,19 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     private bool _settingSelection;
     private bool _settingModel;
 
+    /// <param name="dataset">The Dataset page of the same window: an evaluation it runs keeps an automatic re-training from starting.</param>
     public TrainingViewModel(
         IProjectService projects,
         IDatasetEvaluationService evaluation,
         ITrainingService training,
+        IRetrainingService retraining,
         IDialogService dialogs,
         IMlServerHost server,
         ISessionGuard guard,
         ISystemAwake awake,
+        ISessionContext session,
+        InspectionActivity inspection,
+        DatasetViewModel dataset,
         ProjectSelection selection,
         TimeProvider time,
         ILocalizer localizer,
@@ -203,6 +211,10 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         _projects = projects ?? throw new ArgumentNullException(nameof(projects));
         _evaluation = evaluation ?? throw new ArgumentNullException(nameof(evaluation));
         _training = training ?? throw new ArgumentNullException(nameof(training));
+        _retraining = retraining ?? throw new ArgumentNullException(nameof(retraining));
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        _inspection = inspection ?? throw new ArgumentNullException(nameof(inspection));
+        _dataset = dataset ?? throw new ArgumentNullException(nameof(dataset));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _server = server ?? throw new ArgumentNullException(nameof(server));
         _awake = awake ?? throw new ArgumentNullException(nameof(awake));
@@ -233,7 +245,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     public ObservableCollection<string> ValidationLines { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasProject), nameof(ReadinessText))]
+    [NotifyPropertyChangedFor(nameof(HasProject), nameof(ReadinessText), nameof(ShowRetraining))]
     public partial ProjectInfo? SelectedProject { get; set; }
 
     public bool HasProject => SelectedProject is not null;
@@ -264,9 +276,16 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     public partial double TrainingProgressValue { get; private set; }
 
     /// <summary>True in the stages without measurable progress (reading the database, the server starting, recording).</summary>
-    public bool IsTrainingIndeterminate => _stage is TrainingStage.Preparing or TrainingStage.StartingServer or TrainingStage.Saving;
+    public bool IsTrainingIndeterminate => _retrainingStage is { } stage && stage != RetrainingStage.Training
+        ? _retrainingFraction is null
+        : _stage is TrainingStage.Preparing or TrainingStage.StartingServer or TrainingStage.Saving;
 
-    public string TrainingStageText => IsTraining ? Localizer[TrainingTexts.Stage(_stage)] : string.Empty;
+    /// <summary>The stage of the training, or of the re-training, that runs in this window.</summary>
+    public string TrainingStageText => !IsTraining
+        ? string.Empty
+        : _retrainingStage is { } stage
+            ? RetrainingStageText(stage)
+            : Localizer[TrainingTexts.Stage(_stage)];
 
     /// <summary>Time since the training started; computed when read, refreshed every second by a timer.</summary>
     public string ElapsedText => IsTraining
@@ -528,6 +547,8 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         RefreshCommand.NotifyCanExecuteChanged();
         StartTrainingCommand.NotifyCanExecuteChanged();
         MakeChampionCommand.NotifyCanExecuteChanged();
+        RetrainNowCommand.NotifyCanExecuteChanged();
+        SaveRetrainThresholdCommand.NotifyCanExecuteChanged();
     }
 
     protected override void OnUiLanguageChanged()
@@ -535,6 +556,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         RebuildModelItems();
         RebuildRunItems();
         RebuildDetailTexts();
+        RebuildRetrainingItems();
         OnPropertyChanged(nameof(ReadinessText));
         OnPropertyChanged(nameof(TrainingStageText));
         OnPropertyChanged(nameof(ElapsedText));
@@ -720,6 +742,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
 
         Runs.Clear();
         ShowDetail(null);
+        ClearRetrainingData();
         OnPropertyChanged(nameof(Readiness));
         OnPropertyChanged(nameof(ReadinessText));
         OnPropertyChanged(nameof(HasModels));
@@ -796,6 +819,8 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         {
             ShowDetail(null);
         }
+
+        await LoadRetrainingDataAsync(project, token);
     }
 
     private IReadOnlyList<TrainingRunSummary> _runs = [];
@@ -846,6 +871,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         }
 
         OnPropertyChanged(nameof(HasModels));
+        OnChampionKnown();
     }
 
     private async Task LoadDetailAsync(long modelId, int version, CancellationToken token)

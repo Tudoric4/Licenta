@@ -431,6 +431,7 @@ internal sealed class InspectionService : IInspectionService
         private ChampionModelRecord _model = null!;
         private HashSet<int> _classIndexes = [];
         private Dictionary<int, string> _typeNames = [];
+        private IReadOnlyList<InspectionDefectType> _defectTypes = [];
         private SearchValues<byte> _allowedMapValues = SearchValues.Create([(byte)0]);
         private int _modelVersion;
         private int _disposed;
@@ -447,6 +448,9 @@ internal sealed class InspectionService : IInspectionService
         public InspectionProject Project { get; }
 
         public int ModelVersion => Volatile.Read(ref _modelVersion);
+
+        // Replaced as a whole when another Champion is loaded; read from the UI thread.
+        public IReadOnlyList<InspectionDefectType> DefectTypes => Volatile.Read(ref _defectTypes);
 
         /// <summary>Reads the Champion and loads it on the server (closing the model loaded before). Not Done: nothing is loaded.</summary>
         public async Task<InspectionStatus> LoadAsync(CancellationToken cancellationToken)
@@ -515,6 +519,10 @@ internal sealed class InspectionService : IInspectionService
             _model = model;
             _classIndexes = indexes;
             _typeNames = names;
+            Volatile.Write(ref _defectTypes, champion.DefectTypes
+                .OrderBy(t => t.ClassIndex)
+                .Select(t => new InspectionDefectType(t.ClassIndex, t.Name, t.IsActive))
+                .ToArray());
             _allowedMapValues = SearchValues.Create(allowed);
             Volatile.Write(ref _modelVersion, model.Version);
             _serverSessionId = opened.SessionId;

@@ -1,6 +1,8 @@
+using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
+using Licenta.Core.Inspection;
 using Licenta.Core.Ml;
 using Licenta.Core.Training;
 using Licenta.Core.Ui;
@@ -26,20 +28,28 @@ public sealed class TrainingViewModelTests : IDisposable
     private readonly ManualTimeProvider _time = new();
     private readonly ViewScope _scope = new();
     private readonly ListLoggerProvider _logs = new();
+    private readonly FakeRetrainingService _retraining = new();
+    private readonly FakeSessionContext _session = new(new AuthenticatedUser(1, "Admin.User", Role.Admin));
+    private readonly InspectionActivity _inspection = new();
+    private readonly DatasetViewModel _dataset;
     private readonly TrainingViewModel _vm;
 
     public TrainingViewModelTests()
     {
+        _dataset = new DatasetViewModel(
+            new FakeProjectService(), new FakeDatasetService(), new FakeDatasetEvaluationService(), new FakeCameraService(),
+            new FakeFilePicker(), new FakeDialogService(), _guard, new ProjectSelection(), _localizer, _scope, _logs.CreateLogger<DatasetViewModel>());
         _vm = Create();
     }
 
     /// <summary>A page over the fakes of the test; it keeps the synchronization context it is created under.</summary>
     private TrainingViewModel Create() =>
-        new(_projects, _evaluation, _training, _dialogs, _server, _guard, _awake, _selection, _time, _localizer, _scope, _logs.CreateLogger<TrainingViewModel>());
+        new(_projects, _evaluation, _training, _retraining, _dialogs, _server, _guard, _awake, _session, _inspection, _dataset, _selection, _time, _localizer, _scope, _logs.CreateLogger<TrainingViewModel>());
 
     public void Dispose()
     {
         _vm.Dispose();
+        _dataset.Dispose();
         _scope.Dispose();
         _logs.Dispose();
     }

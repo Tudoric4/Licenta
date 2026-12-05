@@ -283,6 +283,12 @@ public interface IInspectionSession : IAsyncDisposable
     int ModelVersion { get; }
 
     /// <summary>
+    /// The defect types of the project as they were read with the Champion in use now, by class
+    /// index; empty until the Champion is loaded. A feedback mask may only use the active ones.
+    /// </summary>
+    IReadOnlyList<InspectionDefectType> DefectTypes { get; }
+
+    /// <summary>
     /// Inspects one image file and records the result: a copy of 512×512, the prediction, the map,
     /// then the row. A file that cannot be used is a result with <see cref="InspectionResult.Skipped"/>;
     /// this method does not throw for it.
