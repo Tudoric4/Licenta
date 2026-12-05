@@ -22,9 +22,10 @@ este oprită de nicio limită de timp (dacă sesiunea se încheie, fereastra se 
 antrenarea continuă), iar un proiect nu poate fi antrenat din două ferestre deodată.
 Protocolul unui pas este în skill-ul `pas`, specificația în `docs/plan.md`.
 
-**Baza reală `LicentaDb` este la schema 6, iar aplicația cere acum schema 8.** Înainte de a
-porni aplicația, utilizatorul rulează `.\db\setup.ps1` (fără `-Reset`: aplică doar migrările
-007 și 008, nu șterge nimic); sesiunea nu a atins `LicentaDb` la Pasul 7 (doar a citit versiunea).
+**Baza reală `LicentaDb` este la schema 8, cea cerută de aplicație.** Sesiunea a adus-o de la
+6 la 8 pe 2026-12-05, la cererea utilizatorului (vezi „Baza reală”). **De acum sesiunea o aduce
+la zi după fiecare pas care adaugă o migrare, fără a mai întreba** (regula este în `CLAUDE.md`
+și în skill-ul `pas`); `-Reset` și orice altă schimbare a datelor cer în continuare confirmare.
 Schema 6 a fost adusă pe 2026-12-05, la cererea utilizatorului, cu `.\db\setup.ps1` (migrările
 004, 005 și 006, fără ștergere), după o copie de siguranță (vezi „Baza reală”). Aplicația nu a fost pornită pe `LicentaDb` de
 sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
@@ -1488,6 +1489,18 @@ tabelele noi goale. Copia de siguranță făcută înainte (schema 3, `COPY_ONLY
 `C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema3_20261205.bak`;
 se poate șterge după ce aplicația a fost folosită o dată pe baza nouă. Cererea a acoperit doar
 aceste migrări, nu și următoarele.
+
+Tot pe 2026-12-05, utilizatorul a cerut: „Adu tu baza de date la zi și fă asta după fiecare
+pas”. Sesiunea a adus-o de la schema 6 la 8 cu `.\db\setup.ps1` (migrările 007 și 008, fără
+`-Reset`). Înainte: un cont, niciun proiect, 41 de proceduri în schema `app`; după: același
+cont, niciun proiect, 46 de proceduri, coloana `Projects.AutoRecordSeconds`, tabelul
+`Inspections` gol. Copia de siguranță de dinainte (schema 6, `COPY_ONLY`, verificată cu
+`RESTORE VERIFYONLY`):
+`C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema6_20261205.bak`
+(folderul nu poate fi citit din sesiune; fișierul se vede prin SQL Server). **Regula de acum
+înainte:** după fiecare pas care adaugă o migrare, sesiunea face copia de siguranță și rulează
+`.\db\setup.ps1` fără `-Reset`, fără a mai întreba. Aplicația nu a fost pornită de sesiune pe
+`LicentaDb`.
 
 ## Ce s-a făcut la Pasul 1
 

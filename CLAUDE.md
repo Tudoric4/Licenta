@@ -23,7 +23,16 @@ un ansamblu de modele și inspectează produse, cu re-antrenare automată din fe
 - Un branch per pas: `pas-N-nume-scurt`.
 - La finalul fiecărui pas, în această ordine: build, teste, review independent al codului
   nou, actualizare `memory.md` și skill `harta-proiect`, commit, aducerea branch-ului în
-  `master` (fast-forward sau merge obișnuit), push pentru ambele, raport către utilizator.
+  `master` (fast-forward sau merge obișnuit), push pentru ambele, aducerea bazei reale la zi
+  (mai jos), raport către utilizator.
+- **Baza reală `LicentaDb` se aduce la zi de către sesiune după fiecare pas care adaugă o
+  migrare**, fără a mai întreba (cerut de utilizator pe 2026-12-05): într-o sesiune pe
+  calculatorul utilizatorului, după ce pasul este verificat și împins, se face o copie de
+  siguranță `COPY_ONLY` și se rulează `.\db\setup.ps1` **fără `-Reset`**, apoi se verifică
+  versiunea schemei și că datele sunt neschimbate. Acordul acoperă doar aplicarea migrărilor:
+  `-Reset`, ștergerea sau modificarea datelor din `LicentaDb` cer în continuare o confirmare
+  nouă, iar probele din aplicație rămân pe o bază de probă. În mediul cloud nu se poate; se
+  notează în `memory.md` că utilizatorul are de rulat comanda.
 - **Commit și push se fac fără a mai întreba.** Utilizatorul a cerut explicit ca rezultatul
   fiecărei etape să apară direct în repo, fără ca el să facă merge. Fără pull request dacă nu
   e cerut. Nu se forțează niciodată un push și nu se rescrie istoria lui `master`.

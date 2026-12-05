@@ -66,7 +66,15 @@ ce a fost doar compilat.
    obișnuit. Apoi push pentru `master`. Utilizatorul a cerut ca rezultatul să apară direct în
    repo, fără să facă el merge. Niciodată push forțat; la conflicte reale te oprești și îi
    spui.
-5. Raport în română: ce s-a făcut, ce e verificat și ce nu, ce are de rulat pe Windows,
+5. Dacă pasul a adăugat o migrare și sesiunea rulează pe calculatorul utilizatorului: adu
+   `LicentaDb` la zi (cerut de utilizator pe 2026-12-05, fără a mai întreba). Citești versiunea
+   și numărul de rânduri din tabelele principale, faci o copie de siguranță `COPY_ONLY` în
+   folderul implicit de backup al instanței (`LicentaDb_schemaN_AAAALLZZ.bak`, verificată cu
+   `RESTORE VERIFYONLY`), rulezi `.\db\setup.ps1` **fără `-Reset`**, apoi verifici versiunea
+   nouă și că numărul de rânduri este același. Notezi în `memory.md`, la „Baza reală”. Niciodată
+   `-Reset` și nicio altă schimbare în `LicentaDb` fără o confirmare nouă. În mediul cloud
+   treci în raport că utilizatorul are de rulat `.\db\setup.ps1`.
+6. Raport în română: ce s-a făcut, ce e verificat și ce nu, ce are de rulat pe Windows,
    întrebări. Fără să începi pasul următor.
 
 ## Dacă pasul nu poate fi terminat
