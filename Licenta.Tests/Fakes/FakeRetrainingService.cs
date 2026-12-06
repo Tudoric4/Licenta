@@ -101,9 +101,13 @@ internal sealed class FakeRetrainingTrigger : IRetrainingTrigger
 
     public Exception? Exception { get; set; }
 
+    /// <summary>Called at every check, before it answers.</summary>
+    public Action? OnCheck { get; set; }
+
     public Task CheckAsync(CancellationToken cancellationToken = default)
     {
         Calls++;
+        OnCheck?.Invoke();
         return Exception is { } ex ? Task.FromException(ex) : Task.CompletedTask;
     }
 }

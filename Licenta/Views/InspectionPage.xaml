@@ -291,7 +291,9 @@
                                FontWeight="SemiBold" Margin="0,6,0,0" />
                 </StackPanel>
             </Border>
+            <!-- Not while the quick Brush is open: the page would show one result and mark another. -->
             <ListBox x:Name="ResultsList" Grid.Row="3" ItemsSource="{Binding Results}" SelectedItem="{Binding SelectedResult, Mode=TwoWay}"
+                     IsEnabled="{Binding IsBrushOpen, Converter={StaticResource InverseBoolean}}"
                      ItemContainerStyle="{StaticResource NamedResultItem}"
                      AutomationProperties.Name="{loc:Loc Inspection_Results}">
                 <ListBox.ItemTemplate>

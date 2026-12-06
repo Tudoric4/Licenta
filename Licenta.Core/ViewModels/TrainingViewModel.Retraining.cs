@@ -561,15 +561,53 @@ public sealed partial class TrainingViewModel : IRetrainingTrigger
 
     private void SetRetrainingStage(RetrainingStage stage, double? fraction)
     {
-        var changed = _retrainingStage != stage;
+        var previous = _retrainingStage;
+        var changed = previous != stage;
         _retrainingStage = stage;
         _retrainingFraction = fraction;
         if (changed)
         {
             OnPropertyChanged(nameof(TrainingStageText));
+
+            // The re-training has just been recorded: it has used the waiting pictures and is in
+            // the list. The card of its project shows that while it runs; the rest of the page is
+            // read again when it ends, as for a training.
+            if (previous == RetrainingStage.Preparing && _retrainingProjectId is { } projectId && projectId == SelectedProject?.ProjectId)
+            {
+                RetrainingCardRefresh = RefreshRetrainingCardAsync(projectId);
+            }
         }
 
         OnPropertyChanged(nameof(IsTrainingIndeterminate));
+    }
+
+    /// <summary>The last refresh of the card asked for by a running re-training; for tests.</summary>
+    internal Task RetrainingCardRefresh { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Reads the queue and the list of the card again, without touching the threshold being edited. Never throws.</summary>
+    private async Task RefreshRetrainingCardAsync(int projectId)
+    {
+        try
+        {
+            var queue = await _retraining.ListQueueAsync(ScopeToken);
+            var history = await _retraining.ListAsync(projectId, ScopeToken);
+            if (SelectedProject?.ProjectId != projectId || queue.Status != DatasetStatus.Done || history.Status != DatasetStatus.Done)
+            {
+                return;
+            }
+
+            _queue = queue.Projects.FirstOrDefault(p => p.ProjectId == projectId);
+            _retrainings = history.Items;
+            RebuildRetrainingItems();
+        }
+        catch (DataAccessException ex)
+        {
+            Logger.UiDatabaseError(nameof(RefreshRetrainingCardAsync), ex);
+        }
+        catch (OperationCanceledException)
+        {
+            // The window was closed.
+        }
     }
 
     /// <summary>Reports on the calling thread, which is the UI thread: the service resumes on the caller's context.</summary>

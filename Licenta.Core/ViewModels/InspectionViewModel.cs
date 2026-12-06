@@ -518,7 +518,9 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             IsRunning = false;
             ended.SetResult();
 
-            // The graphics card is free again: a re-training that is due may start now.
+            // The graphics card is free again: a re-training that is due may start now. The mark
+            // of this run ends first, or the check would find an inspection still going.
+            inspecting.Dispose();
             StartRetrainingCheck();
         }
     }

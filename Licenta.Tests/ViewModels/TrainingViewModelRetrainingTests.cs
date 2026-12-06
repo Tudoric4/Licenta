@@ -339,6 +339,7 @@ public sealed class TrainingViewModelRetrainingTests : IDisposable
     {
         await OpenAsync();
         _retraining.ProgressScript.Add(new RetrainingProgress(RetrainingStage.EvaluatingDataset, 0.5));
+        var queueCallsBefore = _retraining.QueueCalls;
         var running = await RetrainHeldAsync();
 
         Assert.True(_vm.IsRetraining);
@@ -350,6 +351,10 @@ public sealed class TrainingViewModelRetrainingTests : IDisposable
         Assert.Equal(0.5, _vm.TrainingProgressValue);
         Assert.True(_vm.CancelTrainingCommand.CanExecute(null));
         Assert.False(_vm.CanSelectProject);
+
+        // Once recorded, the card of the project was read again: the queue and the list are current while it runs.
+        await Within(_vm.RetrainingCardRefresh);
+        Assert.Equal(queueCallsBefore + 1, _retraining.QueueCalls);
 
         _retraining.RunGate!.SetResult();
         await Within(running);

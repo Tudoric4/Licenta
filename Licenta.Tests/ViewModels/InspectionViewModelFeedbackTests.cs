@@ -22,6 +22,7 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     private readonly FakeSessionGuard _guard = new();
     private readonly FakeSystemAwake _awake = new();
     private readonly FakeUserActivity _activity = new();
+    private readonly InspectionActivity _inspecting = new();
     private readonly ManualTimeProvider _time = new();
     private readonly FakeLocalizer _localizer = new();
     private readonly ViewScope _scope = new();
@@ -31,7 +32,7 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     public InspectionViewModelFeedbackTests()
     {
         _service.Projects.Add(new InspectionProject(1, Guid.NewGuid(), "Line A", null, 3, DateTime.UtcNow));
-        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
     }
 
     public void Dispose()
@@ -459,9 +460,14 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     [Fact]
     public async Task Stopping_an_inspection_asks_whether_a_re_training_is_due()
     {
+        // The check finds the graphics card free: the mark of the run has ended before it.
+        var inspectingAtCheck = new List<bool>();
+        _trigger.OnCheck = () => inspectingAtCheck.Add(_inspecting.IsInspecting);
+
         await InspectAsync(Recorded());
 
         Assert.Equal(1, _trigger.Calls);
+        Assert.Equal([false], inspectingAtCheck);
     }
 
     [Fact]
