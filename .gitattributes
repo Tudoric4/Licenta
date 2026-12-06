@@ -61,3 +61,7 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+# Windows batch files need CRLF line endings: with LF, labels and goto can fail in cmd.exe.
+*.bat text eol=crlf
+*.cmd text eol=crlf

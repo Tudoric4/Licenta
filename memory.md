@@ -1,7 +1,8 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-06, după Pasul 8 (feedback-ul operatorului și re-antrenarea automată).
+Ultima actualizare: 2026-12-06, după Pasul 8 (feedback-ul operatorului și re-antrenarea automată),
+plus `start.bat` și aducerea bazei reale la schema 9 (aceeași zi).
 
 ## Unde suntem
 
@@ -29,8 +30,13 @@ este oprită de nicio limită de timp (dacă sesiunea se încheie, fereastra se 
 antrenarea continuă), iar un proiect nu poate fi antrenat din două ferestre deodată.
 Protocolul unui pas este în skill-ul `pas`, specificația în `docs/plan.md`.
 
-**Baza reală `LicentaDb` este la schema 8, cea cerută de aplicație.** Sesiunea a adus-o de la
-6 la 8 pe 2026-12-05, la cererea utilizatorului (vezi „Baza reală”). **De acum sesiunea o aduce
+**Aplicația se pornește cu `start.bat`** din rădăcina repo-ului (dublu clic): construiește
+aplicația ca Release și o pornește pe baza din `appsettings.json`, adică `LicentaDb` (vezi
+„`start.bat`”, mai jos).
+
+**Baza reală `LicentaDb` este la schema 9, cea cerută de aplicație.** Sesiunea a adus-o de la
+8 la 9 pe 2026-12-06 (migrarea 009 a Pasului 8 nu fusese aplicată la închiderea pasului; vezi
+„Baza reală”), iar de la 6 la 8 pe 2026-12-05, la cererea utilizatorului. **De acum sesiunea o aduce
 la zi după fiecare pas care adaugă o migrare, fără a mai întreba** (regula este în `CLAUDE.md`
 și în skill-ul `pas`); `-Reset` și orice altă schimbare a datelor cer în continuare confirmare.
 Schema 6 a fost adusă pe 2026-12-05, la cererea utilizatorului, cu `.\db\setup.ps1` (migrările
@@ -50,6 +56,27 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## `start.bat` (2026-12-06, după Pasul 8)
+
+Cerut de utilizator: un fișier `start` în folder, cu care pornește aplicația.
+
+- `start.bat`, în rădăcina repo-ului: rulează `dotnet build Licenta\Licenta.csproj -c Release`
+  (câteva secunde când nu s-a schimbat nimic) și pornește
+  `Licenta\bin\Release\net10.0-windows\Licenta.exe`. Release, ca să nu împartă folderul cu
+  build-ul Debug în care probele sesiunii pun un `appsettings.Local.json` spre o bază de probă.
+  Dacă aplicația rulează deja, nu mai construiește (fișierele sunt ținute) și pornește direct
+  executabilul, care afișează singur mesajul „rulează deja”. Fără SDK pornește un build mai
+  vechi, dacă există; un build eșuat nu pornește nimic și lasă fereastra deschisă cu mesajul.
+- Nu atinge baza de date: migrările rămân la `db\setup.ps1` (rulat de sesiune după fiecare pas).
+- `.gitattributes`: `*.bat` și `*.cmd` au mereu sfârșit de linie CRLF.
+- **Verificat pe Windows, pe o bază de probă** (`LicentaVerifyStart`, schema 9, ștearsă la
+  sfârșit): primul build Release are 0 erori și 0 avertismente; `start.bat` a deschis fereastra
+  „Create the first administrator”; pornit a doua oară, a afișat „The application is already
+  running on this computer…”. Sesiunea nu a pornit aplicația pe `LicentaDb`.
+- De știut: în shell-ul sesiunii `cmd /c start.bat` nu găsește fișierul
+  (`NoDefaultCurrentDirectoryInExePath` este setat); se rulează cu `.\start.bat`. La dublu clic
+  nu contează.
 
 ## Ce s-a făcut la Pasul 8
 
@@ -398,7 +425,7 @@ Toate constatările reale au fost reparate (commit `8b5b74b`):
 
 ### Rămas de verificat sau de știut
 
-- **De văzut de utilizator, pe `LicentaDb`** (acum la schema 8): o inspecție pe poze
+- **De văzut de utilizator, pe `LicentaDb`** (acum la schema 9): o inspecție pe poze
   reale, cu un model antrenat pe ele; camera folosită pe linie (nu cea a laptopului); o rulare
   live de ore (aici s-au măsurat 20 de minute).
 - Două ferestre ale aplicației și antrenarea pornită cât rulează o inspecție: rezolvate la
@@ -1751,6 +1778,14 @@ cont, niciun proiect, 46 de proceduri, coloana `Projects.AutoRecordSeconds`, tab
 înainte:** după fiecare pas care adaugă o migrare, sesiunea face copia de siguranță și rulează
 `.\db\setup.ps1` fără `-Reset`, fără a mai întreba. Aplicația nu a fost pornită de sesiune pe
 `LicentaDb`.
+
+Pe 2026-12-06 sesiunea a găsit `LicentaDb` tot la schema 8, deși Pasul 8 (migrarea 009) era
+închis și împins: pasul de aducere la zi fusese sărit, iar aplicația ar fi pornit cu mesajul
+„schema bazei nu se potrivește”. Adusă la schema 9 cu `.\db\setup.ps1` (fără `-Reset`).
+Înainte: un cont, niciun proiect, nicio inspecție, 46 de proceduri, 16 tabele; după: același
+cont, niciun proiect, nicio inspecție, 53 de proceduri, 18 tabele. Copia de siguranță de
+dinainte (schema 8, `COPY_ONLY`, `CHECKSUM`, verificată cu `RESTORE VERIFYONLY`):
+`C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema8_20261206.bak`.
 
 ## Ce s-a făcut la Pasul 1
 

@@ -29,7 +29,7 @@ in [docs/plan.md](docs/plan.md) (both in Romanian).
 
 ## Status
 
-Work in progress: **steps 0–5 of 9 are done** and verified on Windows.
+Work in progress: **steps 0–8 of 9 are done** and verified on Windows.
 
 | Step | Contents | State |
 |---|---|---|
@@ -39,13 +39,13 @@ Work in progress: **steps 0–5 of 9 are done** and verified on Windows.
 | 3 | Local Python ML server: started on demand, stopped when idle, GPU check, job system with progress and cancellation | done |
 | 4 | Projects, defect types, image import (files, folder, camera), 512×512 working copies, fixed test split, brush tool | done, including a real webcam |
 | 5 | Dataset evaluation before training: quantity, quality, diversity and a learning-curve estimate; score, red / yellow / green verdict, concrete recommendations, history | done (on synthetic images; thresholds still to be checked on real photos) |
-| 6 | Initial training, Champion v1 | not started |
-| 7 | Inspection from a folder or a live camera, verdict + overlay, history | not started |
-| 8 | Operator feedback, Challenger vs. Champion, promotion | not started |
+| 6 | Initial training, Champion v1 | done (on synthetic images, including a full training on the GPU) |
+| 7 | Inspection from a folder or a live camera, verdict + overlay, history | done (on synthetic images and a laptop camera) |
+| 8 | Operator feedback, Challenger vs. Champion, promotion | done (on synthetic images, including two full re-trainings on the GPU) |
 | 9 | End-to-end tests, installation guide, thesis documentation | not started |
 
-The Training, Inspection and History pages are still empty. Detailed progress, what was
-verified and what remains to know are in [memory.md](memory.md) (in Romanian).
+Detailed progress, what was verified and what remains to know are in [memory.md](memory.md)
+(in Romanian).
 
 ## Technology
 
@@ -81,7 +81,7 @@ verified and what remains to know are in [memory.md](memory.md) (in Romanian).
 | `Licenta/` | WPF application (views, resources en/ro, camera, start-up) |
 | `Licenta.Core/` | Services, view-models, data access, ML client, image processing; no WPF dependency |
 | `Licenta.Tests/` | Unit and integration tests (about 2,000) |
-| `db/` | SQL Server migrations (`001`–`003`), the setup script and admin tools |
+| `db/` | SQL Server migrations (`001`–`009`), the setup script and admin tools |
 | `ml/` | Python ML server (`licenta_ml`), its tests and pinned dependencies |
 | `tools/` | Test SQL Server (LocalDB or Docker) and Mermaid diagram check |
 | `docs/` | Plan, flow diagram and design documents (auth, API, dataset) |
@@ -103,7 +103,14 @@ Install the ML environment in `ml\.venv` (`-SkipTorch` for a quick install witho
 .\ml\setup.ps1
 ```
 
-Build and start the application:
+Start the application: double-click `start.bat` in the repository folder. It builds the
+application (Release) and starts it; from a terminal:
+
+```powershell
+.\start.bat
+```
+
+For development, build the whole solution and run the Debug build:
 
 ```powershell
 dotnet build Licenta.slnx

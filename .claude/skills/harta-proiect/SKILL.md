@@ -15,6 +15,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 
 | Cale | Ce conține |
 |---|---|
+| `start.bat` | Pornește aplicația cu dublu clic: build Release al proiectului `Licenta`, apoi `Licenta\bin\Release\net10.0-windows\Licenta.exe`; nu atinge baza de date |
 | `Licenta.slnx` | Soluția .NET: `Licenta`, `Licenta.Core`, `Licenta.Tests` |
 | `Directory.Build.props` | Opțiuni comune de compilare: avertismente ca erori, analizoare, verificarea vulnerabilităților |
 | `Directory.Packages.props` | **Toate** versiunile pachetelor NuGet, într-un singur loc |
