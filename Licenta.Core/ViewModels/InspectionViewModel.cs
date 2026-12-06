@@ -518,6 +518,15 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             IsRunning = false;
             ended.SetResult();
 
+            // The page shows the chosen row again (the run showed every picture as it came), and
+            // the feedback card follows the rule of a page that is not running.
+            if (SelectedResult is { } chosen)
+            {
+                _selectionLoad = ShowSelectedAsync(chosen);
+            }
+
+            UpdateFeedbackTarget();
+
             // The graphics card is free again: a re-training that is due may start now. The mark
             // of this run ends first, or the check would find an inspection still going.
             inspecting.Dispose();

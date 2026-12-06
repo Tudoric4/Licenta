@@ -5,6 +5,7 @@
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
       Title="{loc:Loc Nav_History}"
+      Foreground="{DynamicResource TextFillColorPrimaryBrush}"
       ScrollViewer.CanContentScroll="False">
     <Page.Resources>
         <!-- The entries of these lists are data records; this gives each the name a screen reader should say. -->

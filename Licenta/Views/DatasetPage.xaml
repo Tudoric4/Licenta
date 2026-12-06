@@ -5,6 +5,7 @@
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
       Title="{loc:Loc Nav_Dataset}"
+      Foreground="{DynamicResource TextFillColorPrimaryBrush}"
       ScrollViewer.CanContentScroll="False">
     <Page.Resources>
         <views:ClassIndexToBrushConverter x:Key="ClassIndexToBrush" />

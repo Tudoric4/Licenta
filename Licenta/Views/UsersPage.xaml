@@ -4,7 +4,8 @@
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
-      Title="{loc:Loc Nav_Users}">
+      Title="{loc:Loc Nav_Users}"
+      Foreground="{DynamicResource TextFillColorPrimaryBrush}">
     <Grid Margin="32,16,32,24">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

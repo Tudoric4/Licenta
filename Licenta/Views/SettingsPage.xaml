@@ -4,7 +4,8 @@
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       xmlns:loc="clr-namespace:Licenta.Resources"
       xmlns:views="clr-namespace:Licenta.Views"
-      Title="{loc:Loc Nav_Settings}">
+      Title="{loc:Loc Nav_Settings}"
+      Foreground="{DynamicResource TextFillColorPrimaryBrush}">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="32,16,32,24" MaxWidth="640" HorizontalAlignment="Left">
             <TextBlock Text="{loc:Loc Nav_Settings}" Style="{StaticResource PageTitleStyle}" />

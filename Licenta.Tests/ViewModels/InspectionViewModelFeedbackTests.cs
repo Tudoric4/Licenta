@@ -129,11 +129,63 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
         await WaitUntilAsync(() => _vm.Results.Count == 1);
 
         Assert.True(_vm.IsRunning);
+
+        // Nothing is offered until a row is chosen: what the page shows changes with every picture.
+        Assert.False(_vm.ShowFeedback);
+        Assert.False(_vm.FeedbackOkCommand.CanExecute(null));
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        Assert.Empty(_feedback.Submitted);
+
+        _vm.SelectedResult = _vm.Results.Single();
+        Assert.True(_vm.FeedbackOkCommand.CanExecute(null));
         await _vm.FeedbackOkCommand.ExecuteAsync(null);
 
         Assert.Single(_feedback.Submitted);
         _service.Session.FolderGate.SetResult();
         await Within(running);
+    }
+
+    [Fact]
+    public async Task While_a_run_goes_on_the_answer_stays_on_the_chosen_row_when_other_pictures_arrive()
+    {
+        _service.Session.FolderResults.AddRange([Recorded(7), Recorded(8, isDefect: true)]);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _service.Session.ResultGates[1] = second;
+        _service.Session.FolderGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await _vm.OnNavigatedToAsync();
+        await _vm.ChooseFolderCommand.ExecuteAsync(null);
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _vm.Results.Count == 1);
+        var chosen = _vm.Results.Single();
+        _vm.SelectedResult = chosen;
+
+        // The next picture arrives and is shown; the card still names the chosen row.
+        second.SetResult();
+        await WaitUntilAsync(() => _vm.Results.Count == 2 && _vm.CurrentResult?.InspectionId == 8);
+        Assert.Equal("part7.png", _vm.FeedbackTargetTitle);
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+
+        Assert.Equal(7L, _feedback.Submitted.Single().Result.InspectionId);
+
+        // When the run ends, the page shows the chosen row again.
+        _service.Session.FolderGate.SetResult();
+        await Within(running);
+        await Within(_vm.SelectionLoad);
+        Assert.Same(chosen.Result, _vm.CurrentResult);
+        Assert.Equal("part7.png", _vm.FeedbackTargetTitle);
+        Assert.False(_vm.CanGiveFeedback);
+    }
+
+    [Fact]
+    public async Task After_a_run_with_no_row_chosen_the_result_shown_is_the_one_answered()
+    {
+        await InspectAsync(Recorded(7), Recorded(8, isDefect: true));
+
+        Assert.Null(_vm.SelectedResult);
+        Assert.Equal("part8.png", _vm.FeedbackTargetTitle);
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+
+        Assert.Equal(8L, _feedback.Submitted.Single().Result.InspectionId);
     }
 
     [Fact]

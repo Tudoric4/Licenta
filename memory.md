@@ -1,17 +1,24 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-05, după completarea Pasului 7 (înregistrare automată la cameră, o
-singură copie a aplicației, antrenare refuzată cât rulează o inspecție).
+Ultima actualizare: 2026-12-06, după Pasul 8 (feedback-ul operatorului și re-antrenarea automată).
 
 ## Unde suntem
 
-**Pașii 0, 1, 2, 3, 4, 5, 6 și 7 sunt terminați.** Aplicația inspectează acum produse cu
+**Pașii 0, 1, 2, 3, 4, 5, 6, 7 și 8 sunt terminați.** Aplicația învață acum din feedback: în
+pagina Inspection, pe orice rezultat înregistrat, un Operator sau un Admin confirmă OK sau NOK
+(la NOK poate corecta harta cu un Brush rapid), iar poza confirmată intră în dataset, mereu în
+partea de antrenare. Când numărul de poze confirmate atinge pragul proiectului (implicit 50),
+aplicația pornește singură o re-antrenare: antrenează un Challenger, măsoară din nou Champion-ul
+pe același set fix de test și îl înlocuiește doar dacă modelul nou nu ratează mai multe defecte
+și clasifică corect mai multe poze de test. Urmează Pasul 9 (teste cap-coadă, ghid de instalare,
+documentație), care pornește când utilizatorul spune „fă pasul 9”.
+
+Înainte de Pasul 8: aplicația inspectează produse cu
 modelul Champion al unui proiect: din pagina Inspection, un Operator sau un Admin alege
 proiectul și sursa (un folder cu poze sau camera live) și primește pentru fiecare poză verdictul
 OK / DEFECT, tipul defectului, scorurile, timpul și harta de defecte desenată peste poză; fiecare
-inspecție înregistrată apare în pagina History, cu filtre, detaliu și export CSV. Urmează Pasul
-8 (feedback și re-antrenare), care pornește când utilizatorul spune „fă pasul 8”.
+inspecție înregistrată apare în pagina History, cu filtre, detaliu și export CSV.
 
 Înainte de Pasul 7: aplicația antrenează modelele unui
 proiect: din pagina Training, un Admin pornește antrenarea (permisă doar cu o evaluare actuală
@@ -41,8 +48,251 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 5 | Modulul de evaluare a datasetului | gata; verificat pe Windows cu poze sintetice (pragurile rămân de verificat pe poze reale) |
 | 6 | Antrenarea inițială, model Champion v1 | gata; verificat pe Windows cu poze sintetice, inclusiv antrenare completă pe placa video (metricile rămân de văzut pe poze reale) |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
-| 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | în lucru (branch `pas-8-feedback-reantrenare`; contractul este `docs/feedback.md`, interfețele C# sunt scrise; implementarea împărțită la subagenți) |
+| 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ce s-a făcut la Pasul 8
+
+Contractul pasului este `docs/feedback.md` (decizii, fișiere pe disc, migrarea 009, jobul
+`model_evaluation`, serviciile, paginile); abaterile de la plan sunt în `docs/plan.md`, „Pasul
+8 — Cum s-a făcut”. Locul fiecărui fișier este în skill-ul `harta-proiect`.
+
+- **Feedback (pagina Inspection).** Pe un rezultat înregistrat, utilizatorul (Operator sau
+  Admin) confirmă OK sau NOK, o singură dată. La NOK se deschide Brush-ul rapid, cu harta
+  prezisă deja desenată; se poate salva și fără niciun pixel marcat. Poza confirmată este copiată
+  în dataset de `IFeedbackService` (fișierele întâi, apoi rândul) și intră **mereu în antrenare**:
+  partea o scrie baza (`usp_Feedback_Add`), nu aplicația. Este refuzată (feedback-ul rămâne
+  înregistrat, poza nu intră) când proiectul are deja aceeași poză sau când este aproape identică
+  cu o poză din setul de test (distanță Hamming ≤ 5 între amprente).
+- **Coada și pragul.** `Projects.RetrainThreshold` (implicit 50, 0 = niciodată automat), schimbat
+  de Admin din cardul nou al paginii Training. Cardul arată câte poze confirmate așteaptă și
+  lista re-antrenărilor, cu cele două rezultate comparate.
+- **Re-antrenarea** (`IRetrainingService.RunAsync`, doar Admin): `_Begin` (consumă pozele în
+  așteptare, reține Champion-ul și amprenta setului de test) → evaluarea datasetului dacă nu e la
+  zi (roșu = eșec) → antrenarea unui Challenger cu seed-ul și rata Champion-ului → **Champion-ul
+  măsurat din nou pe setul de test de acum** (jobul nou `model_evaluation`, cu același cod ca
+  etapa de test a antrenării) → `_Complete`, unde **baza aplică regula de promovare** într-o
+  singură tranzacție: promovat dacă nu ratează mai multe defecte decât Champion-ul **și**
+  clasifică corect mai multe poze de test; altfel Champion-ul rămâne. Baza refuză comparația dacă
+  s-a schimbat Champion-ul sau setul de test, ori dacă modelul numit nu vine din această
+  re-antrenare. Champion-ul vechi rămâne arhivat și poate fi readus cu „Make champion”.
+- **Pornirea automată** (`IRetrainingTrigger`, implementat de view-model-ul paginii Training):
+  cerută de bucla ferestrei principale (cam o dată pe minut), după oprirea unei inspecții și
+  după feedback-ul care atinge pragul; pornește doar cu un Admin autentificat, fereastra
+  deblocată și nimic altceva în lucru. Un proiect a cărui re-antrenare automată nu a reușit nu
+  este reîncercat până nu i se schimbă coada.
+- Serverul ML este la versiunea 0.8.0 (jobul `model_evaluation`, `docs/api.md`). Schema bazei
+  este 9.
+
+### Verificat la Pasul 8 (pe Windows, 2026-12-06)
+
+- Build: 0 erori, 0 avertismente.
+- Suita C# completă cu `LICENTA_TEST_SQL` (LocalDB) și `LICENTA_TEST_ML`, pe codul final:
+  **4197 trec, 3 sărite (legături simbolice), 0 picate**, în 5 minute și 32 de secunde. Rulările
+  de dinainte au avut una sau două picări în testele vechi „secrete în planuri”, de fiecare dată
+  la verificarea lor prealabilă; cauza a fost găsită și reparată (mai jos, „Testele «secrete în
+  planuri»”).
+- Suita Python completă: 1067 trec, 7 sărite (17 minute, în paralel cu testele C#).
+- Testul C# care pornește serverul real pentru `model_evaluation`
+  (`MlModelEvaluationIntegrationTests`) a rulat efectiv și trece.
+- Pachete: nicio vulnerabilitate cunoscută în cele trei proiecte .NET. Fișierele de versiuni
+  Python nu s-au schimbat.
+- Testele cerute de plan există și verifică ce spun (confirmat și de review): Challenger mai slab
+  nepromovat, Challenger mai bun promovat, o poză din feedback niciodată în test, promovare
+  întreruptă la jumătate (o eroare provocată după arhivarea Champion-ului vechi) care lasă
+  Champion-ul intact — toate pe SQL Server real, în `FeedbackIntegrationTests`.
+
+### Proba din aplicație (subagenți, prin UI Automation, pe baza de probă)
+
+Pe `LicentaVerify8` (SQL Server Express) și un folder de date de probă, cu un cont de Admin și
+unul de Operator și proiectul „Plates” (100 de poze sintetice: 70 OK, 30 cu defect, tipurile
+„Scratch” și „Dent”; setul de test: 14 OK + 7 cu defect). `LicentaDb` nu a fost atinsă.
+
+Partea 1 (build-ul de dinaintea celor trei reparații de mai jos):
+
+| # | Ce s-a verificat | Rezultat |
+|---|---|---|
+| A | Cardul de feedback apare pe un rezultat înregistrat | Trece |
+| B | OK | „Thank you. The picture was added to the dataset. Confirmed pictures waiting for re-training: 1 · Threshold: 50.”; rând în `FeedbackItems` (verdictul și versiunea modelului copiate), poză nouă cu `Source = feedback`, `Split = train`, fișierele pe disc; butoanele dispar, rămâne „Confirmed: OK” |
+| C | NOK cu Brush-ul rapid | Harta prezisă este deja desenată; după o trăsătură cu mouse-ul și „Save”: adnotare cu 6374 de pixeli, mască 512×512 cu valorile {0, 1}; „Cancel” nu scrie nimic |
+| D | NOK fără niciun pixel marcat | Înregistrat ca defect, fără mască |
+| E | Copia unei poze de test; aceeași poză de două ori | „…not added to the dataset: it is almost identical to a picture of the test set…” (`Outcome` 3, nicio poză nouă, niciun fișier rămas); a doua oară „…a picture with the same content is already there.” (`Outcome` 2) |
+| F | Nicio poză din feedback în afara antrenării | 0 rânduri cu `Source = 'feedback'` și `Split <> 'train'` |
+| G | Pragul | „abc”, -1, 10001: „The threshold must be a whole number from 0 to 10000.”, nimic salvat; 5: „Threshold saved: 5.” |
+| H | Pornire automată | Două feedback-uri date în timpul unui folder de 900 de poze au atins pragul; nimic nu a pornit cât a rulat inspecția; după ea a pornit singură („A re-training started automatically. Project: Plates · Confirmed pictures: 5 · Threshold: 5.”), cu evaluarea datasetului întâi; cât rulează, antrenarea, „Retrain now”, proiectul și seed-ul sunt blocate, iar o inspecție cerută primește mesajul „placa video este ocupată” |
+| I | Decizia | „The Champion (version 1) stays. The Challenger does not classify more test pictures correctly than the Champion. Version 2 remains the Challenger.”; în bază `done` / `kept` / `not_better`, Champion 7/0/0/14, Challenger 7/0/14/0, sumele egale cu setul de test; un singur Champion; cele 5 feedback-uri au `RetrainingId`; regula, verificată de mână, dă același rezultat |
+| J | Logul | Niciun `[ERR]`, nicio parolă, token sau hash; două `[WRN]` (placa ocupată) |
+
+Durate (RTX 4060 de laptop, 100 de poze): prima antrenare 20 de minute; re-antrenarea 23 de
+minute, din care măsurarea Champion-ului circa 8 secunde; 900 de poze inspectate în 2 minute și
+16 secunde.
+
+Găsit de partea 1 și reparat (cu teste noi; văzut reparat în partea 2):
+
+- **Re-antrenarea nu pornea imediat după oprirea inspecției** (pornea la verificarea periodică,
+  după 40 de secunde): verificarea de după oprire găsea inspecția încă marcată ca pornită. Era
+  urmarea unei reparații de după review (marcajul ținut de pagină); marcajul se încheie acum
+  înaintea verificării.
+- **Pagina Training rămânea cu date vechi cât rula o re-antrenare pornită automat** (coada
+  nescăzută, „No re-training yet”): cardul este citit din nou imediat ce re-antrenarea a fost
+  înregistrată.
+- **Cu Brush-ul rapid deschis, alegerea altui rând schimba panoul de verdict**, deși desenul și
+  cardul rămâneau la primul rezultat: lista este blocată cât Brush-ul este deschis.
+
+Partea 2 (build-ul cu cele trei reparații):
+
+| # | Ce s-a verificat | Rezultat |
+|---|---|---|
+| K | Reparațiile părții 1 | Lista este blocată cât Brush-ul este deschis; re-antrenarea automată a pornit la mai puțin de o secundă după sfârșitul inspecției; cât rulează, cardul arată coada 0 și re-antrenarea „în lucru” |
+| L | Champion schimbat de mână; poze din feedback etichetate greșit, șterse sau corectate din pagina Dataset | Trece; după ștergerea pozei, `FeedbackItems.ImageId` devine NULL, rândul de feedback rămâne |
+| M | A doua re-antrenare | `done` / `kept` / `not_better`: Champion-ul (versiunea 2) și Challenger-ul (versiunea 3) au clasificat corect câte 7 din 21 de poze de test; 23 de minute și 15 secunde |
+| N | Inspecția după schimbarea Champion-ului | Folosește versiunea curentă, fără repornire; versiunea 1, arhivată, a fost readusă cu „Make champion” |
+| O | „Retrain now” | „Cancel” în dialog nu pornește nimic; confirmarea pornește; oprirea: „The re-training was stopped. The Champion stays.”, stare `cancelled`, niciun model nou, serverul ML oprit singur după inactivitate |
+| P | Operator | Nu are pagina Training; feedback-ul lui este înregistrat; cu pragul atins nimic nu a pornit (urmărit 111 secunde); după autentificarea unui Admin a pornit singură în circa un minut; cu pragul 0 nu pornește nimic |
+| Q | Română, tema întunecată | Textele în română sunt în regulă; în tema întunecată o parte din texte nu se putea citi (mai jos) |
+| R | Logul | Niciun `[ERR]`; `[WRN]` doar pentru cele două opriri cerute |
+| S | Curățenia | Baza de probă ștearsă, `appsettings.Local.json` și folderul de probă șterse, `git status` curat; `LicentaDb` nu a fost deschisă |
+
+**O promovare nu a fost văzută în aplicație**: în ambele re-antrenări de probă Challenger-ul nu a
+fost mai bun (în a doua, din cauza bug-ului de mai jos, care a dus o etichetă greșită în
+antrenare). Promovarea este verificată de testele pe SQL Server real și de testele paginii.
+
+Găsit de partea 2 și reparat:
+
+- **Feedback-ul putea ajunge pe altă poză decât cea aleasă** (grav). Cât rula o inspecție pe un
+  folder, cardul urma ultimul rezultat afișat, nu rândul selectat: un OK / NOK apăsat pentru rândul
+  ales era înregistrat pe poza care tocmai sosise. Regula nouă (`FindFeedbackTarget`,
+  `docs/feedback.md`): cât rulează o inspecție, ținta este doar rândul selectat (fără selecție,
+  butoanele nu apar); la sfârșitul rulării pagina arată din nou rândul selectat. Trei teste noi
+  sau schimbate în `InspectionViewModelFeedbackTests`.
+- **Tema întunecată: titlurile paginilor, titlurile de secțiune, etichetele câmpurilor și alte
+  texte simple rămâneau aproape negre pe fond închis.** Nu venea din Pasul 8 (era așa de la
+  Pasul 2; nicio probă de până acum nu se uitase la tema întunecată pe toate paginile): textul
+  care doar își moștenește culoarea nu urmează tema. Cele opt pagini și cele trei stiluri de
+  text din `App.xaml` cer acum explicit `TextFillColorPrimaryBrush`.
+
+Partea 3 (build-ul final, pe `LicentaVerify8b`, cu un model nou antrenat în 12 minute și 47 de
+secunde), doar pentru aceste două reparații:
+
+| # | Ce s-a verificat | Rezultat |
+|---|---|---|
+| T | Tema întunecată, toate cele opt pagini (culoarea textului măsurată în captură, pentru fiecare text numit) | Niciun titlu, titlu de secțiune, etichetă sau text simplu nu mai este închis pe fond închis (contrast minim 7:1); în tema luminoasă textele au rămas închise pe fond deschis |
+| U1 | Inspecție pe 600 de poze, fără rând selectat | Butoanele OK / NOK lipsesc cât rulează (trei citiri la câte 5 secunde) |
+| U2 | Rând selectat în timpul rulării, apoi OK | Cardul a numit rândul ales în toate cele trei citiri, deși pe ecran treceau poze noi; în bază, un singur rând nou, pe inspecția pozei alese |
+| U3 | Alt rând, NOK, „Save” fără niciun pixel | Brush-ul se deschide pentru rândul ales, lista este blocată; în bază, rândul este pe inspecția pozei alese, `defect`, fără mască |
+| U4 | Sfârșitul rulării cu un rând selectat (150 de poze) | Pagina arată din nou rândul ales (verdictul și scorurile lui, nu ale ultimei poze) |
+| U5 | Rulare de 5 poze, nimic selectat | După rulare cardul numește ultima poză; OK ajunge pe inspecția ei |
+| U6 | Logul | Niciun `[ERR]`, niciun `[WRN]` |
+
+Observații din partea 3, lăsate așa și trecute la „Rămas de știut”: un rând selectat dispare din
+listă după 500 de rezultate; cât rulează o inspecție, zona mare de verdict arată poza cea mai
+nouă, nu rândul ales; a doua linie a rândului selectat din lista de poze a paginii Dataset se
+citește greu în tema întunecată. Toate cele trei poze confirmate în partea 3 au fost refuzate ca
+„aproape identice cu una de test” (poze sintetice din același generator), deci intrarea unei
+poze în dataset a fost văzută doar în partea 1.
+
+### Testele „secrete în planuri”: cauza picărilor rare, găsită și reparată
+
+Cele șapte teste care caută token-uri și dovezi de parolă în Query Store și în planurile
+păstrate de server picau din când în când în suita completă (la Pasul 8, în trei rulări din
+cinci), mereu la verificarea prealabilă „planul procedurii este în memorie”. Până acum cauza era
+doar bănuită. Măsurat pe 2026-12-06, din jurnalul de memorie al instanței LocalDB
+(`sys.dm_os_ring_buffers`, `RING_BUFFER_RESOURCE_MONITOR`):
+
+- **În timpul suitei, memoria liberă a calculatorului scade de la 7,5 GB la 0,6–1,3 GB**, iar
+  serverul SQL primește „memorie puțină” pentru intervale de până la două minute. Cât ține un
+  astfel de interval își golește planurile continuu; cele două picări ale unei rulări au căzut
+  exact în două asemenea intervale. (Cine consumă cei 6 GB nu a fost măsurat; probabil serverele
+  Python pornite de testele ML, care rulează în paralel cu cele SQL.) LocalDB primește semnalul
+  și singur, câteva secunde pe minut, chiar cu calculatorul liber.
+- **Căutarea se găsea pe ea însăși.** Un plan reține valoarea pe care o aveau parametrii la
+  compilare; o căutare compilată cu textul căutat ca parametru (prima, sau oricare după o golire
+  a planurilor) își găsea propriul plan. Urmări: verificarea prealabilă „un plan pomenește
+  tabelul” era îndeplinită de căutarea însăși, iar o căutare de secret compilată imediat după o
+  golire raporta **o scurgere care nu exista** („admin token found”, văzut o dată, la o rulare a
+  celor șapte teste). Nicio scurgere reală: secretul apărea doar în planul căutării lui.
+
+Reparat în `Licenta.Tests/Integration/SqlTestDatabase.cs`:
+
+- `SearchPlansAsync` copiază textul căutat într-o variabilă locală (valoarea ei nu ajunge în
+  niciun plan) și lasă deoparte planul propriu.
+- `SearchPlansPopulatedAsync`, când o încercare nu găsește planul, rulează într-un singur lot o
+  instrucțiune care folosește ce numește textul căutat (procedura, cu toți parametrii NULL;
+  tabelul; coloana) și caută imediat în planuri (`SearchCacheAtOnceAsync`), fără timp ca planul
+  să fie scos între apel și căutare.
+- Teste noi, `PlanSearchIntegrationTests` (patru): o căutare nu își găsește propriul plan, nici
+  după golirea planurilor (pică pe codul vechi); căutarea într-un singur lot găsește o
+  procedură, un tabel și o coloană; un nume inexistent nu rulează și nu găsește nimic.
+
+După reparație: cele șapte teste și cele patru noi, de două ori la rând, apoi suita completă,
+fără picări, deși memoria a coborât din nou la 629 MB în timpul ei (37 de semnale de memorie
+puțină). **Limită rămasă, de știut:** cât serverul își golește planurile, partea „planuri
+păstrate” a unei căutări de secret acoperă puțin (planurile nu mai sunt acolo); dovada care
+rămâne este Query Store, care păstrează tot (mod de captură `ALL`).
+
+### Ce au găsit review-urile independente și ce s-a făcut
+
+Două review-uri Opus, pe codul nou (unul: migrarea 009 și depozitul SQL; altul: serviciile,
+paginile și jobul Python). Securitate și concurență în bază: nicio constatare. Corectitudinea
+măsurătorilor în aplicație: nicio constatare. Reparate:
+
+- **`usp_Retraining_Complete` compara sumele înaintea conflictelor**: un set de test schimbat în
+  timpul antrenării răspundea „date invalide” în loc de `test_set_changed`. Sumele se compară
+  acum ultimele; testul vechi trimitea numere pe care aplicația nu le trimite niciodată, a fost
+  completat cu cazul real.
+- **O excepție neașteptată se pierdea la o re-antrenare pornită automat** (nimeni nu aștepta
+  rezultatul): pagina o prinde, o scrie în log și afișează eșecul.
+- **O re-antrenare automată putea porni în golul dintre apăsarea „Start” și deschiderea sesiunii
+  de inspecție** (la cameră, cât se salvează intervalul): pagina Inspection marchează inspecția
+  din primul pas.
+- **Un tip de defect dezactivat după încărcarea modelului făcea imposibilă salvarea măștii**:
+  pixelii lui sunt acum șterși din mască, nu refuzați (o valoare care nu este un tip al
+  proiectului este refuzată în continuare).
+- Cardul de feedback numește rezultatul care se marchează cât Brush-ul este deschis; mesajul
+  „Champion-ul nu a putut fi măsurat” spune toate cauzele; folderele modelelor șterse de bază se
+  șterg înaintea citirii deciziei.
+
+Lăsate așa, cu motiv:
+
+- O etichetă de test schimbată și apoi schimbată înapoi între cele două măsurători nu este
+  văzută de bază (aceeași amprentă, aceleași sume). Cere două corecturi inverse ale unui Admin
+  în timpul unei singure antrenări; scris în contract.
+- Rândurile de feedback se păstrează după `FeedbackId` (cele mai noi 10 000), inspecțiile după
+  `InspectionId`: o inspecție poate rămâne după ce rândul ei de feedback a fost șters, deci un
+  al doilea feedback ar fi acceptat. Din aplicație nu se poate ajunge acolo (feedback-ul se dă
+  doar pe rezultatele rulării curente), iar urmarea ar fi doar o poză refuzată ca duplicat.
+
+### Rămas de verificat sau de știut
+
+- **Totul a fost probat pe poze sintetice.** Pe poze reale rămân de văzut: cât de des este
+  refuzată o poză ca „aproape identică cu una de test” (pragul de 5 biți) și cât ajută efectiv
+  pozele confirmate.
+- **Un singur feedback greșit poate strica Challenger-ul pe un dataset mic.** În probă, o poză OK
+  confirmată intenționat ca NOK (fără mască) și un defect fără mască au făcut ca modelul nou să
+  declare defectă orice poză (pragul de decizie a coborât la 0,025). Regula de promovare a
+  păstrat Champion-ul, dar nimic nu avertizează asupra unor astfel de etichete; un Admin le
+  corectează din pagina Dataset.
+- **Un Champion perfect pe setul de test nu poate fi înlocuit** (Challenger-ul trebuie să
+  clasifice corect *mai multe* poze): cu un set de test mic, re-antrenările se încheie cu
+  „Champion-ul rămâne”; un Admin poate promova de mână.
+- Re-antrenarea automată rulează doar cu un Admin autentificat și fereastra deblocată; cu un
+  Operator, o re-antrenare datorată așteaptă.
+- Cât rulează o re-antrenare, butonul de pornire a inspecției rămâne activ; inspecția este
+  refuzată abia la apăsare, cu mesajul „placa video este ocupată” (ca la antrenare).
+- Suita C# completă duce memoria liberă a calculatorului (16 GB) sub 1 GB; testele trec, dar
+  nu s-a măsurat cine o consumă (vezi „Testele «secrete în planuri»”).
+- Blocarea automată a ferestrei (15 minute) vine și în timpul unei re-antrenări; ea continuă,
+  ca o antrenare.
+- **Lista paginii Inspection păstrează cele mai noi 500 de rezultate** (`MaxListedResults`). Un
+  rând selectat la începutul unei rulări lungi iese din listă, iar selecția dispare fără niciun
+  mesaj: butoanele OK / NOK dispar și ele până la sfârșitul rulării, când cardul trece pe ultima
+  poză. Feedback-ul nu poate ajunge pe altă poză decât cea numită pe card, dar utilizatorul nu
+  este anunțat. De hotărât dacă rândul selectat se păstrează în listă.
+- Cât rulează o inspecție, zona mare de verdict arată poza cea mai nouă chiar dacă este ales un
+  rând sau este deschis Brush-ul rapid pentru el; cardul și Brush-ul arată rândul ales.
+- Tema întunecată: a doua linie a rândului selectat din lista de poze a paginii Dataset are
+  contrast mic (circa 2:1, text deschis pe albastru deschis). În tema luminoasă, textele
+  secundare au circa 3:1 (culoarea temei WPF-UI).
 
 ## Ce s-a făcut la Pasul 7
 
@@ -1664,6 +1914,17 @@ Toate sunt închise, cu o precizare la a cincea:
 | Zona de interes nu mai poate fi schimbată după ce proiectul are un model (confirmat de utilizator pe 2026-12-05) | Modelul a învățat pe decupajul de la antrenare; alt decupaj la inspecție ar da rezultate fără legătură cu raportul |
 | Inspecția folosește doar modelul Champion; versiunea modelului este scrisă de bază, nu primită de la aplicație | Baza nu are încredere în client |
 | Într-o pagină, lucrul care nu trebuie pierdut când pagina este ocupată așteaptă cu `WhenIdleAsync` și pornește în același pas în care pagina a fost găsită liberă | Sub dispecerul WPF fiecare continuare rulează într-un pas separat; între două pași poate porni altceva |
+| Re-antrenarea, și cea automată, rulează doar într-o sesiune de Admin, cu fereastra deblocată; cu un Operator autentificat, o re-antrenare datorată așteaptă (hotărât de sesiune la Pasul 8) | Antrenarea este o operație de Admin verificată de bază pe token-ul sesiunii; aplicația nu are un cont al ei |
+| Regula de promovare o aplică baza, în `usp_Retraining_Complete`: Challenger-ul devine Champion dacă nu ratează mai multe defecte **și** clasifică corect mai multe poze de test; la egalitate Champion-ul rămâne | „Scorul general” din plan este numărul de poze de test clasificate corect; baza nu are încredere în client, iar schimbarea se face într-o singură tranzacție |
+| Champion-ul este măsurat din nou la fiecare re-antrenare, pe setul de test de acum (jobul `model_evaluation`); nu există o acțiune separată „re-evaluează Champion-ul” | Cele două modele se compară pe exact aceleași poze; raportul vechi al Champion-ului poate fi de pe alt set de test |
+| Feedback-ul se dă o singură dată pe o inspecție și doar din pagina Inspection, pe rezultatele rulării curente | Baza ține un singur rând pe inspecție; pagina History rămâne doar de citit |
+| O poză confirmată intră mereu în partea de antrenare (o scrie baza) și este refuzată dacă este aproape identică cu o poză de test (distanță Hamming ≤ 5) | Setul fix de test nu primește niciodată poze din feedback și nici copii ale pozelor lui în antrenare |
+| Pozele în așteptare sunt consumate la pornirea re-antrenării, chiar dacă ea eșuează sau este oprită; ele rămân în dataset | Altfel o re-antrenare care eșuează ar reporni la nesfârșit; următoarea antrenare le folosește oricum |
+| Re-antrenarea folosește seed-ul și rata de defecte ratate ale Champion-ului | Cele două modele diferă doar prin date |
+| Pașii re-antrenării sunt conduși din C# (`RetrainingService`), nu de serverul Python | Evaluarea, antrenarea și înregistrarea existau deja în C#; serverul primește doar jobul nou de măsurare |
+| Se păstrează cele mai noi 10 000 de rânduri de feedback și 50 de re-antrenări pe proiect | Tabelele nu cresc fără limită |
+| Pixelii unui tip de defect dezactivat sunt șterși dintr-o mască de feedback; o valoare care nu este un tip al proiectului este refuzată | Un tip dezactivat între încărcarea modelului și salvare nu trebuie să blocheze feedback-ul |
+| Cât rulează o inspecție, feedback-ul se dă doar pe rândul selectat în listă | Ce se vede se schimbă cu fiecare poză; un răspuns nu are voie să ajungă pe altă poză decât cea numită pe card |
 
 ## Cerințe ale utilizatorului de ținut minte
 
@@ -1791,6 +2052,20 @@ Toate sunt închise, cu o precizare la a cincea:
   `appsettings.Local.json`.
 - Importatorul de probă (în folderul temporar al sesiunii, nu în repo) are nevoie de fișierul
   `runtimeconfig` al aplicației lângă el. O antrenare pe 202 poze a durat 36 de minute.
+- Suita C# completă se rulează **doar cu calculatorul liber**: ea singură duce memoria liberă
+  sub 1 GB, iar în paralel cu suita Python sau cu o probă din aplicație apar expirări SQL fără
+  legătură cu codul. Durează 5–9 minute.
+- Când un test pe SQL pică „din când în când”, jurnalul de memorie al instanței spune dacă
+  serverul era strâmtorat în acel moment: `sqlcmd -I -S "(localdb)\LicentaTest" -E` și
+  `sys.dm_os_ring_buffers` cu `ring_buffer_type = 'RING_BUFFER_RESOURCE_MONITOR'` (câmpurile
+  `Notification` și `AvailablePhysicalMemory` din XML). Jurnalul de erori al instanței este în
+  `%LOCALAPPDATA%\Microsoft\Microsoft SQL Server Local DB\Instances\LicentaTest\error.log`.
+- Un subagent de probă care își încheie tura în timp ce așteaptă o antrenare este reluat cu un
+  mesaj (`SendMessage`), cu cerința explicită de a aștepta în prim-plan.
+- Pagina Inspection în UI Automation, de la Pasul 8: `FeedbackCard`-ul și panoul Brush au
+  `x:Name` în `InspectionPage.xaml`; cardul de re-antrenare din Training este `RetrainingCard`.
+- Durate la Pasul 8 (RTX 4060 de laptop, 100 de poze sintetice): antrenare 20 de minute,
+  re-antrenare 23 de minute, 900 de poze inspectate în 2 minute și 16 secunde.
 - În cloud, serviciul Docker pornit ca task de fundal este oprit după o limită de timp;
   `tools/test-sql.sh` îl pornește detașat și refolosește containerul oprit, cu datele lui.
 
@@ -1831,28 +2106,32 @@ Toate sunt închise, cu o precizare la a cincea:
   sau se cere un minim de poze cu defect pentru o rată cerută?
 - **Intervalul de înregistrare automată îl poate schimba și un Operator** (hotărât de sesiune,
   nu de utilizator). Rămâne așa, sau doar un Admin îl stabilește?
+- **Re-antrenarea automată cere un Admin autentificat** (hotărât de sesiune la Pasul 8). Cu un
+  Operator la calculator, o re-antrenare datorată așteaptă până se autentifică un Admin. Rămâne
+  așa, sau se caută o cale ca ea să pornească și în tura Operatorului?
+- **La egalitate Champion-ul rămâne**, deci un Champion fără greșeli pe setul de test nu poate
+  fi înlocuit automat (un Admin îl poate schimba de mână). Rămâne „strict mai bun”, sau la
+  egalitate câștigă modelul antrenat pe mai multe date?
+- **Un feedback greșit nu se poate retrage din pagina Inspection** (se dă o singură dată); un
+  Admin șterge sau corectează poza din pagina Dataset. Pe un dataset mic, o singură etichetă
+  greșită a stricat Challenger-ul în probă. Se adaugă o cale de anulare, sau o trecere a pozelor
+  confirmate pe la un Admin înainte de antrenare?
+- **Cât rulează o re-antrenare, „Start inspection” rămâne activ** și refuză abia la apăsare
+  („placa video este ocupată”), ca la antrenare. Se dezactivează butonul, cu o explicație?
 
-## Ce urmează: Pasul 8
+## Ce urmează: Pasul 9
 
-Specificația completă este în `docs/plan.md`, secțiunea „Pasul 8” (feedback și re-antrenare).
-De ținut cont din Pasul 7:
+Specificația completă este în `docs/plan.md`, secțiunea „Pasul 9” (teste cap-coadă, ghid de
+instalare, documentația pentru licență). De ținut cont din Pasul 8:
 
-- **Feedback-ul se leagă de un rând din `Inspections`** (`InspectionId`, `ImageKey`, modelul cu
-  care s-a făcut inspecția). Fișierele unei inspecții (copia de lucru și harta) stau în folderul
-  proiectului (`ProjectStore`) și sunt șterse când rândul iese din cele mai noi 10 000: o poză
-  confirmată de operator trebuie copiată în dataset, nu doar referită.
-- **Setul fix de test nu primește niciodată poze din feedback**: pozele confirmate intră doar în
-  antrenare (împărțirea este făcută de bază, la Pasul 6).
-- **Placa video**: sesiunea de inspecție și joburile se exclud pe server (`409 gpu_busy`).
-  Re-antrenarea pusă în așteptare trebuie să pornească doar când nu rulează o inspecție:
-  aplicația știe asta din `InspectionActivity.IsInspecting`, iar `TrainingService` refuză cu
-  `TrainingStatus.InspectionRunning` fără să scrie nimic.
-- **Modelul nou este văzut fără repornire**: `usp_Inspections_Add` refuză un model care nu mai
-  este Champion, iar serviciul redeschide sesiunea cu cel nou și repetă poza
-  (`InspectionService`, `NotChampion`). Promovarea de la Pasul 8 se sprijină pe asta.
-- Zona de interes nu se mai poate schimba după primul model, deci un Challenger vede același
-  decupaj ca Champion-ul.
-- Butoanele OK / NOK din Inspection: rezultatele de la cameră intră în istoric doar după
-  „Înregistrează rezultatul”; feedback-ul se poate da doar pe un rezultat înregistrat.
-- Orice text nou intră în ambele fișiere de resurse; un text cu un număr se scrie astfel încât
-  să fie corect și pentru 1.
+- **O promovare reală nu a fost văzută în aplicație** (doar în testele pe SQL Server și în
+  testele paginii): proba cap-coadă de la Pasul 9 ar trebui să ajungă la una, cu un Champion
+  antrenat pe puține poze și feedback corect dat pe multe.
+- Suita C# completă consumă circa 6 GB de memorie; de măsurat cine (probabil serverele Python
+  pornite în paralel de testele ML) și, dacă se confirmă, de rulat acele teste pe rând.
+- Tema întunecată a fost probată abia la Pasul 8; ghidul și capturile de ecran pentru licență
+  trebuie să treacă prin toate paginile în ambele teme și în ambele limbi.
+- Întrebările deschise de mai sus (re-antrenarea în tura Operatorului, egalitatea, retragerea
+  unui feedback) schimbă textul ghidului; de întrebat utilizatorul înainte de a-l scrie.
+- Contractul feedback-ului și al re-antrenării este `docs/feedback.md`; abaterile de la plan
+  sunt în `docs/plan.md`, la Pasul 8.

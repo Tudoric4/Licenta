@@ -332,13 +332,20 @@ public sealed partial class InspectionViewModel
     }
 
     /// <summary>
-    /// The result the feedback is about: during a camera run the chosen row of the list (the
-    /// picture shown is the live one, which is not recorded); otherwise the result shown, or the
-    /// chosen row when what is shown is not in the list.
+    /// The result the feedback is about: the chosen row of the list, when there is one. While a
+    /// run is on, only a chosen row: what is shown then changes with every picture (or is the
+    /// live camera picture, which is not recorded), and an answer must never land on a result
+    /// other than the one the card named when the user pressed. With no row chosen and nothing
+    /// running, the result shown.
     /// </summary>
     private InspectionResultItemViewModel? FindFeedbackTarget()
     {
-        if (!(IsRunning && _runIsCamera) && CurrentResult is { } shown)
+        if (IsRunning || SelectedResult is not null)
+        {
+            return SelectedResult;
+        }
+
+        if (CurrentResult is { } shown)
         {
             foreach (var item in Results)
             {

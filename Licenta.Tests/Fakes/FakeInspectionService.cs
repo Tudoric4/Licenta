@@ -194,6 +194,9 @@ internal sealed class FakeInspectionSession : IInspectionSession
 
     public Exception? FolderFailure { get; set; }
 
+    /// <summary>A run on a folder waits for the gate of an index before it reports the result at that index.</summary>
+    public Dictionary<int, TaskCompletionSource> ResultGates { get; } = [];
+
     /// <summary>When set, a run on a folder waits for it (and for the caller's token) after reporting its results.</summary>
     public TaskCompletionSource? FolderGate { get; set; }
 
@@ -274,6 +277,11 @@ internal sealed class FakeInspectionSession : IInspectionSession
         int inspected = 0, defects = 0, skipped = 0;
         for (var i = 0; i < FolderResults.Count; i++)
         {
+            if (ResultGates.TryGetValue(i, out var before))
+            {
+                await before.Task.WaitAsync(cancellationToken);
+            }
+
             var result = FolderResults[i];
             if (result.IsInspected)
             {

@@ -148,27 +148,43 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
 
     public Task FlushQueryStoreAsync() => ExecuteAsAdminAsync("EXEC sys.sp_query_store_flush_db;");
 
+    /// <summary>Throws away the cached plans of this database only (what the server does by itself when it is short of memory).</summary>
+    public Task ClearPlanCacheAsync() => ExecuteAsAdminAsync("ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;");
+
     /// <summary>
     /// Occurrences of <paramref name="needle"/> (case-insensitive) in this database's Query Store
     /// plans and query texts, and in its cached plans and their SQL text.
+    /// <para>
+    /// The search must never find itself. A plan records the value its parameters had when it was
+    /// compiled, so a search compiled with the needle as a parameter (the first one, or any one
+    /// after the server emptied its plan cache) used to find its own plan: a secret "found" that
+    /// was only the search for it, and a sanity check satisfied by nothing. The needle is
+    /// therefore copied to a local variable, whose value no plan records, and the plan of the
+    /// running batch is left out.
+    /// </para>
     /// </summary>
     public async Task<PlanSearch> SearchPlansAsync(string needle)
     {
         const string sql = """
+            DECLARE @N nvarchar(400) = @Needle;
+            DECLARE @Own varbinary(64) = (SELECT r.plan_handle FROM sys.dm_exec_requests AS r WHERE r.session_id = @@SPID);
             SELECT
               (SELECT COUNT(*) FROM sys.query_store_plan AS p
-                WHERE CHARINDEX(@Needle, p.query_plan COLLATE Latin1_General_CI_AS) > 0),
+                WHERE CHARINDEX(@N, p.query_plan COLLATE Latin1_General_CI_AS) > 0),
               (SELECT COUNT(*) FROM sys.query_store_query_text AS t
-                WHERE CHARINDEX(@Needle, t.query_sql_text COLLATE Latin1_General_CI_AS) > 0),
+                WHERE CHARINDEX(@N, t.query_sql_text COLLATE Latin1_General_CI_AS) > 0),
               (SELECT COUNT(*) FROM sys.dm_exec_cached_plans AS cp
                 CROSS APPLY sys.dm_exec_query_plan(cp.plan_handle) AS qp
-                WHERE qp.dbid = DB_ID() AND CHARINDEX(@Needle, CAST(qp.query_plan AS nvarchar(max)) COLLATE Latin1_General_CI_AS) > 0),
+                WHERE qp.dbid = DB_ID() AND cp.plan_handle <> @Own
+                  AND CHARINDEX(@N, CAST(qp.query_plan AS nvarchar(max)) COLLATE Latin1_General_CI_AS) > 0),
               (SELECT COUNT(*) FROM sys.dm_exec_cached_plans AS cp
                 CROSS APPLY sys.dm_exec_text_query_plan(cp.plan_handle, DEFAULT, DEFAULT) AS tp
-                WHERE tp.dbid = DB_ID() AND CHARINDEX(@Needle, tp.query_plan COLLATE Latin1_General_CI_AS) > 0),
+                WHERE tp.dbid = DB_ID() AND cp.plan_handle <> @Own
+                  AND CHARINDEX(@N, tp.query_plan COLLATE Latin1_General_CI_AS) > 0),
               (SELECT COUNT(*) FROM sys.dm_exec_cached_plans AS cp
                 CROSS APPLY sys.dm_exec_sql_text(cp.plan_handle) AS st
-                WHERE st.dbid = DB_ID() AND CHARINDEX(@Needle, st.text COLLATE Latin1_General_CI_AS) > 0);
+                WHERE st.dbid = DB_ID() AND cp.plan_handle <> @Own
+                  AND CHARINDEX(@N, st.text COLLATE Latin1_General_CI_AS) > 0);
             """;
         var connection = new SqlConnection(AdminDatabaseConnectionString);
         await using (connection.ConfigureAwait(false))
@@ -190,6 +206,15 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
     /// are searched, before each new attempt. It is required: a search that depends on the plan cache
     /// and cannot refill it fails whenever the cache was emptied. Never use this method for the
     /// "secret not found" searches, which must run once and must not be retried.
+    /// <para>
+    /// Measured on the full suite (2026-12-06, the server's resource monitor ring buffer): the free
+    /// memory of the machine falls under 1.5 GB and the server is told that memory is low for up to
+    /// two minutes at a time. For that long it empties its plan cache continuously, and a plan made
+    /// by <paramref name="exercise"/> is gone before the search, which starts on another connection
+    /// and reads Query Store first, reaches the cache. When an attempt fails, a statement that uses
+    /// what the needle names is therefore run and the cache searched in one batch
+    /// (<see cref="SearchCacheAtOnceAsync"/>).
+    /// </para>
     /// </summary>
     public async Task<PlanSearch> SearchPlansPopulatedAsync(string needle, Func<PlanSearch, bool> isPopulated, Func<Task> exercise)
     {
@@ -207,9 +232,113 @@ internal sealed partial class SqlTestDatabase : IAsyncDisposable
                 await FlushQueryStoreAsync();
                 found = await SearchPlansAsync(needle);
             }
+
+            if (!isPopulated(found))
+            {
+                var (plans, texts) = await SearchCacheAtOnceAsync(needle);
+                found = found with { CachedPlans = Math.Max(found.CachedPlans, plans), CachedSqlTexts = Math.Max(found.CachedSqlTexts, texts) };
+            }
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// For <see cref="SearchPlansPopulatedAsync"/> only: shows that the plan cache of this database
+    /// can be searched, when the server empties it faster than a call and a search on two
+    /// connections can follow each other. In one batch it runs a statement that uses what
+    /// <paramref name="needle"/> names and then searches the cache exactly as
+    /// <see cref="SearchPlansAsync"/> does (plans, then SQL text; the running batch left out).
+    /// A procedure of schema app is called with every parameter NULL (the call is refused, or
+    /// fails; either way its plan was compiled) and only procedure plans count as its text; the
+    /// rows of a table of schema dbo, or of the first table of schema dbo with a column of that
+    /// name, are counted. Anything else runs nothing and finds nothing.
+    /// </summary>
+    internal async Task<(int Plans, int Texts)> SearchCacheAtOnceAsync(string needle)
+    {
+        // The statement is built from the catalog only (QUOTENAME of names found there, and the
+        // parameter names of the procedure); the needle itself is never part of it.
+        const string sql = """
+            SET NOCOUNT ON;
+            DECLARE @N nvarchar(400) = @Needle;
+            DECLARE @Own varbinary(64) = (SELECT r.plan_handle FROM sys.dm_exec_requests AS r WHERE r.session_id = @@SPID);
+            DECLARE @Procedure int = (SELECT o.object_id FROM sys.procedures AS o WHERE o.schema_id = SCHEMA_ID(N'app') AND o.name = @N);
+            DECLARE @Table sysname = (SELECT o.name FROM sys.tables AS o WHERE o.schema_id = SCHEMA_ID(N'dbo') AND o.name = @N);
+            DECLARE @Column sysname = NULL;
+            DECLARE @Statement nvarchar(max) = NULL;
+
+            IF @Procedure IS NOT NULL
+                SET @Statement = N'EXEC app.' + QUOTENAME(OBJECT_NAME(@Procedure)) + ISNULL((
+                    SELECT STRING_AGG(CAST(N' ' + p.name + N' = NULL' AS nvarchar(max)), N',') WITHIN GROUP (ORDER BY p.parameter_id)
+                      FROM sys.parameters AS p
+                      JOIN sys.types AS t ON t.user_type_id = p.user_type_id
+                     WHERE p.object_id = @Procedure AND t.is_table_type = 0), N'') + N';';
+            ELSE IF @Table IS NOT NULL
+                SET @Statement = N'SELECT COUNT_BIG(*) AS Counted FROM dbo.' + QUOTENAME(@Table) + N';';
+            ELSE
+            BEGIN
+                SELECT TOP (1) @Table = o.name, @Column = c.name
+                  FROM sys.columns AS c
+                  JOIN sys.tables AS o ON o.object_id = c.object_id
+                 WHERE o.schema_id = SCHEMA_ID(N'dbo') AND c.name = @N
+                 ORDER BY o.name;
+                IF @Column IS NOT NULL
+                    SET @Statement = N'SELECT COUNT_BIG(*) AS Counted FROM dbo.' + QUOTENAME(@Table) + N' WHERE ' + QUOTENAME(@Column) + N' IS NOT NULL;';
+            END;
+
+            DECLARE @Plans int = 0, @Texts int = 0;
+            IF @Statement IS NOT NULL
+            BEGIN
+                BEGIN TRY
+                    EXEC sys.sp_executesql @Statement;
+                END TRY
+                BEGIN CATCH
+                    IF @@TRANCOUNT > 0 ROLLBACK;
+                END CATCH;
+
+                SELECT @Plans =
+                    (SELECT COUNT(*) FROM sys.dm_exec_cached_plans AS cp
+                      CROSS APPLY sys.dm_exec_query_plan(cp.plan_handle) AS qp
+                      WHERE qp.dbid = DB_ID() AND cp.plan_handle <> @Own
+                        AND CHARINDEX(@N, CAST(qp.query_plan AS nvarchar(max)) COLLATE Latin1_General_CI_AS) > 0)
+                  + (SELECT COUNT(*) FROM sys.dm_exec_cached_plans AS cp
+                      CROSS APPLY sys.dm_exec_text_query_plan(cp.plan_handle, DEFAULT, DEFAULT) AS tp
+                      WHERE tp.dbid = DB_ID() AND cp.plan_handle <> @Own
+                        AND CHARINDEX(@N, tp.query_plan COLLATE Latin1_General_CI_AS) > 0);
+                SELECT @Texts = COUNT(*)
+                  FROM sys.dm_exec_cached_plans AS cp
+                 CROSS APPLY sys.dm_exec_sql_text(cp.plan_handle) AS st
+                 WHERE st.dbid = DB_ID() AND cp.plan_handle <> @Own
+                   AND (@Procedure IS NULL OR cp.objtype = N'Proc')
+                   AND CHARINDEX(@N, st.text COLLATE Latin1_General_CI_AS) > 0;
+            END;
+
+            SELECT @Plans AS FoundPlans, @Texts AS FoundTexts;
+            """;
+        var connection = new SqlConnection(AdminDatabaseConnectionString);
+        await using (connection.ConfigureAwait(false))
+        {
+            await connection.OpenAsync();
+            using var command = new SqlCommand(sql, connection) { CommandTimeout = 120 };
+            command.Parameters.Add(new SqlParameter("@Needle", System.Data.SqlDbType.NVarChar, 400) { Value = needle });
+            using var reader = await command.ExecuteReaderAsync();
+
+            // The statement may return result sets of its own; the counts are the last one.
+            var found = (Plans: 0, Texts: 0);
+            do
+            {
+                while (await reader.ReadAsync())
+                {
+                    if (reader.FieldCount == 2 && reader.GetName(0) == "FoundPlans")
+                    {
+                        found = (reader.GetInt32(0), reader.GetInt32(1));
+                    }
+                }
+            }
+            while (await reader.NextResultAsync());
+
+            return found;
+        }
     }
 
     public Task ExpireSessionsByIdleAsync(int userId) => ExecuteAsAdminAsync(

@@ -301,7 +301,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Integration/AuthHardeningIntegrationTests.cs` | Atacuri: secrete în planuri, apeluri directe, umplerea jurnalului, expirări |
 | `Integration/UserAdminIntegrationTests.cs` | Procedurile din migrarea 002 pe SQL Server real, inclusiv doi administratori care se dezactivează simultan |
 | `Integration/UserAdminHardeningIntegrationTests.cs` | Constatările review-ului: interblocări, apeluri într-o tranzacție a apelantului, deblocarea propriului cont |
-| `Integration/SqlTestDatabase.cs` | Baza de test, contul cu drepturi minime, atributele `SqlFact` / `SqlTheory`; `SearchPlansPopulatedAsync` (verificarea prealabilă a testelor „secrete în planuri”, reîncercată când memoria de planuri a fost golită) |
+| `Integration/SqlTestDatabase.cs` | Baza de test, contul cu drepturi minime, atributele `SqlFact` / `SqlTheory`; `SearchPlansAsync` (căutarea în Query Store și în planurile păstrate; nu își găsește niciodată propriul plan), `SearchPlansPopulatedAsync` (verificarea prealabilă a testelor „secrete în planuri”; când serverul își golește planurile, `SearchCacheAtOnceAsync` rulează și caută într-un singur lot) |
+| `Integration/PlanSearchIntegrationTests.cs` | Testele acestor căutări (o căutare nu se găsește pe ea însăși; căutarea într-un singur lot) |
 | `Integration/MlServerIntegrationTests.cs` | Partea C# cu serverul Python real (pornire la cerere, token, job, oprire la inactivitate); rulează doar cu `LICENTA_TEST_ML` setat; atributul `MlFact` |
 | `Ml/MlServerHostTests.cs` | Ciclul de viață al serverului ML, cu lansator și ceas false |
 | `Ml/` (restul) | Clientul și canalul HTTP pe un server fals, contractele JSON, opțiunile, lansatorul (fără proces), înregistrarea serviciilor |

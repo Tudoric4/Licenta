@@ -351,6 +351,13 @@ confirmat, iar bara de informații spune rezultatul: salvat (cu „M din N pân�
 când pragul nu este 0), neadăugat pentru că poza există deja sau este aproape identică cu una
 de test, ori deja confirmat. La cameră, butoanele apar doar pentru un rezultat înregistrat.
 
+Care este „rezultatul ales”: rândul selectat în listă, când există unul. **Cât rulează o
+inspecție, doar un rând selectat** — ce se vede atunci se schimbă cu fiecare poză, iar un
+răspuns nu are voie să ajungă pe alt rezultat decât cel numit pe card în clipa apăsării (fără
+rând selectat, butoanele nu apar). Cu nimic în rulare și fără selecție, rezultatul afișat. La
+sfârșitul unei rulări pagina arată din nou rândul selectat. Cardul numește mereu poza la care
+se referă, iar cât este deschis panoul Brush lista este blocată.
+
 **Training.** Un card „Re-training” pentru proiectul ales: pozele în așteptare și pragul (câmp
 numeric + „Save”, Admin), butonul „Retrain now” (cere confirmare), progresul pe etape și
 butonul de oprire comune cu antrenarea, istoricul re-antrenărilor (declanșare, decizie cu
