@@ -991,6 +991,73 @@ public sealed class DatasetViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_project_without_active_types_warns_at_the_top_of_the_page_before_any_image_is_selected()
+    {
+        var changes = new List<string?>();
+        _vm.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+        await OpenAsync(images: [TestData.Image(1, ImageLabel.Defect)], types: [TestData.Type(1, 1, "Off", active: false)]);
+
+        Assert.Null(_vm.SelectedImage);
+        Assert.Equal(TextKeys.DatasetWarningNoDefectTypes, _vm.DefectTypesWarning);
+        Assert.Contains(nameof(DatasetViewModel.DefectTypesWarning), changes);
+    }
+
+    [Fact]
+    public async Task A_project_with_an_active_type_has_no_warning()
+    {
+        await OpenAsync(images: [TestData.Image(1, ImageLabel.Defect)]);
+
+        Assert.Equal(string.Empty, _vm.DefectTypesWarning);
+    }
+
+    [Fact]
+    public async Task The_warning_goes_away_when_the_page_is_opened_again_after_a_type_was_added()
+    {
+        await OpenAsync(types: [TestData.Type(1, 1, "Off", active: false)]);
+        Assert.Equal(TextKeys.DatasetWarningNoDefectTypes, _vm.DefectTypesWarning);
+
+        var changes = new List<string?>();
+        _vm.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+        await OpenAsync(types: [TestData.Type(1, 1, "Off", active: false), TestData.Type(2, 2, "Scratch")]);
+
+        Assert.Equal(string.Empty, _vm.DefectTypesWarning);
+        Assert.Contains(nameof(DatasetViewModel.DefectTypesWarning), changes);
+        Assert.Equal("Scratch", _vm.ActiveType?.Name);
+    }
+
+    [Fact]
+    public async Task An_archived_project_without_types_has_no_warning_because_nothing_can_be_marked_anyway()
+    {
+        await OpenAsync(TestData.Project(1, archived: true), types: [TestData.Type(1, 1, "Off", active: false)]);
+
+        Assert.Equal(string.Empty, _vm.DefectTypesWarning);
+    }
+
+    [Fact]
+    public async Task Types_that_could_not_be_read_do_not_claim_that_the_project_has_none()
+    {
+        _projects.ListResult = new ProjectListResult(DatasetStatus.Done, [TestData.Project(1)]);
+        _projects.TypesResult = new DefectTypeListResult(DatasetStatus.NotAuthorized, []);
+        _dataset.ListResult = new ImageListResult(DatasetStatus.Done, []);
+
+        await _vm.OnNavigatedToAsync();
+
+        Assert.Equal(string.Empty, _vm.DefectTypesWarning);
+    }
+
+    [Fact]
+    public async Task The_warning_is_dropped_when_no_project_is_selected_any_more()
+    {
+        await OpenAsync(types: [TestData.Type(1, 1, "Off", active: false)]);
+        Assert.Equal(TextKeys.DatasetWarningNoDefectTypes, _vm.DefectTypesWarning);
+
+        _vm.SelectedProject = null;
+
+        Assert.Equal(string.Empty, _vm.DefectTypesWarning);
+    }
+
+    [Fact]
     public async Task A_project_without_active_types_asks_for_one()
     {
         await OpenAsync(images: [TestData.Image(1, ImageLabel.Defect)], types: [TestData.Type(1, 1, "Off", active: false)]);

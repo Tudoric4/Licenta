@@ -669,6 +669,9 @@
   <data name="Dataset_Hint_NoDefectTypes" xml:space="preserve">
     <value>Proiectul nu are niciun tip de defect activ. Adaugă unul în pagina Proiecte.</value>
   </data>
+  <data name="Dataset_Warning_NoDefectTypes" xml:space="preserve">
+    <value>Proiectul nu are niciun tip de defect activ, deci defectele nu pot fi marcate cu Brush. Deschide pagina Proiecte, alege acest proiect și adaugă un tip la „Tipurile de defecte”, apoi revino aici.</value>
+  </data>
   <data name="Dataset_Brush_Type" xml:space="preserve">
     <value>Tip de defect</value>
   </data>

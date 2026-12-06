@@ -295,6 +295,7 @@ public static class TextKeys
     public const string DatasetHintSelectImage = "Dataset_Hint_SelectImage";
     public const string DatasetHintOkImage = "Dataset_Hint_OkImage";
     public const string DatasetHintNoDefectTypes = "Dataset_Hint_NoDefectTypes";
+    public const string DatasetWarningNoDefectTypes = "Dataset_Warning_NoDefectTypes";
     public const string DatasetMarkAsOk = "Dataset_MarkAsOk";
     public const string DatasetMarkAsDefect = "Dataset_MarkAsDefect";
     public const string DatasetMarkOkConfirmTitle = "Dataset_MarkOk_ConfirmTitle";

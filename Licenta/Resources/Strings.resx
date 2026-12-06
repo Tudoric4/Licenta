@@ -669,6 +669,9 @@
   <data name="Dataset_Hint_NoDefectTypes" xml:space="preserve">
     <value>The project has no active defect type. Add one on the Projects page.</value>
   </data>
+  <data name="Dataset_Warning_NoDefectTypes" xml:space="preserve">
+    <value>This project has no active defect type, so defects cannot be marked with the Brush. Open the Projects page, select this project and add a type under "Defect types", then come back here.</value>
+  </data>
   <data name="Dataset_Brush_Type" xml:space="preserve">
     <value>Defect type</value>
   </data>

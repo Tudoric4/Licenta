@@ -95,6 +95,9 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     private int _editorVersion;
     private bool _settingSelection;
 
+    // True once the types of the selected project were read and none of them is active.
+    private bool _noActiveTypes;
+
     public DatasetViewModel(
         IProjectService projects,
         IDatasetService dataset,
@@ -151,12 +154,20 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     /// <summary>The defect types the brush can paint: the active ones of the project.</summary>
     public ObservableCollection<DefectType> DefectTypes { get; } = [];
 
+    /// <summary>
+    /// Shown at the top of the page, whether or not an image is selected: the project can be
+    /// changed but has no active defect type, so nothing can be marked on any of its images.
+    /// Empty otherwise, and until the types of the selected project have been read.
+    /// </summary>
+    public string DefectTypesWarning =>
+        _noActiveTypes && CanChangeProject ? Localizer[TextKeys.DatasetWarningNoDefectTypes] : string.Empty;
+
     public IReadOnlyList<Choice<ImageLabel>> Labels { get; }
 
     public IReadOnlyList<Choice<ImageFilter>> Filters { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasProject), nameof(CanChangeProject))]
+    [NotifyPropertyChangedFor(nameof(HasProject), nameof(CanChangeProject), nameof(DefectTypesWarning))]
     public partial ProjectInfo? SelectedProject { get; set; }
 
     public bool HasProject => SelectedProject is not null;
@@ -516,6 +527,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         RefreshEvaluationTexts();
         OnPropertyChanged(nameof(LabelToggleText));
         OnPropertyChanged(nameof(EditorHint));
+        OnPropertyChanged(nameof(DefectTypesWarning));
         ClearMessages();
     }
 
@@ -744,6 +756,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             Images.Clear();
             DefectTypes.Clear();
             ActiveType = null;
+            SetNoActiveTypes(false);
             UpdateSummary();
             ClearEvaluation();
         }
@@ -777,6 +790,9 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         }
 
         ActiveType = DefectTypes.FirstOrDefault(t => t.DefectTypeId == activeId) ?? DefectTypes.FirstOrDefault();
+
+        // Only when the list was read: after a failed read nothing is known about the types.
+        SetNoActiveTypes(types.Status == DatasetStatus.Done && DefectTypes.Count == 0);
         await LoadImagesAsync(project, token);
         if (SelectedProject?.ProjectId == project.ProjectId)
         {
@@ -1107,6 +1123,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         Images.Clear();
         DefectTypes.Clear();
         ActiveType = null;
+        SetNoActiveTypes(false);
         UpdateSummary();
         ClearEvaluation();
         OnBusyChanged();
@@ -1135,4 +1152,15 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     }
 
     partial void OnActiveTypeChanged(DefectType? value) => NotifyEditorCommands();
+
+    private void SetNoActiveTypes(bool value)
+    {
+        if (_noActiveTypes == value)
+        {
+            return;
+        }
+
+        _noActiveTypes = value;
+        OnPropertyChanged(nameof(DefectTypesWarning));
+    }
 }

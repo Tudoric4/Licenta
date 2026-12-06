@@ -76,6 +76,8 @@
                         Message="{Binding ErrorMessage}" />
             <views:MessageBar x:Name="InfoBar" Severity="Success" Margin="0,0,0,8"
                         Message="{Binding InfoMessage}" />
+            <views:MessageBar x:Name="DefectTypesWarningBar" Severity="Warning" Margin="0,0,0,8"
+                        Message="{Binding DefectTypesWarning, Mode=OneWay}" />
         </StackPanel>
 
         <!-- Progress: a counted bar during import, an indeterminate one for everything else -->

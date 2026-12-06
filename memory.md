@@ -78,6 +78,27 @@ Cerut de utilizator: un fișier `start` în folder, cu care pornește aplicația
   (`NoDefaultCurrentDirectoryInExePath` este setat); se rulează cu `.\start.bat`. La dublu clic
   nu contează.
 
+## Avertismentul „proiectul nu are tipuri de defecte” (2026-12-06, după Pasul 8)
+
+Raportat de utilizator la prima folosire pe `LicentaDb`: „dacă am făcut o poză cu camera nu
+merge brush-ul, nu pot selecta tipul de eroare”. Cauza (citită din bază, fără a o schimba):
+proiectul lui nu avea niciun tip de defect; tipurile se adaugă în pagina Projects. Pagina
+Dataset spunea asta doar într-un rând de sub poză, ușor de ratat, iar lista „Defect type” era
+pur și simplu goală.
+
+- **Reparat:** pagina Dataset arată sus, sub butoane, o bară galbenă (`DefectTypesWarningBar`)
+  cât proiectul ales nu este arhivat și nu are niciun tip de defect activ, indiferent dacă este
+  aleasă o poză; textul spune unde se adaugă tipul. `DatasetViewModel.DefectTypesWarning`
+  (gol până când tipurile au fost citite, gol dacă citirea a eșuat), textul
+  `Dataset_Warning_NoDefectTypes` (en + ro). Rândul de sub poză a rămas.
+- **Verificat:** build cu 0 avertismente; 6 teste noi în `DatasetViewModelTests`; suita C# fără
+  SQL și ML: 3862 trec, 229 sărite, 0 picate (baza și serverul ML nu au fost atinse de
+  schimbare). În aplicație, pe o bază de probă (`LicentaVerifyWarn`, ștearsă): proiect nou fără
+  tipuri → bara apare în pagina Dataset; după adăugarea unui tip în Projects și revenire, bara
+  dispare. Fără review independent (schimbare mică, doar de afișare).
+- De hotărât de utilizator: adăugarea unui tip de defect direct din pagina Dataset, fără drumul
+  prin Projects (nu s-a făcut).
+
 ## Ce s-a făcut la Pasul 8
 
 Contractul pasului este `docs/feedback.md` (decizii, fișiere pe disc, migrarea 009, jobul
