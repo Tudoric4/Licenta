@@ -163,7 +163,7 @@ public sealed class DatasetEvaluationServiceTests : IDisposable
         var thresholds = parameters.GetProperty("thresholds");
         Assert.Equal(50, thresholds.GetProperty("min_ok_images").GetInt32());
         Assert.Equal(12, thresholds.GetProperty("min_images_per_defect_type").GetInt32());
-        Assert.Equal(600, thresholds.GetProperty("min_test_images").GetInt32());
+        Assert.Equal(736, thresholds.GetProperty("min_test_images").GetInt32());
         Assert.Equal(995, thresholds.GetProperty("target_permille").GetInt32());
 
         var types = parameters.GetProperty("defect_types").EnumerateArray().ToList();

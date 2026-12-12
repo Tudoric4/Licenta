@@ -25,6 +25,7 @@ namespace Licenta.Tests.Integration;
 /// database is the fake of the unit tests (the SQL side is covered by the integration tests of the
 /// repository). Runs only with <c>LICENTA_TEST_ML</c> set.
 /// </summary>
+[Collection(MlServerTests.Name)]
 public sealed class MlInspectionIntegrationTests : IDisposable
 {
     private const int Folds = 2;

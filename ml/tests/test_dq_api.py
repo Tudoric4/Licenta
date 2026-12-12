@@ -98,7 +98,7 @@ def test_job_succeeds_with_the_documented_result(api: TestClient, dataset: Synth
             "group": "quantity",
             "severity": "warning",
             "class_index": None,
-            "values": {"have": 3, "need": 4, "missing": 1, "supported_permille": 0},
+            "values": {"have": 3, "need": 4, "missing": 1, "supported_permille": 292},
             "image_ids": [],
             "image_count": 0,
         }

@@ -36,10 +36,28 @@ Projects (și după ce proiectul are imagini):
 | `MinImagesPerDefectType` | 30 | 5–100000 | Câte poze trebuie să conțină fiecare tip de defect activ |
 | `TargetAccuracyPermille` | 990 | 900–999 | Ținta de acuratețe a proiectului, în miimi (990 = 99,0%) |
 
-Din țintă rezultă mărimea necesară a setului de test, prin regula celor trei (cu `n` poze și
-zero greșeli se poate susține o rată de eroare de cel mult `3/n`):
-`min_test_images = ceil(3000 / (1000 − TargetAccuracyPermille))` — 300 pentru 99%, 3000 pentru
-99,9%, 30 pentru 90%. Calculul se face în aplicație (`QualityThresholds.MinTestImages`).
+Din țintă rezultă mărimea necesară a setului de test. Pagina Training spune că ținta este
+susținută doar când **limita de jos** a intervalului exact de 95% (Clopper–Pearson, cu două
+cozi egale) al acurateței măsurate pe setul de test atinge ținta (`docs/antrenare.md`,
+`TrainingMetrics.TargetSupported`). Cu `n` poze de test, toate judecate corect, limita de jos
+este `0,025^(1/n)`; mai sus de atât nu poate ajunge niciun rezultat. De aceea:
+
+`min_test_images` = cel mai mic `n` cu `0,025^(1/n) ≥ TargetAccuracyPermille / 1000`
+
+| Țintă | 90% | 95% | 98% | 99% | 99,5% | 99,9% |
+|---|---|---|---|---|---|---|
+| Poze de test necesare | 36 | 72 | 183 | **368** | 736 | 3688 |
+
+Calculul se face în aplicație, într-un singur loc: `QualityThresholds.MinTestImages` întoarce
+`TrainingMetrics.MinTestImagesForTarget`, aceeași funcție din care pagina Training își ia
+numărul din mesajul „sunt necesare cel puțin N”. Evaluarea și raportul unui model nu pot
+cere deci două mărimi diferite pentru aceeași țintă (un test le compară pentru fiecare țintă
+permisă, 900–999).
+
+Până la versiunea aceasta mărimea venea din regula celor trei (`ceil(3000 / (1000 − țintă))`:
+300 pentru 99%), o aproximare a limitei cu **o singură** coadă de 5%. Era mai mică decât cere
+intervalul cu două cozi afișat de pagina Training (368), deci un proiect putea primi verde la
+evaluare și apoi „setul de test este prea mic” la antrenare.
 
 ## Verificările
 
@@ -64,12 +82,24 @@ dreptunghiul cu conținut (`content`), fără marginile completate cu negru.
 | `no_ok_in_test` | error | Există poze OK, dar niciuna în test | — |
 | `no_defect_in_test` | error | Există poze cu defect, dar niciuna în test | — |
 | `defect_type_not_in_test` | warning | Un tip activ are poze, dar niciuna în test | `class_index` |
-| `test_set_too_small` | warning | Poze în test < `min_test_images` | `have`, `need`, `missing`, `supported_permille` (acuratețea care se poate susține cu setul actual: `1000 − ceil(3000 / have)`, minimum 0) |
+| `test_set_too_small` | warning | Poze în test < `min_test_images` | `have`, `need`, `missing`, `supported_permille` (cea mai mare țintă, în miimi, pe care o poate susține setul actual dacă nicio poză nu este greșită: cel mai mare `t` cu `0,025^(1/have) ≥ t / 1000`; 0 fără poze de test, cel mult 999) |
 | `unannotated_defect_images` | warning | Poze cu eticheta „defect” fără mască | `count`; imagini |
 | `defect_type_imbalance` | warning | Cel mai mare număr de poze pe un tip activ > 5 × cel mai mic (ambele > 0) | `largest`, `smallest`, `largest_class_index`, `smallest_class_index` |
 
 „Poze care conțin tipul k” se numără din fișierele măștilor (cel puțin un pixel cu valoarea
 k în `content`), nu din bază.
+
+`supported_permille` și `min_test_images` sunt două fețe ale aceleiași comparații:
+`supported_permille(n) ≥ țintă` exact când `n ≥ min_test_images(țintă)` (368 de poze → 990;
+367 → 989). Exemple: 5 poze → 478, 76 → 952, 300 → 987.
+
+**Rapoartele deja salvate** păstrează numerele cu care au fost calculate (regula celor trei:
+`need` 300 pentru 99%, `supported_permille = 1000 − ceil(3000 / have)`). Sunt text stocat, se
+citesc și se afișează neschimbate; aplicația nu verifică aceste două numere față de țintă.
+Ștampila datasetului nu conține `min_test_images`, deci o evaluare făcută înainte de schimbare
+rămâne „actuală” până la prima schimbare a datasetului sau a pragurilor: un proiect cu
+300–367 de poze de test (la ținta de 99%) își păstrează până atunci verdictul vechi, fără
+constatarea `test_set_too_small`. O evaluare nouă o adaugă.
 
 ### Calitate (`quality`)
 

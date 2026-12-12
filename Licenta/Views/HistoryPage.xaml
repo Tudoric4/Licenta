@@ -15,20 +15,7 @@
         <Style x:Key="NamedHistoryItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
             <Setter Property="AutomationProperties.Name" Value="{Binding Title, Mode=OneWay}" />
         </Style>
-        <Style x:Key="ListTitleText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-        </Style>
-        <Style x:Key="ListSecondaryText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+        <!-- ListTitleText and ListSecondaryText (the lines of a list entry) are in App.xaml. -->
         <Style x:Key="DefectMarker" TargetType="Border">
             <Setter Property="Width" Value="6" />
             <Setter Property="CornerRadius" Value="3" />

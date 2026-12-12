@@ -148,7 +148,8 @@ internal sealed class DatasetService : IDatasetService
             return new ImportResult(DatasetStatus.InvalidInput, 0, 0, 0, 0, 0, Cancelled: false);
         }
 
-        var name = string.Create(CultureInfo.InvariantCulture, $"camera-{_time.GetUtcNow():yyyyMMdd-HHmmss}.png");
+        // The name is what the user reads in the list: the time on their own clock, not UTC.
+        var name = string.Create(CultureInfo.InvariantCulture, $"camera-{_time.GetLocalNow():yyyyMMdd-HHmmss}.png");
         return await ImportAsync(
             project,
             1,

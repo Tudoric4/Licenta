@@ -31,27 +31,7 @@
         <Style x:Key="NamedResultItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
             <Setter Property="AutomationProperties.Name" Value="{Binding Title, Mode=OneWay}" />
         </Style>
-        <Style x:Key="ListTitleText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-        </Style>
-        <!-- A secondary line of a list entry: wraps instead of being cut and stays readable on the selection colour. -->
-        <Style x:Key="ListSecondaryText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-            <Style.Triggers>
-                <Trigger Property="Text" Value="{x:Null}">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                </Trigger>
-                <Trigger Property="Text" Value="">
-                    <Setter Property="Visibility" Value="Collapsed" />
-                </Trigger>
-                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
-                </DataTrigger>
-            </Style.Triggers>
-        </Style>
+        <!-- ListTitleText and ListSecondaryText (the lines of a list entry) are in App.xaml. -->
     </Page.Resources>
     <Grid Margin="32,16,32,24">
         <Grid.RowDefinitions>

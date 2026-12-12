@@ -21,6 +21,7 @@ namespace Licenta.Tests.Integration;
 /// exactly those of the training report: the same code measures both. Runs only with
 /// <c>LICENTA_TEST_ML</c> set.
 /// </summary>
+[Collection(MlServerTests.Name)]
 public sealed class MlModelEvaluationIntegrationTests : IDisposable
 {
     private const int Folds = 2;

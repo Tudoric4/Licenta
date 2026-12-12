@@ -714,6 +714,7 @@ public sealed class DatasetServiceImportTests : IDisposable
     [Fact]
     public async Task A_camera_frame_is_imported_as_a_png_named_after_the_time()
     {
+        _time.Zone = TimeZoneInfo.Utc;
         var bgra = new byte[64 * 48 * 4];
         for (var i = 0; i < bgra.Length; i += 4)
         {
@@ -734,6 +735,21 @@ public sealed class DatasetServiceImportTests : IDisposable
         Assert.Equal(48, row.Height);
         using var work = TestImages.Decode(_store.Files[ProjectPaths.Work(_project.StorageKey, row.FileKey)]);
         Assert.True(TestImages.IsClose(work.GetPixel(256, 256), new SKColor(200, 0, 0)));
+    }
+
+    // The clock of the test stands at 2026-01-01 00:00:00 UTC.
+    [Theory]
+    [InlineData(2, "camera-20260101-020000.png")]
+    [InlineData(3, "camera-20260101-030000.png")]
+    [InlineData(-5, "camera-20251231-190000.png")]
+    public async Task A_camera_frame_is_named_after_the_local_time_not_utc(int hoursFromUtc, string expected)
+    {
+        _time.Zone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(hoursFromUtc), "test", "test");
+
+        var result = await _service.ImportFrameAsync(_project, new CameraFrame(64, 48, new byte[64 * 48 * 4]), ImageLabel.Ok);
+
+        Assert.Equal(DatasetStatus.Done, result.Status);
+        Assert.Equal(expected, Assert.Single(_repository.AddedRows).OriginalName);
     }
 
     [Fact]

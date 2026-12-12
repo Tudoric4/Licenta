@@ -658,7 +658,7 @@
     <value>Not marked yet</value>
   </data>
   <data name="Dataset_Summary" xml:space="preserve">
-    <value>{0} images: {1} OK, {2} with defects, {3} in the test set</value>
+    <value>Images: {0} ({1} OK, {2} with defects, {3} in the test set)</value>
   </data>
   <data name="Dataset_Hint_SelectImage" xml:space="preserve">
     <value>Select an image from the list to see it here.</value>
@@ -880,7 +880,7 @@
     <value>Target accuracy (%)</value>
   </data>
   <data name="Projects_Thresholds_TargetInfo" xml:space="preserve">
-    <value>The test set must hold 3 / (1 − target) pictures to support the target: 300 for 99%.</value>
+    <value>The test set must be large enough for the lower bound of the 95% interval to reach the target when no picture is judged wrong: 368 pictures for 99%.</value>
   </data>
   <data name="Projects_Err_InvalidThresholds" xml:space="preserve">
     <value>The dataset requirements are not valid. OK pictures: at least {0}; pictures per defect type: at least {1}; neither above {2}; target accuracy between {3} and {4}%.</value>

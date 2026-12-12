@@ -28,7 +28,21 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="320" />
+            <!-- The image list gives part of its width to the editor while the camera panel is open: on the
+                 default window the three columns do not fit otherwise, and the Brush buttons end up one
+                 under another. The names in the list are cut with an ellipsis, as they already are. -->
+            <ColumnDefinition>
+                <ColumnDefinition.Style>
+                    <Style TargetType="ColumnDefinition">
+                        <Setter Property="Width" Value="320" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCameraOpen}" Value="True">
+                                <Setter Property="Width" Value="240" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ColumnDefinition.Style>
+            </ColumnDefinition>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
@@ -143,8 +157,10 @@
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
                                 <TextBlock Text="{Binding Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding DetailText, Mode=OneWay}" TextTrimming="CharacterEllipsis" FontSize="12"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <!-- The colour comes from the style (it changes on the selected row); a colour set
+                                     here would win over it. One line, cut: the rows have a fixed height. -->
+                                <TextBlock Text="{Binding DetailText, Mode=OneWay}" Style="{StaticResource ListSecondaryText}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
@@ -358,21 +374,25 @@
         </TabControl>
 
         <!-- Camera -->
-        <ui:Card x:Name="CameraCard" Grid.Row="4" Grid.Column="2" Width="340" Margin="16,0,0,0" VerticalAlignment="Top"
+        <!-- 280 wide: 250 inside the card, which a 4:3 frame fills at a height of 188. Together with the
+             narrower list this leaves the editor about 140 more than before on the default window. -->
+        <ui:Card x:Name="CameraCard" Grid.Row="4" Grid.Column="2" Width="280" Margin="16,0,0,0" VerticalAlignment="Top"
                  Visibility="{Binding IsCameraOpen, Converter={StaticResource BooleanToVisibility}}">
             <StackPanel>
                 <TextBlock Text="{loc:Loc Dataset_Camera_Title}" Style="{StaticResource SectionTitleStyle}" />
-                <Border Background="Black" CornerRadius="4" Height="230">
+                <Border Background="Black" CornerRadius="4" Height="188">
                     <Image x:Name="CameraPreview" Stretch="Uniform" />
                 </Border>
                 <TextBlock Text="{loc:Loc Dataset_Camera_Explanation}" TextWrapping="Wrap" Margin="0,8,0,0"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-                    <ui:Button x:Name="CloseCameraButton" Content="{loc:Loc Dataset_Camera_Close}" Margin="0,0,8,0"
+                <!-- A WrapPanel: in a language with longer words the two buttons go one under the other
+                     instead of being cut. -->
+                <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
+                    <ui:Button x:Name="CloseCameraButton" Content="{loc:Loc Dataset_Camera_Close}" Margin="0,4,8,0"
                                Command="{Binding CloseCameraCommand}" />
                     <ui:Button x:Name="CaptureButton" Content="{loc:Loc Dataset_Camera_Capture}" Appearance="Primary"
-                               Icon="{ui:SymbolIcon Camera24}" Command="{Binding CaptureCommand}" />
-                </StackPanel>
+                               Margin="0,4,0,0" Icon="{ui:SymbolIcon Camera24}" Command="{Binding CaptureCommand}" />
+                </WrapPanel>
             </StackPanel>
         </ui:Card>
     </Grid>
