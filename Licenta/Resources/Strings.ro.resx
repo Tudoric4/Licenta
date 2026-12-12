@@ -1443,6 +1443,45 @@
   <data name="Training_Validation_Threshold" xml:space="preserve">
     <value>Pragul de decizie: {0}, ales pentru cel mult {1}% defecte ratate. La acest prag: defecte ratate: {2}, rebuturi false: {3}.</value>
   </data>
+  <data name="Training_FalseRejectWarning" xml:space="preserve">
+    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Antrenează din nou cu o rată de ratări permisă mai mare ca să fie respinse mai puține piese bune.</value>
+  </data>
+  <data name="Training_Tradeoff_Title" xml:space="preserve">
+    <value>Ce ar costa fiecare rată de ratări permisă (validare)</value>
+  </data>
+  <data name="Training_Tradeoff_Name" xml:space="preserve">
+    <value>Costul fiecărei rate de ratări permise</value>
+  </data>
+  <data name="Training_Tradeoff_Header_Rate" xml:space="preserve">
+    <value>Rată de ratări permisă</value>
+  </data>
+  <data name="Training_Tradeoff_Header_Missed" xml:space="preserve">
+    <value>Defecte ratate</value>
+  </data>
+  <data name="Training_Tradeoff_Header_FalseRejects" xml:space="preserve">
+    <value>Piese bune respinse</value>
+  </data>
+  <data name="Training_Tradeoff_Header_Threshold" xml:space="preserve">
+    <value>Prag</value>
+  </data>
+  <data name="Training_Tradeoff_Rate" xml:space="preserve">
+    <value>{0}%</value>
+  </data>
+  <data name="Training_Tradeoff_RateUsed" xml:space="preserve">
+    <value>{0}% (folosită)</value>
+  </data>
+  <data name="Training_Tradeoff_Count" xml:space="preserve">
+    <value>{0} din {1}</value>
+  </data>
+  <data name="Training_Tradeoff_CountPercent" xml:space="preserve">
+    <value>{0} din {1} ({2}%)</value>
+  </data>
+  <data name="Training_Tradeoff_RowName" xml:space="preserve">
+    <value>Rată de ratări permisă {0}: defecte ratate {1}, piese bune respinse {2}, prag {3}</value>
+  </data>
+  <data name="Training_FalseRejectWarning_AtMaximum" xml:space="preserve">
+    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Rata de ratări permisă este deja la maximum: datasetul are nevoie de poze cu defect mai clare sau mai multe.</value>
+  </data>
   <data name="Training_ChampionConfirm_Title" xml:space="preserve">
     <value>Faci acest model champion?</value>
   </data>

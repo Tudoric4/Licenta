@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Licenta.Core.Storage;
@@ -38,7 +39,13 @@ public sealed record TrainingModelFiles(
 /// <summary>Per-image AUROC of each of the three models alone (0 to 1).</summary>
 public sealed record ModelAurocs(double Patchcore, double Segformer, double Unetpp);
 
-/// <summary>The out-of-fold predictions on the training part, from which the threshold was chosen.</summary>
+/// <summary>The threshold one allowed miss rate would have chosen on the validation predictions, and what it would cost there.</summary>
+public sealed record ValidationTradeoffRow(int MaxMissRatePermille, double Threshold, int Missed, int FalseRejects);
+
+/// <summary>
+/// The out-of-fold predictions on the training part, from which the threshold was chosen.
+/// <see cref="Tradeoff"/> is null for reports of engines before 0.9.0, which did not send it.
+/// </summary>
 public sealed record TrainingValidation(
     int Folds,
     int Images,
@@ -49,7 +56,8 @@ public sealed record TrainingValidation(
     double Threshold,
     int MaxMissRatePermille,
     int Missed,
-    int FalseRejects);
+    int FalseRejects,
+    IReadOnlyList<ValidationTradeoffRow>? Tradeoff = null);
 
 /// <summary>How one active defect type did on the test set; <see cref="Iou"/> is null when nothing was predicted or marked.</summary>
 public sealed record DefectTypeTestResult(int ClassIndex, int Images, int Detected, int TypeCorrect, double? Iou);
@@ -99,6 +107,12 @@ public static class TrainingReportJson
     private const double MaxDurationSeconds = 7 * 24 * 3600;
     private const int MaxCount = TrainingRules.MaxImages;
     private const double ConfidenceTolerance = 1e-9;
+
+    /// <summary>Most rows of <c>validation.tradeoff</c> (the server sends 7 or 8).</summary>
+    private const int MaxTradeoffRows = 16;
+
+    /// <summary>The first engine version that sends <c>validation.tradeoff</c>.</summary>
+    private static readonly (int Major, int Minor) TradeoffSince = (0, 9);
 
     /// <summary>The report in <paramref name="json"/>, or null when it is not a valid one.</summary>
     public static TrainingReport? TryParse(string? json)
@@ -187,6 +201,22 @@ public static class TrainingReportJson
             writer.WriteNumber("max_miss_rate_permille", validation.MaxMissRatePermille);
             writer.WriteNumber("missed", validation.Missed);
             writer.WriteNumber("false_rejects", validation.FalseRejects);
+            if (validation.Tradeoff is { } tradeoff)
+            {
+                writer.WriteStartArray("tradeoff");
+                foreach (var row in tradeoff)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteNumber("max_miss_rate_permille", row.MaxMissRatePermille);
+                    writer.WriteNumber("threshold", row.Threshold);
+                    writer.WriteNumber("missed", row.Missed);
+                    writer.WriteNumber("false_rejects", row.FalseRejects);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteEndObject();
 
             WriteTest(writer, report.Test);
@@ -343,7 +373,7 @@ public static class TrainingReportJson
 
         var dataset = ParseDataset(root.GetProperty("dataset"));
         var models = ParseModels(root.GetProperty("models"));
-        var validation = ParseValidation(root.GetProperty("validation"));
+        var validation = ParseValidation(root.GetProperty("validation"), engineVersion!);
         var test = ParseTest(root.GetProperty("test"));
 
         // The parts of one report describe the same dataset.
@@ -407,13 +437,13 @@ public static class TrainingReportJson
         return new ModelFileInfo(expectedName, sha!, size);
     }
 
-    private static TrainingValidation ParseValidation(JsonElement element)
+    private static TrainingValidation ParseValidation(JsonElement element, string engineVersion)
     {
         var ok = Int(element.GetProperty("ok"), 0, MaxCount);
         var defect = Int(element.GetProperty("defect"), 0, MaxCount);
         var images = Int(element.GetProperty("images"), 0, MaxCount);
         Require(images == ok + defect);
-        return new TrainingValidation(
+        var validation = new TrainingValidation(
             Int(element.GetProperty("folds"), 2, 10),
             images,
             ok,
@@ -424,6 +454,81 @@ public static class TrainingReportJson
             Int(element.GetProperty("max_miss_rate_permille"), TrainingRules.MinMissRatePermille, TrainingRules.MaxMissRatePermille),
             Int(element.GetProperty("missed"), 0, defect),
             Int(element.GetProperty("false_rejects"), 0, ok));
+
+        if (element.TryGetProperty("tradeoff", out var tradeoff))
+        {
+            return validation with { Tradeoff = ParseTradeoff(tradeoff, validation) };
+        }
+
+        // Only a report of an engine older than the field (one stored before it) may lack it.
+        Require(!CarriesTradeoff(engineVersion));
+        return validation;
+    }
+
+    /// <summary>
+    /// Whether the engine that wrote a report sends <c>validation.tradeoff</c> (0.9.0 and later).
+    /// A version whose major and minor numbers cannot be read is held to the newest contract.
+    /// </summary>
+    internal static bool CarriesTradeoff(string engineVersion)
+    {
+        var core = engineVersion.AsSpan();
+        var suffix = core.IndexOfAny('+', '-');
+        if (suffix >= 0)
+        {
+            core = core[..suffix];
+        }
+
+        Span<Range> parts = stackalloc Range[3];
+        if (core.Split(parts, '.') < 2
+            || !int.TryParse(core[parts[0]], NumberStyles.None, CultureInfo.InvariantCulture, out var major)
+            || !int.TryParse(core[parts[1]], NumberStyles.None, CultureInfo.InvariantCulture, out var minor))
+        {
+            return true;
+        }
+
+        return major > TradeoffSince.Major || (major == TradeoffSince.Major && minor >= TradeoffSince.Minor);
+    }
+
+    /// <summary>
+    /// The rows of <c>validation.tradeoff</c>: ascending by rate, each within what its rate allows,
+    /// moving the way a threshold can (up the rates: threshold and misses never lower, false
+    /// rejects never higher), and the row of the run's own rate equal to the run's numbers.
+    /// </summary>
+    private static List<ValidationTradeoffRow> ParseTradeoff(JsonElement element, TrainingValidation validation)
+    {
+        Require(element.ValueKind == JsonValueKind.Array && element.GetArrayLength() is >= 1 and <= MaxTradeoffRows);
+        var rows = new List<ValidationTradeoffRow>(element.GetArrayLength());
+        ValidationTradeoffRow? previous = null;
+        var ownRateFound = false;
+        foreach (var item in element.EnumerateArray())
+        {
+            Require(item.ValueKind == JsonValueKind.Object);
+            var rate = Int(item.GetProperty("max_miss_rate_permille"), TrainingRules.MinMissRatePermille, TrainingRules.MaxMissRatePermille);
+            var threshold = Fraction(item.GetProperty("threshold"), 0, 1);
+            var missed = Int(item.GetProperty("missed"), 0, (int)((long)rate * validation.Defect / 1000));
+            var falseRejects = Int(item.GetProperty("false_rejects"), 0, validation.Ok);
+            var row = new ValidationTradeoffRow(rate, threshold, missed, falseRejects);
+
+            if (previous is not null)
+            {
+                Require(rate > previous.MaxMissRatePermille
+                    && threshold >= previous.Threshold
+                    && missed >= previous.Missed
+                    && falseRejects <= previous.FalseRejects);
+            }
+
+            if (rate == validation.MaxMissRatePermille)
+            {
+                Require(threshold == validation.Threshold && missed == validation.Missed && falseRejects == validation.FalseRejects);
+                ownRateFound = true;
+            }
+
+            rows.Add(row);
+            previous = row;
+        }
+
+        Require(ownRateFound);
+        return rows;
     }
 
     private static TrainingTestResult ParseTest(JsonElement element)

@@ -280,7 +280,7 @@ Rezultat: `engine_version`, `duration_seconds`, `device` și obiectul `test`, cu
 regulile obiectului `test` din rezultatul jobului `training`:
 
 ```json
-{ "engine_version": "0.8.0", "duration_seconds": 4.2, "device": "cuda", "test": { "images": 76, "…": "…" } }
+{ "engine_version": "0.9.0", "duration_seconds": 4.2, "device": "cuda", "test": { "images": 76, "…": "…" } }
 ```
 
 Coduri de eșec ale jobului: `model_unavailable` (fișier lipsă, hash diferit, conținut invalid),

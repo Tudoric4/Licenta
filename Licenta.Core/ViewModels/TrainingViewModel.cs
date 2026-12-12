@@ -16,6 +16,50 @@ using Microsoft.Extensions.Logging;
 
 namespace Licenta.Core.ViewModels;
 
+/// <summary>
+/// One row of the trade-off table of the selected model: what an allowed miss rate would have
+/// cost on the validation predictions. <see cref="IsUsed"/> marks the rate the model was trained with.
+/// </summary>
+public sealed class TrainingTradeoffRowViewModel
+{
+    public TrainingTradeoffRowViewModel(ValidationTradeoffRow row, TrainingValidation validation, ILocalizer localizer)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(validation);
+        ArgumentNullException.ThrowIfNull(localizer);
+
+        var culture = localizer.Culture;
+        Row = row;
+        IsUsed = row.MaxMissRatePermille == validation.MaxMissRatePermille;
+        RateText = localizer.Format(
+            IsUsed ? TextKeys.TrainingTradeoffRateUsed : TextKeys.TrainingTradeoffRate,
+            (row.MaxMissRatePermille / 10d).ToString("0.#", culture));
+        MissedText = localizer.Format(TextKeys.TrainingTradeoffCount, row.Missed, validation.Defect);
+        FalseRejectsText = localizer.Format(
+            TextKeys.TrainingTradeoffCountPercent,
+            row.FalseRejects,
+            validation.Ok,
+            TrainingTexts.Percent(validation.Ok == 0 ? 0 : (double)row.FalseRejects / validation.Ok, culture));
+        ThresholdText = TrainingTexts.Score(row.Threshold, culture);
+        Name = localizer.Format(TextKeys.TrainingTradeoffRowName, RateText, MissedText, FalseRejectsText, ThresholdText);
+    }
+
+    public ValidationTradeoffRow Row { get; }
+
+    public bool IsUsed { get; }
+
+    public string RateText { get; }
+
+    public string MissedText { get; }
+
+    public string FalseRejectsText { get; }
+
+    public string ThresholdText { get; }
+
+    /// <summary>The whole row in one sentence, for screen readers.</summary>
+    public string Name { get; }
+}
+
 /// <summary>One stored model in the list of the Training page; every number is recomputed from its confusion matrix.</summary>
 public sealed class TrainingModelItemViewModel
 {
@@ -244,6 +288,9 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     /// <summary>The validation numbers of the selected model (out-of-fold, on the training part).</summary>
     public ObservableCollection<string> ValidationLines { get; } = [];
 
+    /// <summary>What each allowed miss rate would have cost in validation; empty for reports that do not carry it.</summary>
+    public ObservableCollection<TrainingTradeoffRowViewModel> TradeoffRows { get; } = [];
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasProject), nameof(ReadinessText), nameof(ShowRetraining))]
     public partial ProjectInfo? SelectedProject { get; set; }
@@ -332,6 +379,14 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     public bool HasReport => _detail?.Report is not null;
 
     public string ModelThresholdText { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Set when the threshold of the selected model rejected many good parts in validation
+    /// (<see cref="TrainingRules.RejectsManyGoodParts"/>); null otherwise.
+    /// </summary>
+    public string? FalseRejectWarningText { get; private set; }
+
+    public bool HasTradeoff => TradeoffRows.Count > 0;
 
     private TrainingModelItemViewModel? DetailItem =>
         _detail?.Model is { } model ? new TrainingModelItemViewModel(model, Localizer) : null;
@@ -907,7 +962,9 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     {
         DefectTypeLines.Clear();
         ValidationLines.Clear();
+        TradeoffRows.Clear();
         ModelThresholdText = string.Empty;
+        FalseRejectWarningText = null;
         var culture = Localizer.Culture;
         if (_detail?.Report is { } report)
         {
@@ -939,6 +996,23 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
                 (validation.MaxMissRatePermille / 10d).ToString("0.#", culture),
                 validation.Missed,
                 validation.FalseRejects);
+
+            if (TrainingRules.RejectsManyGoodParts(validation))
+            {
+                // At the highest allowed rate there is no higher one to train with.
+                FalseRejectWarningText = Localizer.Format(
+                    validation.MaxMissRatePermille >= TrainingRules.MaxMissRatePermille
+                        ? TextKeys.TrainingFalseRejectWarningAtMaximum
+                        : TextKeys.TrainingFalseRejectWarning,
+                    validation.FalseRejects,
+                    validation.Ok,
+                    TrainingTexts.Percent((double)validation.FalseRejects / validation.Ok, culture));
+            }
+
+            foreach (var row in validation.Tradeoff ?? [])
+            {
+                TradeoffRows.Add(new TrainingTradeoffRowViewModel(row, validation, Localizer));
+            }
         }
 
         OnPropertyChanged(nameof(HasModelDetail));
@@ -954,6 +1028,8 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         OnPropertyChanged(nameof(ModelTargetText));
         OnPropertyChanged(nameof(IsTargetMet));
         OnPropertyChanged(nameof(ModelThresholdText));
+        OnPropertyChanged(nameof(FalseRejectWarningText));
+        OnPropertyChanged(nameof(HasTradeoff));
     }
 
     private (string Text, bool Met) TargetStatement()

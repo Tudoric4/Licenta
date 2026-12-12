@@ -17,6 +17,8 @@ Rules kept here (docs/antrenare.md, "Reguli care nu se negociază"):
 - The meta-model is fitted on the out-of-fold features. Its own out-of-fold probabilities
   (the meta-model refitted without fold k predicts fold k, standardisation included) choose
   the threshold and give the validation AUROC; the final meta-model is fitted on all of them.
+- The networks each defect class listens to in the fused map (``class_networks``) are chosen
+  on the out-of-fold maps of the train images (both fold networks of part k predict part k).
 - The final segmentation networks train on the whole train side for the median of the best
   epochs found by early stopping in the folds: no data is held back and no test data decides
   when to stop.
@@ -49,10 +51,12 @@ from licenta_ml.server.paths import InvalidPathError
 from licenta_ml.training import folds as folds_module
 from licenta_ml.training import metrics
 from licenta_ml.training.artifacts import (
+    FUSION_CLASS_NETWORKS,
     Bundle,
     FileInfo,
     ModelLoaders,
     OutputWriter,
+    SegmentationFusion,
     TrainedModel,
     default_loaders,
     save_model,
@@ -268,6 +272,14 @@ class _TrainingJob:
         self.network: Any = None
         self.bundle: Bundle | None = None
         self._stage_index = -1
+        # Fold networks kept on the CPU until the last network's fold of the same part predicts
+        # next to them (the out-of-fold maps that choose the fusion networks).
+        self._fold_states: dict[tuple[str, int], dict[str, Any]] = {}
+        both = tuple(SEGMENTATION_NETWORKS)
+        self._fusion_candidates: tuple[tuple[str, ...], ...] = (both, *((n,) for n in SEGMENTATION_NETWORKS))
+        self._fusion_tallies = {
+            candidate: {c: metrics.TypeTally() for c in self.active} for candidate in self._fusion_candidates
+        }
 
     # ---- progress ------------------------------------------------------------------------
 
@@ -343,6 +355,7 @@ class _TrainingJob:
         self._record(PURPOSE_STANDARDIZATION, "meta", None, oof.ids)
         meta_model = MetaModel.fit(oof.features, oof.labels, names)
         validation = self._validation_report(oof, meta_oof, choice)
+        fusion_networks = self._choose_fusion_networks()
 
         self._begin("patchcore_final")
         patchcore_tensors, patchcore_description, memory_patches = self._patchcore_final(train)
@@ -362,6 +375,7 @@ class _TrainingJob:
             segmentation_descriptions={n: dict(factories.loaders.describe_segmentation(n)) for n in SEGMENTATION_NETWORKS},
             meta_model=meta_model,
             threshold=choice.threshold,
+            fusion_networks=fusion_networks,
         )
 
         self._begin("testing")
@@ -535,16 +549,89 @@ class _TrainingJob:
         self.network = run.network
         held_out = [i for i in oof.ids if fold_of[i] == fold]
         start = 1 + net_index * segmentation_feature_count(len(self.active))
-        for offset in range(0, len(held_out), PREDICT_BATCH):
-            batch_ids = held_out[offset : offset + PREDICT_BATCH]
-            self.context.raise_if_cancelled()
-            images = self.store.images(batch_ids, PURPOSE_PREDICT, name, fold)
-            probabilities = predict_probabilities(self.torch, self.network, images, self.device)
-            oof.put(batch_ids, start, probability_features(self.torch, probabilities))
-            del probabilities
-            progress(0.9 + 0.1 * (offset + len(batch_ids)) / len(held_out))
+        last = net_index == len(SEGMENTATION_NETWORKS) - 1
+        earlier = self._earlier_fold_networks(net_index, fold) if last else {}
+        try:
+            for offset in range(0, len(held_out), PREDICT_BATCH):
+                batch_ids = held_out[offset : offset + PREDICT_BATCH]
+                self.context.raise_if_cancelled()
+                images = self.store.images(batch_ids, PURPOSE_PREDICT, name, fold)
+                probabilities = predict_probabilities(self.torch, self.network, images, self.device)
+                oof.put(batch_ids, start, probability_features(self.torch, probabilities))
+                if last:
+                    by_network = {n: predict_probabilities(self.torch, net, images, self.device) for n, net in earlier.items()}
+                    by_network[name] = probabilities
+                    self._tally_fusion(batch_ids, by_network)
+                    del by_network
+                del probabilities
+                progress(0.9 + 0.1 * (offset + len(batch_ids)) / len(held_out))
+        finally:
+            earlier.clear()
+        if not last:
+            self._fold_states[(name, fold)] = {
+                k: v.detach().to("cpu", copy=True) for k, v in self.network.state_dict().items()
+            }
         del run
         self._drop_network()
+
+    def _earlier_fold_networks(self, net_index: int, fold: int) -> dict[str, Any]:
+        """The fold-``fold`` networks trained before network ``net_index``, rebuilt for
+        prediction (their CPU copies are dropped)."""
+        loaders = self._factories().loaders
+        networks: dict[str, Any] = {}
+        for name in SEGMENTATION_NETWORKS[:net_index]:
+            network = loaders.build_segmentation(name, self.channels)
+            network.load_state_dict(self._fold_states.pop((name, fold)), strict=True)
+            network.eval()
+            network.requires_grad_(False)
+            networks[name] = network.to(device=self.device)
+        return networks
+
+    def _tally_fusion(self, ids: Sequence[int], by_network: Mapping[str, Any]) -> None:
+        """Adds the held-out images' maps of every fusion candidate to the out-of-fold IoU
+        counts (only counts are kept)."""
+        lookup = np.zeros(self.channels, dtype=np.uint8)
+        lookup[1:] = self.active
+        maps: dict[tuple[str, ...], npt.NDArray[np.uint8]] = {}
+        for candidate in self._fusion_candidates:
+            fusion = SegmentationFusion(
+                self.torch, FUSION_CLASS_NETWORKS, tuple(candidate for _ in self.active)
+            )
+            for network_name in candidate:
+                fusion.add(network_name, by_network[network_name])  # class_networks: read only
+            maps[candidate] = lookup[fusion.class_map()]
+        for row, image_id in enumerate(ids):
+            truth = self.store.fusion_truth(image_id)
+            if truth is None:
+                continue
+            for candidate, class_maps in maps.items():
+                metrics.tally_types(
+                    self._fusion_tallies[candidate],
+                    truth=truth,
+                    predicted_map=class_maps[row],
+                    is_defect=False,
+                    predicted_type=None,
+                )
+
+    def _choose_fusion_networks(self) -> dict[int, tuple[str, ...]]:
+        counts = {
+            candidate: {c: (t.intersection, t.union) for c, t in tallies.items()}
+            for candidate, tallies in self._fusion_tallies.items()
+        }
+        choice = metrics.choose_fusion_networks(counts, SEGMENTATION_NETWORKS)
+        for class_index in self.active:
+            ious = ", ".join(
+                "{}={}".format(
+                    "+".join(candidate),
+                    "n/a" if counts[candidate][class_index][1] == 0
+                    else f"{counts[candidate][class_index][0] / counts[candidate][class_index][1]:.4f}",
+                )
+                for candidate in self._fusion_candidates
+            )
+            _LOG.info(
+                "Fusion of class %d: out-of-fold IoU %s; listens to %s", class_index, ious, "+".join(choice[class_index])
+            )
+        return choice
 
     def _train(
         self,
@@ -640,6 +727,8 @@ class _TrainingJob:
             segmentation_descriptions=trained.segmentation_descriptions,
             meta_model=trained.meta_model,
             threshold=trained.threshold,
+            fusion=trained.meta["segmentation_fusion"],
+            fusion_networks=trained.fusion_networks,
         )
         report = measure_test(self.bundle, self.store, test, self.active, self.context.raise_if_cancelled, self._within)
         self.bundle.close()
@@ -670,6 +759,7 @@ class _TrainingJob:
             "max_miss_rate_permille": self.request.max_miss_rate_permille,
             "missed": choice.missed,
             "false_rejects": choice.false_rejects,
+            "tradeoff": metrics.threshold_tradeoff(oof.labels, meta_oof, self.request.max_miss_rate_permille),
         }
 
     def _dataset_report(self, train: Sequence[Any], test: Sequence[Any]) -> dict[str, Any]:

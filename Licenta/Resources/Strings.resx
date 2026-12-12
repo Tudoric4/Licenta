@@ -1443,6 +1443,45 @@
   <data name="Training_Validation_Threshold" xml:space="preserve">
     <value>Decision threshold: {0}, chosen for missed defects of at most {1}%. At this threshold: missed defects: {2}, false rejects: {3}.</value>
   </data>
+  <data name="Training_FalseRejectWarning" xml:space="preserve">
+    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. Train again with a higher allowed miss rate to reject fewer good parts.</value>
+  </data>
+  <data name="Training_Tradeoff_Title" xml:space="preserve">
+    <value>What each allowed miss rate would cost (validation)</value>
+  </data>
+  <data name="Training_Tradeoff_Name" xml:space="preserve">
+    <value>Cost of each allowed miss rate</value>
+  </data>
+  <data name="Training_Tradeoff_Header_Rate" xml:space="preserve">
+    <value>Allowed miss rate</value>
+  </data>
+  <data name="Training_Tradeoff_Header_Missed" xml:space="preserve">
+    <value>Defects missed</value>
+  </data>
+  <data name="Training_Tradeoff_Header_FalseRejects" xml:space="preserve">
+    <value>Good parts rejected</value>
+  </data>
+  <data name="Training_Tradeoff_Header_Threshold" xml:space="preserve">
+    <value>Threshold</value>
+  </data>
+  <data name="Training_Tradeoff_Rate" xml:space="preserve">
+    <value>{0}%</value>
+  </data>
+  <data name="Training_Tradeoff_RateUsed" xml:space="preserve">
+    <value>{0}% (used)</value>
+  </data>
+  <data name="Training_Tradeoff_Count" xml:space="preserve">
+    <value>{0} of {1}</value>
+  </data>
+  <data name="Training_Tradeoff_CountPercent" xml:space="preserve">
+    <value>{0} of {1} ({2}%)</value>
+  </data>
+  <data name="Training_Tradeoff_RowName" xml:space="preserve">
+    <value>Allowed miss rate {0}: defects missed {1}, good parts rejected {2}, threshold {3}</value>
+  </data>
+  <data name="Training_FalseRejectWarning_AtMaximum" xml:space="preserve">
+    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. The allowed miss rate is already at its maximum: the dataset needs clearer or more defect pictures.</value>
+  </data>
   <data name="Training_ChampionConfirm_Title" xml:space="preserve">
     <value>Make this model the champion?</value>
   </data>

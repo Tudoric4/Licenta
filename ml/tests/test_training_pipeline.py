@@ -7,6 +7,7 @@ The fakes have the interfaces of the real model modules; the real ones are exerc
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
 import re
@@ -25,6 +26,7 @@ from licenta_ml.training import artifacts, pipeline
 from licenta_ml.training.artifacts import FILE_NAMES, BundleError, load_bundle
 from licenta_ml.training.data import (
     PURPOSE_PATCHCORE_FIT,
+    PURPOSE_FUSION_CHOICE,
     PURPOSE_PREDICT,
     PURPOSE_SEGMENTATION_TRAIN,
     PURPOSE_SEGMENTATION_VALIDATION,
@@ -39,6 +41,7 @@ from training_synthetic import (
     RecordingContext,
     TrainingDataset,
     fake_factories,
+    fake_network,
     fingerprint,
     small_dataset,
 )
@@ -119,7 +122,7 @@ def _assert_unit(value: Any) -> None:
 def test_result_has_exactly_the_documented_shape(good_run: Run) -> None:
     result = good_run.result
     assert set(result) == {"engine_version", "duration_seconds", "device", "seed", "dataset", "models", "validation", "test"}
-    assert result["engine_version"] == __version__ == "0.8.0"
+    assert result["engine_version"] == __version__ == "0.9.0"
     assert isinstance(result["duration_seconds"], float) and result["duration_seconds"] > 0
     assert result["device"] == "cpu" and result["seed"] == 1
 
@@ -143,9 +146,18 @@ def test_result_has_exactly_the_documented_shape(good_run: Run) -> None:
     validation = result["validation"]
     assert set(validation) == {
         "folds", "images", "ok", "defect", "auroc", "model_auroc", "threshold",
-        "max_miss_rate_permille", "missed", "false_rejects",
+        "max_miss_rate_permille", "missed", "false_rejects", "tradeoff",
     }
     assert (validation["folds"], validation["images"], validation["ok"], validation["defect"]) == (2, 24, 16, 8)
+    tradeoff = validation["tradeoff"]
+    assert [row["max_miss_rate_permille"] for row in tradeoff] == [0, 5, 10, 20, 30, 50, 100]
+    for row in tradeoff:
+        assert set(row) == {"max_miss_rate_permille", "threshold", "missed", "false_rejects"}
+        assert isinstance(row["threshold"], float) and isinstance(row["missed"], int)
+    own = next(row for row in tradeoff if row["max_miss_rate_permille"] == validation["max_miss_rate_permille"])
+    assert (own["threshold"], own["missed"], own["false_rejects"]) == (
+        validation["threshold"], validation["missed"], validation["false_rejects"],
+    )
     assert validation["max_miss_rate_permille"] == 0 and validation["missed"] == 0
     assert 0 <= validation["false_rejects"] <= 16
     _assert_unit(validation["auroc"])
@@ -419,6 +431,290 @@ def test_meta_with_valid_hash_but_invalid_content_is_refused(good_run: Run) -> N
     with pytest.raises(BundleError):
         artifacts.parse_meta(b'{"a": 1, "a": 2}')
     assert artifacts.parse_meta((good_run.output / "meta.json").read_bytes())["classes"] == [0, 1, 2]
+
+
+# ---- segmentation fusion -------------------------------------------------------------------
+
+
+SEGFORMER, UNETPP = "segformer", "unetpp"
+BOTH = (SEGFORMER, UNETPP)
+
+
+def _pixels(*rows: list[float], dtype: Any = None) -> Any:
+    """(1, C, 1, len(rows)) probabilities: one pixel per row, channel 0 the background."""
+    import torch
+
+    return torch.tensor(rows, dtype=dtype or torch.float32).T.reshape(1, len(rows[0]), 1, len(rows))
+
+
+def _fuse(fusion: str, per_channel: Any, by_network: dict[str, Any]) -> list[int]:
+    import torch
+
+    fused = artifacts.SegmentationFusion(torch, fusion, per_channel)
+    for name in BOTH:
+        if name in by_network:
+            fused.add(name, by_network[name].clone())
+    return fused.class_map().ravel().tolist()
+
+
+def test_a_blind_network_left_out_of_a_class_no_longer_cancels_the_other() -> None:
+    blind = _pixels([1.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+    sees = _pixels([0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+    networks = {SEGFORMER: blind, UNETPP: sees}
+    assert _fuse("class_networks", ((UNETPP,), BOTH), networks) == [1, 0]  # class 2 still listens to both
+    assert _fuse("class_networks", ((UNETPP,), (UNETPP,)), networks) == [1, 2]
+    assert _fuse("class_networks", (BOTH, BOTH), networks) == [0, 0]
+    assert _fuse("mean_probability", None, networks) == [0, 0]
+
+
+def test_with_both_networks_everywhere_the_map_is_the_mean_rule() -> None:
+    import torch
+
+    generator = torch.Generator().manual_seed(5)
+    for channels in (2, 3, 5):
+        first = torch.softmax(torch.randn(2, channels, 16, 16, generator=generator, dtype=torch.float64) * 3, dim=1)
+        second = torch.softmax(torch.randn(2, channels, 16, 16, generator=generator, dtype=torch.float64) * 3, dim=1)
+        networks = {SEGFORMER: first, UNETPP: second}
+        assert _fuse("class_networks", (BOTH,) * (channels - 1), networks) == _fuse("mean_probability", None, networks)
+
+
+def test_ties_go_to_the_background_then_to_the_lowest_class() -> None:
+    only = {UNETPP: _pixels([0.5, 0.5, 0.0], [0.2, 0.4, 0.4], [0.3, 0.3, 0.4])}
+    # s = (0, -0.5), (0.2, 0.2), (0, 0.1)
+    assert _fuse("class_networks", ((UNETPP,), (UNETPP,)), only) == [0, 1, 2]
+
+
+def test_classes_with_different_networks_in_one_picture() -> None:
+    segformer = _pixels([0.1, 0.0, 0.9], [0.9, 0.05, 0.05], [0.1, 0.9, 0.0])
+    unetpp = _pixels([0.9, 0.1, 0.0], [0.2, 0.8, 0.0], [0.9, 0.1, 0.0])
+    # Class 1 listens to U-Net++ only, class 2 to SegFormer only.
+    per_channel = ((UNETPP,), (SEGFORMER,))
+    assert _fuse("class_networks", per_channel, {SEGFORMER: segformer, UNETPP: unetpp}) == [2, 1, 0]
+
+
+def test_a_fusion_with_the_wrong_networks_is_refused() -> None:
+    for fusion, per_channel in (("max", None), ("mean_probability", (BOTH,)), ("class_networks", None)):
+        with pytest.raises(ValueError):
+            artifacts.SegmentationFusion(None, fusion, per_channel)
+
+
+def test_a_new_model_records_class_networks_for_every_active_class(good_run: Run) -> None:
+    meta = json.loads((good_run.output / "meta.json").read_bytes())
+    assert meta["segmentation_fusion"] == "class_networks"
+    assert set(meta["fusion_networks"]) == {"1", "2"}
+    assert all(value in (["segformer", "unetpp"], ["segformer"], ["unetpp"]) for value in meta["fusion_networks"].values())
+
+
+def test_the_fusion_choice_reads_only_training_images(good_run: Run) -> None:
+    train_ids = set(good_run.dataset.ids(split="train"))
+    records = [r for r in good_run.audit.records if r[0] == PURPOSE_FUSION_CHOICE]
+    read = [i for r in records for i in r[3]]
+    assert sorted(read) == sorted(train_ids)  # every train image once, through its own fold
+    assert all(run == "fusion" and fold is None for _, run, fold, _ in records)
+    # Read after both networks of each fold predicted it, before any final model.
+    records_in_order = list(enumerate(good_run.audit.records))
+    first_final = min(i for i, r in records_in_order if r[2] is None and r[0] == PURPOSE_SEGMENTATION_TRAIN)
+    assert max(i for i, r in records_in_order if r[0] == PURPOSE_FUSION_CHOICE) < first_final
+
+
+def _with_fusion(meta: dict[str, Any], fusion: Any, networks: Any = ...) -> bytes:
+    changed = copy.deepcopy(meta)
+    changed["segmentation_fusion"] = fusion
+    changed.pop("fusion_networks", None)
+    if networks is not ...:
+        changed["fusion_networks"] = networks
+    return json.dumps(changed).encode()
+
+
+def test_meta_fusion_networks_are_validated(good_run: Run) -> None:
+    meta = json.loads((good_run.output / "meta.json").read_bytes())
+    for networks in ({"1": ["unetpp"], "2": ["segformer", "unetpp"]}, {"1": ["segformer"], "2": ["unetpp"]}):
+        parsed = artifacts.parse_meta(_with_fusion(meta, "class_networks", networks))
+        assert parsed["fusion_networks"] == networks
+    assert "fusion_networks" not in artifacts.parse_meta(_with_fusion(meta, "mean_probability"))
+    for fusion, networks in (
+        ("class_networks", {"1": ["unetpp"]}),  # a class missing
+        ("class_networks", {"1": ["unetpp"], "2": ["unetpp"], "3": ["unetpp"]}),  # an extra class
+        ("class_networks", {"1": ["unetpp"], "02": ["unetpp"]}),  # not the canonical key
+        ("class_networks", {"1": ["deeplab"], "2": ["unetpp"]}),  # unknown network
+        ("class_networks", {"1": [], "2": ["unetpp"]}),  # empty
+        ("class_networks", {"1": ["unetpp", "segformer"], "2": ["unetpp"]}),  # wrong order
+        ("class_networks", {"1": ["unetpp", "unetpp"], "2": ["unetpp"]}),  # repeated
+        ("class_networks", {"1": "unetpp", "2": ["unetpp"]}),  # not a list
+        ("class_networks", ["unetpp", "unetpp"]),  # not an object
+        ("class_networks", ...),  # absent
+        ("mean_probability", {"1": ["unetpp"], "2": ["unetpp"]}),  # present on an old model
+        ("max_probability", ...),
+        ("", ...),
+        (None, ...),
+        (["class_networks"], ...),
+        (1, ...),
+    ):
+        with pytest.raises(BundleError):
+            artifacts.parse_meta(_with_fusion(meta, fusion, networks))
+
+
+def _tagged_network(name: str, channels: int) -> Any:
+    """A fake network carrying the fold it was trained for (-1: final or not trained yet) in
+    its state, so a rebuilt fold network says which fold's weights it holds."""
+    import torch
+
+    network = fake_network(name, channels)
+    network.register_buffer("fold_tag", torch.tensor(-1, dtype=torch.int64))
+    return network
+
+
+def test_the_fusion_counts_of_a_fold_come_from_both_networks_of_that_fold(
+    shared_dataset: TrainingDataset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import torch
+
+    base = fake_factories()
+    factories = dataclasses.replace(
+        base,
+        build_pretrained=_tagged_network,
+        loaders=dataclasses.replace(base.loaders, build_segmentation=_tagged_network),
+    )
+    original_train = pipeline._TrainingJob._train
+    original_earlier = pipeline._TrainingJob._earlier_fold_networks
+    original_tally = pipeline._TrainingJob._tally_fusion
+    earlier_tags: dict[int, dict[str, int]] = {}
+    tallied: list[tuple[int, dict[str, int], tuple[int, ...]]] = []
+
+    def train(self: Any, net_index: int, name: str, data: Any, fold: int | None, progress: Any) -> Any:
+        run = original_train(self, net_index, name, data, fold, progress)
+        with torch.no_grad():
+            run.network.fold_tag.fill_(-1 if fold is None else fold)
+        return run
+
+    def earlier(self: Any, net_index: int, fold: int) -> dict[str, Any]:
+        networks = original_earlier(self, net_index, fold)
+        earlier_tags[fold] = {name: int(network.fold_tag) for name, network in networks.items()}
+        return networks
+
+    def tally(self: Any, ids: Any, by_network: Any) -> None:
+        tags = {"unetpp": int(self.network.fold_tag), **earlier_tags[int(self.network.fold_tag)]}
+        tallied.append((int(self.network.fold_tag), tags, tuple(ids)))
+        original_tally(self, ids, by_network)
+
+    monkeypatch.setattr(pipeline._TrainingJob, "_train", train)
+    monkeypatch.setattr(pipeline._TrainingJob, "_earlier_fold_networks", earlier)
+    monkeypatch.setattr(pipeline._TrainingJob, "_tally_fusion", tally)
+    audit = RecordingAudit()
+    _run(shared_dataset, audit=audit, factories=factories, max_epochs=1)
+
+    run = Run(shared_dataset, {}, {}, RecordingContext(), audit, FakeLog(), [])
+    folds = _folds(run)
+    group_of = {image["id"]: image["group"] for image in shared_dataset.images}
+    assert {fold for fold, _, _ in tallied} == set(folds)
+    for fold, tags, ids in tallied:
+        assert tags == {"segformer": fold, "unetpp": fold}, (fold, tags)
+        assert set(ids) <= folds[fold]
+        held_groups = {group_of[i] for i in folds[fold]}
+        for purpose, model, trained_fold, trained_ids in audit.records:
+            if purpose in (PURPOSE_SEGMENTATION_TRAIN, PURPOSE_SEGMENTATION_VALIDATION) and trained_fold == fold:
+                assert not set(trained_ids) & folds[fold], (model, fold)
+                assert not {group_of[i] for i in trained_ids} & held_groups, (model, fold)
+
+
+_DARK_LINE, _GREY_SQUARE = 2, 5  # paint_defect: class 2 a dark line (10), others a grey square (60)
+
+
+def _oracle_network(name: str, channels: int) -> Any:
+    """Finds the painted defects by their grey level; SegFormer is blind to the square type
+    (channel 2 = class 5). The trained layers are multiplied by 0, so training cannot change
+    what it sees."""
+    import torch
+    from torch import nn
+
+    class Oracle(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.body = nn.Conv2d(3, channels, 1)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            grey = (x[:, 0] * 0.229 + 0.485) * 255.0
+            logits = torch.full((x.shape[0], channels, *x.shape[-2:]), -20.0, dtype=x.dtype, device=x.device)
+            logits[:, 0] = 20.0
+            line = grey <= 30
+            square = (grey >= 45) & (grey <= 75)
+            logits[:, 0][line] = -20.0
+            logits[:, 1][line] = 20.0
+            if name != "segformer":
+                logits[:, 0][square] = -20.0
+                logits[:, 2][square] = 20.0
+            return logits + 0.0 * self.body(x)
+
+    return Oracle()
+
+
+def test_a_class_one_network_never_sees_listens_only_to_the_other(tmp_path: Path) -> None:
+    dataset = TrainingDataset(tmp_path)
+    for _ in range(12):
+        dataset.add()
+    for index in range(8):
+        dataset.add(label="defect", classes=(_DARK_LINE,) if index % 2 else (_GREY_SQUARE,))
+    dataset.add(split="test")
+    dataset.add(split="test")
+    dataset.add(label="defect", split="test", classes=(_DARK_LINE,))
+    dataset.add(label="defect", split="test", classes=(_GREY_SQUARE,))
+    base = fake_factories()
+    factories = dataclasses.replace(
+        base,
+        build_pretrained=_oracle_network,
+        loaders=dataclasses.replace(base.loaders, build_segmentation=_oracle_network),
+    )
+    types = [{"class_index": _DARK_LINE, "active": True}, {"class_index": _GREY_SQUARE, "active": True}]
+    params, result = _run(dataset, factories=factories, max_epochs=1, defect_types=types)
+    meta = json.loads(dataset.root.joinpath(*params["output_dir"].split("/"), "meta.json").read_bytes())
+    assert meta["classes"] == [0, 2, 5]
+    assert meta["segmentation_fusion"] == "class_networks"
+    assert meta["fusion_networks"] == {"2": ["segformer", "unetpp"], "5": ["unetpp"]}
+    # The fused map of the test stage follows the choice: the square type is found.
+    iou = {t["class_index"]: t["iou"] for t in result["test"]["defect_types"]}
+    assert iou[_GREY_SQUARE] is not None and iou[_GREY_SQUARE] > 0.5  # 0 under the mean rule
+    assert iou[_DARK_LINE] is not None and iou[_DARK_LINE] > 0.5
+
+
+def test_an_old_model_is_predicted_with_the_mean_of_the_two_networks(good_run: Run, tmp_path: Path) -> None:
+    import torch
+
+    from licenta_ml.training.segtrain import predict_probabilities
+
+    root = tmp_path / "root"
+    target = root.joinpath(*good_run.params["output_dir"].split("/"))
+    target.mkdir(parents=True)
+    for name in FILE_NAMES.values():
+        (target / name).write_bytes((good_run.output / name).read_bytes())
+    meta = json.loads((target / "meta.json").read_bytes())
+    meta["segmentation_fusion"] = "mean_probability"
+    del meta["fusion_networks"]
+    data = artifacts.meta_bytes(meta)
+    (target / "meta.json").write_bytes(data)
+    hashes = {**_expected_hashes(good_run), "meta": hashlib.sha256(data).hexdigest()}
+
+    test_ids = sorted(good_run.dataset.ids(split="test"))
+    images = np.stack([
+        imaging.load_work_image(good_run.dataset.root, good_run.dataset.path_of(i).relative_to(good_run.dataset.root).as_posix())
+        for i in test_ids
+    ])
+    old = load_bundle(root, good_run.params["output_dir"], hashes, "cpu", loaders=fake_factories().loaders)
+    try:
+        assert old.fusion == "mean_probability"
+        predictions = old.predict(images)
+        # The map of engine 0.8, computed here without the fusion code.
+        total = sum(predict_probabilities(torch, old._networks[n], images, "cpu") for n in ("segformer", "unetpp"))
+        expected = total.argmax(dim=1).numpy()
+    finally:
+        old.close()
+    lookup = np.array([0, 1, 2], dtype=np.uint8)
+    trained = [p for _, p in good_run.test_predictions]
+    for row, (before, after) in enumerate(zip(trained, predictions, strict=True)):
+        assert np.array_equal(after.class_map, lookup[expected[row]])
+        # The verdict never depends on the fusion.
+        assert (after.defect_probability, after.is_defect, after.scores) == (
+            before.defect_probability, before.is_defect, before.scores,
+        )
 
 
 # ---- failures ------------------------------------------------------------------------------

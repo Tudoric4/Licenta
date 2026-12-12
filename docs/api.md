@@ -129,7 +129,7 @@ Răspuns rapid, fără GPU și fără PyTorch.
 {
   "status": "ok",
   "api_version": 1,
-  "server_version": "0.8.0",
+  "server_version": "0.9.0",
   "uptime_seconds": 12.4,
   "torch_loaded": false,
   "active_job_id": null
@@ -436,7 +436,7 @@ Rezultat:
 
 ```json
 {
-  "engine_version": "0.8.0",
+  "engine_version": "0.9.0",
   "duration_seconds": 1834.2,
   "device": "cuda",
   "seed": 1,
@@ -459,7 +459,16 @@ Rezultat:
     "threshold": 0.37,
     "max_miss_rate_permille": 10,
     "missed": 0,
-    "false_rejects": 5
+    "false_rejects": 5,
+    "tradeoff": [
+      { "max_miss_rate_permille": 0, "threshold": 0.37, "missed": 0, "false_rejects": 5 },
+      { "max_miss_rate_permille": 5, "threshold": 0.37, "missed": 0, "false_rejects": 5 },
+      { "max_miss_rate_permille": 10, "threshold": 0.37, "missed": 0, "false_rejects": 5 },
+      { "max_miss_rate_permille": 20, "threshold": 0.52, "missed": 1, "false_rejects": 3 },
+      { "max_miss_rate_permille": 30, "threshold": 0.52, "missed": 1, "false_rejects": 3 },
+      { "max_miss_rate_permille": 50, "threshold": 0.71, "missed": 3, "false_rejects": 1 },
+      { "max_miss_rate_permille": 100, "threshold": 0.83, "missed": 6, "false_rejects": 0 }
+    ]
   },
   "test": {
     "images": 76, "ok": 60, "defect": 16,
@@ -487,6 +496,7 @@ Rezultat:
 | `models.patchcore.memory_patches` | Mărimea băncii de memorie (întreg ≥ 1) |
 | `models.segformer.epochs`, `models.unetpp.epochs` | Epoca păstrată a rețelei finale: cea mai bună pe bucata ei de validare (1–`max_epochs`) |
 | `validation` | Predicțiile out-of-fold pe partea de antrenare. `auroc` și `model_auroc.*`: între 0 și 1. `threshold`: pragul ales, între 0 și 1 (o imagine este DEFECT dacă probabilitatea ei este ≥ prag). `missed`, `false_rejects`: numărul de poze de validare greșite la acest prag |
+| `validation.tradeoff` | Ce ar fi dat aceeași regulă de prag la alte rate admise, pe aceleași predicții out-of-fold (nimic din setul de test): câte un rând pentru ratele 0, 5, 10, 20, 30, 50, 100 ‰ și pentru `max_miss_rate_permille` al jobului, crescător, fiecare rată o singură dată. `threshold` nerotunjit, ca `validation.threshold`; rândul ratei jobului este identic cu `threshold`, `missed`, `false_rejects` de mai sus. Pe măsură ce rata crește, `threshold` și `missed` nu scad, iar `false_rejects` nu crește |
 | `test` | Măsurat o singură dată, pe setul fix de test. `images = ok + defect`; `true_positives + false_negatives = defect`; `false_positives + true_negatives = ok` (pozitiv = DEFECT) |
 | `test.accuracy`, `.miss_rate`, `.false_reject_rate` | Proporția și intervalul ei Clopper–Pearson la nivelul `confidence_level` (mereu 0,95); `low ≤ value ≤ high`, toate între 0 și 1. `miss_rate` = `false_negatives / defect`; `false_reject_rate` = `false_positives / ok` |
 | `test.auroc`, `test.model_auroc.*` | Între 0 și 1 (testul are mereu ambele clase: altfel jobul nu pornește) |
@@ -562,7 +572,7 @@ Rezultat:
 
 ```json
 {
-  "engine_version": "0.8.0",
+  "engine_version": "0.9.0",
   "duration_seconds": 4.2,
   "device": "cuda",
   "test": { "images": 76, "ok": 60, "defect": 16, "true_positives": 16, "...": "..." }
@@ -684,7 +694,12 @@ Răspuns `200`:
 - `is_defect` este exact `defect_probability >= threshold`.
 - `defect_type`: `ClassIndex`-ul tipului cu cea mai mare arie prezisă, doar la verdict DEFECT;
   `null` la OK sau când niciun pixel nu este marcat.
-- `defect_pixels`: numărul de pixeli diferiți de fond din harta comună a celor două segmentări.
+- `defect_pixels`: numărul de pixeli diferiți de fond din harta comună a celor două segmentări,
+  combinate după regula scrisă în `meta.json` al modelului (`segmentation_fusion`): modelele de la
+  versiunea 0.9 folosesc `class_networks` (fiecare tip ascultă doar de rețelele alese pentru el
+  la antrenare, `fusion_networks`; detalii în `docs/antrenare.md`); modelele mai vechi rămân pe
+  `mean_probability` (media celor două rețele) și dau exact harta de dinainte. Verdictul și
+  probabilitatea nu depind de această regulă.
 - `mask_png`: harta (PNG cu un canal de 8 biți, 512×512, valoarea = `ClassIndex`, 0 fond), în
   base64; `null` când `defect_pixels` este 0. Este întoarsă oricare ar fi verdictul.
 - `inference_ms`: doar calculul modelelor (fără citirea și decodarea imaginii).

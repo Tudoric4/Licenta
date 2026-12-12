@@ -54,9 +54,9 @@ Precizări:
   la calculul pierderii (nu sunt nici fundal, nici defect).
 - **Pozele cu defect fără mască** nu intră în antrenarea segmentării (nu se știe unde este
   defectul), dar intră în predicțiile out-of-fold, în meta-model și în test, cu eticheta lor.
-- **Tipul defectului** la o imagine declarată DEFECT vine din segmentare: media
-  probabilităților celor două rețele, clasa cu cea mai mare arie prezisă; dacă nicio zonă nu
-  este prezisă, tipul rămâne necunoscut.
+- **Tipul defectului** la o imagine declarată DEFECT vine din segmentare: harta comună a
+  celor două rețele (vezi „Harta comună” mai jos), clasa cu cea mai mare arie prezisă; dacă
+  nicio zonă nu este prezisă, tipul rămâne necunoscut.
 - **Trăsăturile meta-modelului** (ordinea exactă este scrisă în `meta.json`): scorul PatchCore
   al imaginii; pentru fiecare rețea de segmentare, probabilitatea maximă de defect și aria
   prezisă, în total și pe fiecare tip activ. Trăsăturile sunt standardizate cu media și
@@ -111,11 +111,31 @@ cod.
   pragul este a (m+1)-a cea mai mică probabilitate a unei poze cu defect: cel mai mare prag cu
   cel mult m defecte ratate (o imagine este DEFECT la probabilitate ≥ prag). La 0‰ pragul este
   cea mai mică probabilitate a unui defect din validare.
+- **Compromisul pragului** (`validation.tradeoff`). Câteva defecte pe care modelele nu le
+  văd pot trage pragul foarte jos: pe un proiect real, la 10‰ pragul a ieșit 0,038 și respingea
+  167 din 305 poze OK de validare. Regula rămâne aceeași, dar raportul arată, pe aceleași
+  probabilități out-of-fold, ce prag, câte ratări și câte rebuturi false ar da ratele 0, 5, 10,
+  20, 30, 50, 100 ‰ și rata jobului, ca utilizatorul să poată alege alta în cunoștință de cauză.
 - **Trăsăturile.** „Aria” este rădăcina pătrată a fracțiunii de pixeli prezise ca defect.
   Scorul propriu al unei rețele de segmentare (pentru `model_auroc`) este probabilitatea ei
   maximă de defect.
-- **Harta comună** a celor două rețele este suma probabilităților lor (aceeași clasă câștigă
-  ca la medie); la egalitate între tipuri câștigă `class_index` mai mic.
+- **Harta comună** a celor două rețele, de la versiunea 0.9 (`class_networks`): fiecare tip c
+  ascultă de rețelele alese pentru el, N_c. Pe fiecare pixel,
+  `s_c = media peste N_c a (p[c] − p[fond])`; pixelul primește tipul cu `s_c` cel mai mare dacă
+  acesta este > 0 (la egalitate `class_index` mai mic), altfel fond. Cu ambele rețele la toate
+  tipurile, regula este media de până la 0.8 (`mean_probability`).
+- **Alegerea rețelelor pe tip** se face pe predicțiile out-of-fold: în fiecare parte k, ambele
+  rețele ale părții prezic pozele părții k, iar pentru trei hărți candidate (media celor două,
+  doar SegFormer, doar U-Net++) se adună intersecția și reuniunea pe tip, după aceleași reguli
+  ca IoU de la test. Implicit rămân ambele; o singură rețea este aleasă doar când IoU-ul ei
+  depășește IoU-ul mediei cu mai mult de 0,05 (între două astfel de rețele, IoU-ul mai mare).
+  Alegerea apare în log și în `meta.json` (`fusion_networks`), nu în rezultatul jobului.
+  Motivul, măsurat pe un proiect real: SegFormer nu învățase deloc un tip (probabilitate 0,000),
+  U-Net++ îl găsea în 27 din 27 de poze de test (IoU 0,40 singur), iar media lăsa rețeaua oarbă
+  să o anuleze pe cealaltă (IoU 0, tipul nu era raportat niciodată). O regulă de reuniune pe
+  toate tipurile ar fi stricat celălalt tip, la care media era bună. Un model este prezis mereu
+  cu regula din `meta.json` al lui, deci modelele vechi dau aceeași hartă ca înainte; verdictul
+  și probabilitatea nu depind de regulă.
 - **O mască doar cu tipuri inactive** (sau cu valori necunoscute) este tratată ca o mască
   lipsă: imaginea nu intră în antrenarea segmentării și nu se numără la minimul de poze marcate.
 - **IoU pe tip** se calculează pe harta comună, indiferent de verdict; pozele OK din test
@@ -199,7 +219,7 @@ antrenării. Baza păstrează cheia, nu calea (ca la imagini, `docs/dataset.md`)
 | `patchcore.safetensors` | Banca de memorie (un singur tensor, float16). Configurația PatchCore stă în `meta.json`; proiecția aleatoare este folosită doar la alegerea coresetului, iar scorul este standardizat de meta-model, deci nu se păstrează |
 | `segformer.safetensors` | Ponderile rețelei finale |
 | `unetpp.safetensors` | Ponderile rețelei finale |
-| `meta.json` | Versiunea formatului, versiunea `licenta_ml`, corespondența canal → `class_index`, configurația fiecărui model (mărimi de intrare, normalizare), lista ordonată a trăsăturilor, media și abaterea lor și limita valorilor standardizate, coeficienții și termenul liber ai regresiei logistice, pragul de decizie |
+| `meta.json` | Versiunea formatului, versiunea `licenta_ml`, corespondența canal → `class_index`, configurația fiecărui model (mărimi de intrare, normalizare), lista ordonată a trăsăturilor, media și abaterea lor și limita valorilor standardizate, coeficienții și termenul liber ai regresiei logistice, pragul de decizie, regula hărții comune (`segmentation_fusion`: `class_networks` pentru modelele noi, cu `fusion_networks` = pentru fiecare tip activ lista rețelelor lui, în ordinea `segformer`, `unetpp`; `mean_probability`, fără `fusion_networks`, pentru cele de dinainte de 0.9; altă valoare este refuzată) |
 
 Fiecare fișier are cel mult 2 GiB. SHA-256 și mărimea fiecăruia sunt întoarse de job,
 recalculate de aplicație din fișierele de pe disc și păstrate în bază; la Pasul 7 serverul
@@ -436,6 +456,17 @@ Drumul din `TrainingService.TrainAsync`:
 schimbat championul și ce foldere se șterg); dacă după un răspuns reușit folderele nu pot fi
 găsite sau șterse, rezultatul rămâne reușit, iar folderele sunt luate de curățenia de la
 pasul 3 al următoarei antrenări.
+
+**Avertismentul și tabelul pragului (pagina Training).** În raportul modelului ales, pagina
+afișează un avertisment când cel puțin 10% din pozele OK de validare au fost respinse la pragul
+ales (`TrainingRules.FalseRejectWarningPercent`; numerele există și în rapoartele vechi) și,
+dedesubt, tabelul `validation.tradeoff`: pentru fiecare rată de ratări permisă, câte defecte ar
+fi ratate, câte piese bune ar fi respinse și pragul, cu rândul ratei folosite marcat. Pragul
+unui model nu se schimbă după antrenare: tabelul spune cu ce rată merită antrenat din nou.
+`TrainingReportJson` citește câmpul strict (rânduri crescătoare după rată, ratări nedescrescătoare
+și cel mult `floor(rată × defecte / 1000)`, rebuturi false necrescătoare, rândul ratei jobului
+egal cu valorile din `validation`); este obligatoriu de la versiunea 0.9.0 a serverului, iar un
+raport păstrat de o versiune mai veche se citește fără el.
 
 ### O antrenare nu este oprită de nicio limită de timp
 

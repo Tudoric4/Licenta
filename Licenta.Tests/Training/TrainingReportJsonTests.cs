@@ -189,6 +189,138 @@ public sealed class TrainingReportJsonTests
         Assert.NotNull(TrainingReportJson.TryParse(root.ToJsonString()));
     }
 
+    private static JsonArray Tradeoff(JsonObject root) => Validation(root)["tradeoff"]!.AsArray();
+
+    private static JsonObject TradeoffRow(JsonObject root, int index) => Tradeoff(root)[index]!.AsObject();
+
+    /// <summary>
+    /// One change per rule of <c>validation.tradeoff</c>, on the 0.9.0 example (rows of rates
+    /// 0, 5, 10, 20, 30, 50, 100; the run's own rate is 10, the third row; 240 OK and 64 defects).
+    /// </summary>
+    private static readonly Dictionary<string, Action<JsonObject>> TradeoffRejections = new()
+    {
+        ["missing from a 0.9.0 report"] = r => Validation(r).Remove("tradeoff"),
+        ["missing from a 1.0.0 report"] = r => { r["engine_version"] = "1.0.0"; Validation(r).Remove("tradeoff"); },
+        ["missing from a 0.10.0 report"] = r => { r["engine_version"] = "0.10.0"; Validation(r).Remove("tradeoff"); },
+        ["missing from a report of an unreadable version"] = r => { r["engine_version"] = "dev"; Validation(r).Remove("tradeoff"); },
+        ["null"] = r => Validation(r)["tradeoff"] = null,
+        ["not an array"] = r => Validation(r)["tradeoff"] = new JsonObject(),
+        ["empty"] = r => Validation(r)["tradeoff"] = new JsonArray(),
+        ["17 rows"] = r => Validation(r)["tradeoff"] = new JsonArray([.. Enumerable.Range(0, 17).Select(i => (JsonNode)TrainingTestReports.TradeoffRow(i == 0 ? 10 : 10 + i, 0.37, 0, 5))]),
+        ["a row that is not an object"] = r => Tradeoff(r)[0] = 5,
+        ["a row without its rate"] = r => TradeoffRow(r, 0).Remove("max_miss_rate_permille"),
+        ["a row without its threshold"] = r => TradeoffRow(r, 0).Remove("threshold"),
+        ["a row without its missed"] = r => TradeoffRow(r, 0).Remove("missed"),
+        ["a row without its false rejects"] = r => TradeoffRow(r, 0).Remove("false_rejects"),
+        ["rates not ascending"] = r => { TradeoffRow(r, 3)["max_miss_rate_permille"] = 50; TradeoffRow(r, 5)["max_miss_rate_permille"] = 20; },
+        ["the same rate twice"] = r => TradeoffRow(r, 4)["max_miss_rate_permille"] = 20,
+        ["a negative rate"] = r => TradeoffRow(r, 0)["max_miss_rate_permille"] = -1,
+        ["a rate over the limit"] = r => TradeoffRow(r, 6)["max_miss_rate_permille"] = TrainingRules.MaxMissRatePermille + 1,
+        ["a fractional rate"] = r => TradeoffRow(r, 4)["max_miss_rate_permille"] = 30.5,
+        ["a negative threshold"] = r => TradeoffRow(r, 0)["threshold"] = -0.1,
+        ["a threshold over 1"] = r => TradeoffRow(r, 6)["threshold"] = 1.01,
+        ["a threshold lower than the row above"] = r => TradeoffRow(r, 4)["threshold"] = 0.40,
+        ["negative missed"] = r => TradeoffRow(r, 0)["missed"] = -1,
+        ["more missed than the rate allows"] = r => TradeoffRow(r, 5)["missed"] = 4,
+        ["missed lower than the row above"] = r => TradeoffRow(r, 4)["missed"] = 0,
+        ["negative false rejects"] = r => TradeoffRow(r, 6)["false_rejects"] = -1,
+        ["more false rejects than ok"] = r => TradeoffRow(r, 0)["false_rejects"] = 241,
+        ["false rejects higher than the row above"] = r => TradeoffRow(r, 5)["false_rejects"] = 4,
+        ["no row for the run's own rate"] = r => Tradeoff(r).RemoveAt(2),
+        ["the own row with another threshold"] = r => TradeoffRow(r, 2)["threshold"] = 0.38,
+        ["the own row with other false rejects"] = r => TradeoffRow(r, 2)["false_rejects"] = 4,
+        ["the own row with other missed"] = r => { Validation(r)["missed"] = 1; TradeoffRow(r, 3)["missed"] = 1; },
+    };
+
+    public static TheoryData<string> TradeoffRejectionNames => [.. TradeoffRejections.Keys];
+
+    [Theory]
+    [MemberData(nameof(TradeoffRejectionNames))]
+    public void A_tradeoff_breaking_one_rule_is_refused(string rule)
+    {
+        var root = TrainingTestReports.ExampleNodeWithTradeoff();
+        TradeoffRejections[rule](root);
+
+        Assert.Null(TrainingReportJson.TryParse(root.ToJsonString()));
+    }
+
+    [Fact]
+    public void The_tradeoff_of_a_0_9_0_report_is_read()
+    {
+        var report = TrainingReportJson.TryParse(TrainingTestReports.ExampleNodeWithTradeoff().ToJsonString());
+
+        Assert.NotNull(report);
+        var tradeoff = report.Validation.Tradeoff;
+        Assert.NotNull(tradeoff);
+        Assert.Equal([0, 5, 10, 20, 30, 50, 100], tradeoff.Select(r => r.MaxMissRatePermille));
+        Assert.Equal(new ValidationTradeoffRow(50, 0.55, 3, 1), tradeoff[5]);
+        Assert.Equal(new ValidationTradeoffRow(10, 0.37, 0, 5), tradeoff[2]);
+    }
+
+    [Fact]
+    public void A_single_row_for_the_own_rate_is_accepted()
+    {
+        var root = TrainingTestReports.ExampleNodeWithTradeoff();
+        Validation(root)["tradeoff"] = new JsonArray(TrainingTestReports.TradeoffRow(10, 0.37, 0, 5));
+
+        Assert.Single(TrainingReportJson.TryParse(root.ToJsonString())!.Validation.Tradeoff!);
+    }
+
+    [Fact]
+    public void Sixteen_rows_are_accepted()
+    {
+        var root = TrainingTestReports.ExampleNodeWithTradeoff();
+        Validation(root)["tradeoff"] = new JsonArray([.. Enumerable.Range(0, 16).Select(i => (JsonNode)TrainingTestReports.TradeoffRow(10 + i, 0.37, 0, 5))]);
+
+        Assert.Equal(16, TrainingReportJson.TryParse(root.ToJsonString())!.Validation.Tradeoff!.Count);
+    }
+
+    [Fact]
+    public void A_0_9_0_report_keeps_its_tradeoff_through_the_stored_form()
+    {
+        var report = TrainingReportJson.TryParse(TrainingTestReports.ExampleNodeWithTradeoff().ToJsonString())!;
+
+        var text = TrainingReportJson.StoredText(report);
+        var stored = TrainingReportJson.TryParse(text);
+
+        Assert.NotNull(stored);
+        Assert.Equal(report.Validation.Tradeoff!, stored.Validation.Tradeoff!);
+        Assert.Equal(text, TrainingReportJson.Serialize(stored));
+    }
+
+    [Theory]
+    [InlineData("0.6.0")]
+    [InlineData("0.8.0")]
+    [InlineData("0.8.9+cu132")]
+    public void A_stored_report_of_an_older_engine_without_tradeoff_is_still_read(string engineVersion)
+    {
+        var root = TrainingTestReports.ExampleNode();
+        root["engine_version"] = engineVersion;
+
+        var report = TrainingReportJson.TryParse(root.ToJsonString());
+
+        Assert.NotNull(report);
+        Assert.Null(report.Validation.Tradeoff);
+        var again = TrainingReportJson.TryParse(TrainingReportJson.StoredText(report));
+        Assert.NotNull(again);
+        Assert.Null(again.Validation.Tradeoff);
+        Assert.DoesNotContain("tradeoff", TrainingReportJson.Serialize(report), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("0.8.0", false)]
+    [InlineData("0.8.12", false)]
+    [InlineData("0.6.1+cpu", false)]
+    [InlineData("0.9.0", true)]
+    [InlineData("0.9.0-rc.1", true)]
+    [InlineData("0.10.0", true)]
+    [InlineData("1.0", true)]
+    [InlineData("1.2.3-rc.4+cu132_abc", true)]
+    [InlineData("dev", true)]
+    [InlineData("1", true)]
+    public void The_engines_that_send_the_tradeoff_are_0_9_0_and_later(string engineVersion, bool expected) =>
+        Assert.Equal(expected, TrainingReportJson.CarriesTradeoff(engineVersion));
+
     [Fact]
     public void A_report_that_fits_is_stored_whole()
     {

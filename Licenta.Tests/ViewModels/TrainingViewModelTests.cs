@@ -951,6 +951,121 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.Equal(TextKeys.TrainingValidationAuroc + "|0.9980|0.9700|0.9850|0.9900", _vm.ValidationLines[1]);
         Assert.Equal(TextKeys.TrainingValidationThreshold + "|0.3700|1|0|5", _vm.ModelThresholdText);
         Assert.True(_vm.HasReport);
+
+        // An old report (engine 0.6.0) has no trade-off; 5 of 240 rejected is no reason to warn.
+        Assert.Empty(_vm.TradeoffRows);
+        Assert.False(_vm.HasTradeoff);
+        Assert.Null(_vm.FalseRejectWarningText);
+    }
+
+    /// <summary>One model whose report is <paramref name="root"/>.</summary>
+    private void ModelWithReport(System.Text.Json.Nodes.JsonObject root)
+    {
+        var model = Model(9, 1, ModelState.Challenger);
+        _training.ModelsResult = new TrainingModelListResult(DatasetStatus.Done, [model]);
+        var report = TrainingReportJson.TryParse(root.ToJsonString());
+        Assert.NotNull(report);
+        _training.Details[9] = new TrainingModelDetailResult(DatasetStatus.Done, model, report);
+    }
+
+    [Theory]
+    [InlineData(24, true)]
+    [InlineData(23, false)]
+    [InlineData(240, true)]
+    [InlineData(0, false)]
+    public async Task The_page_warns_from_ten_percent_of_good_parts_rejected_in_validation(int falseRejects, bool warns)
+    {
+        // An old report: the warning needs only the numbers every report has. 24 of 240 is exactly 10%.
+        var root = TrainingTestReports.ExampleNode();
+        root["validation"]!["false_rejects"] = falseRejects;
+        ModelWithReport(root);
+
+        await OpenAsync();
+
+        if (warns)
+        {
+            Assert.Equal(
+                TextKeys.TrainingFalseRejectWarning + $"|{falseRejects}|240|{TrainingTexts.Percent(falseRejects / 240d, System.Globalization.CultureInfo.InvariantCulture)}",
+                _vm.FalseRejectWarningText);
+        }
+        else
+        {
+            Assert.Null(_vm.FalseRejectWarningText);
+        }
+    }
+
+    [Theory]
+    [InlineData(TrainingRules.MaxMissRatePermille, TextKeys.TrainingFalseRejectWarningAtMaximum)]
+    [InlineData(TrainingRules.MaxMissRatePermille - 1, TextKeys.TrainingFalseRejectWarning)]
+    public async Task The_warning_advises_a_higher_rate_only_below_the_maximum(int missRatePermille, string expectedKey)
+    {
+        var root = TrainingTestReports.ExampleNode();
+        root["validation"]!["false_rejects"] = 120;
+        root["validation"]!["max_miss_rate_permille"] = missRatePermille;
+        ModelWithReport(root);
+
+        await OpenAsync();
+
+        Assert.Equal(expectedKey + "|120|240|50", _vm.FalseRejectWarningText);
+    }
+
+    [Fact]
+    public void The_warning_limit_is_ten_percent()
+    {
+        static TrainingValidation Validation(int ok, int falseRejects) =>
+            new(5, ok + 10, ok, 10, 0.9, new ModelAurocs(0.9, 0.9, 0.9), 0.5, 10, 0, falseRejects);
+
+        Assert.Equal(10, TrainingRules.FalseRejectWarningPercent);
+        Assert.True(TrainingRules.RejectsManyGoodParts(Validation(305, 31)));
+        Assert.False(TrainingRules.RejectsManyGoodParts(Validation(305, 30)));
+        Assert.True(TrainingRules.RejectsManyGoodParts(Validation(10, 1)));
+        Assert.False(TrainingRules.RejectsManyGoodParts(Validation(0, 0)));
+    }
+
+    [Fact]
+    public async Task The_tradeoff_table_lists_every_rate_and_marks_the_one_used()
+    {
+        ModelWithReport(TrainingTestReports.ExampleNodeWithTradeoff());
+
+        await OpenAsync();
+
+        Assert.True(_vm.HasTradeoff);
+        Assert.Equal(7, _vm.TradeoffRows.Count);
+        Assert.Equal(
+            [
+                TextKeys.TrainingTradeoffRate + "|0",
+                TextKeys.TrainingTradeoffRate + "|0.5",
+                TextKeys.TrainingTradeoffRateUsed + "|1",
+                TextKeys.TrainingTradeoffRate + "|2",
+                TextKeys.TrainingTradeoffRate + "|3",
+                TextKeys.TrainingTradeoffRate + "|5",
+                TextKeys.TrainingTradeoffRate + "|10",
+            ],
+            _vm.TradeoffRows.Select(r => r.RateText));
+        Assert.Equal([false, false, true, false, false, false, false], _vm.TradeoffRows.Select(r => r.IsUsed));
+
+        var row = _vm.TradeoffRows[5];
+        Assert.Equal(TextKeys.TrainingTradeoffCount + "|3|64", row.MissedText);
+        Assert.Equal(TextKeys.TrainingTradeoffCountPercent + "|1|240|0.42", row.FalseRejectsText);
+        Assert.Equal("0.5500", row.ThresholdText);
+        Assert.Equal(TextKeys.TrainingTradeoffRowName + "|" + string.Join("|", row.RateText, row.MissedText, row.FalseRejectsText, row.ThresholdText), row.Name);
+        Assert.Equal(TextKeys.TrainingTradeoffCountPercent + "|5|240|2.08", _vm.TradeoffRows[2].FalseRejectsText);
+    }
+
+    [Fact]
+    public async Task Another_model_without_a_tradeoff_clears_the_table()
+    {
+        ModelWithReport(TrainingTestReports.ExampleNodeWithTradeoff());
+        await OpenAsync();
+        Assert.True(_vm.HasTradeoff);
+
+        _training.Details[9] = new TrainingModelDetailResult(DatasetStatus.Done, _vm.Models[0].Model, null);
+        await _vm.RefreshCommand.ExecuteAsync(null);
+        await SettledAsync();
+
+        Assert.False(_vm.HasTradeoff);
+        Assert.Empty(_vm.TradeoffRows);
+        Assert.Null(_vm.FalseRejectWarningText);
     }
 
     [Fact]

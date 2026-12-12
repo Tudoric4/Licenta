@@ -240,6 +240,55 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                         <TextBlock x:Name="ModelThresholdText" Text="{Binding ModelThresholdText, Mode=OneWay}" TextWrapping="Wrap" Margin="0,2" />
+                        <views:MessageBar x:Name="FalseRejectWarningBar" Severity="Warning" Margin="0,6,0,0"
+                                          Message="{Binding FalseRejectWarningText, Mode=OneWay}" />
+
+                        <!-- What each allowed miss rate would have cost in validation; the row of the model's own rate in bold -->
+                        <StackPanel x:Name="TradeoffPanel" Margin="0,8,0,0" Grid.IsSharedSizeScope="True"
+                                    Visibility="{Binding HasTradeoff, Converter={StaticResource BooleanToVisibility}}">
+                            <TextBlock Text="{loc:Loc Training_Tradeoff_Title}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4" />
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRate" />
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffMissed" />
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRejected" />
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffThreshold" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{loc:Loc Training_Tradeoff_Header_Rate}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="1" Text="{loc:Loc Training_Tradeoff_Header_Missed}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="2" Text="{loc:Loc Training_Tradeoff_Header_FalseRejects}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="3" Text="{loc:Loc Training_Tradeoff_Header_Threshold}" Style="{StaticResource SecondaryText}" />
+                            </Grid>
+                            <ItemsControl x:Name="TradeoffRowsList" ItemsSource="{Binding TradeoffRows}" IsTabStop="False"
+                                          AutomationProperties.Name="{loc:Loc Training_Tradeoff_Name}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,1" AutomationProperties.Name="{Binding Name, Mode=OneWay}">
+                                            <Grid.Resources>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                    <Setter Property="Margin" Value="0,0,16,0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsUsed, Mode=OneWay}" Value="True">
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Resources>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRate" />
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffMissed" />
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRejected" />
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffThreshold" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding RateText, Mode=OneWay}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding MissedText, Mode=OneWay}" />
+                                            <TextBlock Grid.Column="2" Text="{Binding FalseRejectsText, Mode=OneWay}" />
+                                            <TextBlock Grid.Column="3" Text="{Binding ThresholdText, Mode=OneWay}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                         <TextBlock Text="{loc:Loc Training_Validation_Note}" TextWrapping="Wrap" Margin="0,6,0,0"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>

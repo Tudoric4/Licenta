@@ -58,6 +58,13 @@ FILE_NAMES: Final[Mapping[str, str]] = {
 MAX_FILE_BYTES: Final = 2 * 1024**3
 _MODEL_DIR: Final = re.compile(r"projects/[0-9a-f]{32}/models/[0-9a-f]{32}", re.ASCII)
 _SHA256: Final = re.compile(r"[0-9a-f]{64}", re.ASCII)
+FUSION_MEAN_PROBABILITY: Final = "mean_probability"
+"""Engine 0.8 and older: the most probable channel of the two networks' mean."""
+FUSION_CLASS_NETWORKS: Final = "class_networks"
+"""Since engine 0.9: each defect class listens only to the networks chosen for it on the
+out-of-fold predictions (``fusion_networks`` in meta.json), so a network that never learnt a
+class no longer cancels one that finds it."""
+FUSIONS: Final = frozenset({FUSION_MEAN_PROBABILITY, FUSION_CLASS_NETWORKS})
 _HASH_CHUNK: Final = 1024 * 1024
 
 
@@ -126,8 +133,10 @@ def build_meta(
     segmentation_descriptions: Mapping[str, Mapping[str, Any]],
     meta_model: MetaModel,
     threshold: float,
+    fusion_networks: Mapping[int, Sequence[str]],
 ) -> dict[str, Any]:
     channels = len(active_classes) + 1
+    networks_per_channel(FUSION_CLASS_NETWORKS, active_classes, fusion_networks)  # validates
     meta = {
         "format": FORMAT,
         "format_version": FORMAT_VERSION,
@@ -136,7 +145,8 @@ def build_meta(
         "classes": [0, *active_classes],
         "input_normalization": {"mean": list(IMAGENET_MEAN), "std": list(IMAGENET_STD)},
         "patchcore": {"file": FILE_NAMES["patchcore"], "description": dict(patchcore_description)},
-        "segmentation_fusion": "mean_probability",
+        "segmentation_fusion": FUSION_CLASS_NETWORKS,
+        "fusion_networks": {str(c): list(fusion_networks[c]) for c in active_classes},
         "meta_model": meta_model.to_json(),
         "threshold": float(threshold),
     }
@@ -185,6 +195,8 @@ def _validate_meta(meta: Any) -> dict[str, Any]:
         "input_normalization", "patchcore", "segmentation_fusion", "meta_model", "threshold",
         *SEGMENTATION_NETWORKS,
     }
+    if isinstance(meta, dict) and meta.get("segmentation_fusion") == FUSION_CLASS_NETWORKS:
+        expected.add("fusion_networks")
     if not isinstance(meta, dict) or set(meta) != expected:
         raise ValueError("unexpected keys")
     if meta["format"] != FORMAT or not _is_int(meta["format_version"]) or meta["format_version"] != FORMAT_VERSION:
@@ -231,8 +243,13 @@ def _validate_meta(meta: Any) -> dict[str, Any]:
             or section["channels"] != len(classes)
         ):
             raise ValueError("invalid segmentation section")
-    if meta["segmentation_fusion"] != "mean_probability":
+    if not isinstance(meta["segmentation_fusion"], str) or meta["segmentation_fusion"] not in FUSIONS:
         raise ValueError("unknown fusion")
+    if meta["segmentation_fusion"] == FUSION_CLASS_NETWORKS:
+        stored = meta["fusion_networks"]
+        if not isinstance(stored, dict) or set(stored) != {str(c) for c in classes[1:]}:
+            raise ValueError("invalid fusion networks")
+        networks_per_channel(FUSION_CLASS_NETWORKS, classes[1:], {int(k): v for k, v in stored.items()})
     model = MetaModel.from_json(meta["meta_model"])
     if model.features != feature_names(classes[1:]):
         raise ValueError("features do not match the classes")
@@ -263,6 +280,8 @@ class TrainedModel:
     segmentation_descriptions: dict[str, dict[str, Any]]
     meta_model: MetaModel
     threshold: float
+    fusion_networks: dict[int, tuple[str, ...]]
+    """Class index -> the networks its fused probability listens to (``class_networks``)."""
     meta: dict[str, Any] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -272,6 +291,7 @@ class TrainedModel:
             segmentation_descriptions=self.segmentation_descriptions,
             meta_model=self.meta_model,
             threshold=self.threshold,
+            fusion_networks=self.fusion_networks,
         )
         # Fails now (not at saving) if a description is not plain JSON.
         meta_bytes(self.meta)
@@ -430,6 +450,12 @@ def load_bundle(
             threshold=float(meta["threshold"]),
             mean=tuple(float(v) for v in meta["input_normalization"]["mean"]),
             std=tuple(float(v) for v in meta["input_normalization"]["std"]),
+            fusion=meta["segmentation_fusion"],
+            fusion_networks=(
+                {int(k): tuple(v) for k, v in meta["fusion_networks"].items()}
+                if meta["segmentation_fusion"] == FUSION_CLASS_NETWORKS
+                else None
+            ),
         )
     except (ValueError, KeyError, RuntimeError) as error:
         # RuntimeError: load_state_dict with missing, unexpected or mis-shaped tensors.
@@ -456,6 +482,89 @@ def _read_verified(directory: Path, key: str, expected: str) -> bytes:
 # ---- the predictor -------------------------------------------------------------------------
 
 
+def networks_per_channel(
+    fusion: str, active_classes: Sequence[int], fusion_networks: Mapping[int, Sequence[str]] | None
+) -> tuple[tuple[str, ...], ...] | None:
+    """The validated networks of each defect channel (channel k = ``active_classes[k - 1]``), or
+    None for ``mean_probability``. Raises ValueError for anything else than: one entry per
+    active class, each a non-empty list of distinct known network names in canonical order."""
+    if fusion == FUSION_MEAN_PROBABILITY:
+        if fusion_networks is not None:
+            raise ValueError("fusion networks without class_networks")
+        return None
+    if fusion != FUSION_CLASS_NETWORKS or fusion_networks is None:
+        raise ValueError("unknown fusion")
+    if set(fusion_networks) != set(active_classes) or len(fusion_networks) != len(active_classes):
+        raise ValueError("fusion networks do not match the classes")
+    result: list[tuple[str, ...]] = []
+    for class_index in active_classes:
+        names = fusion_networks[class_index]
+        if (
+            not isinstance(names, (list, tuple))
+            or not names
+            or not all(isinstance(n, str) and n in SEGMENTATION_NETWORKS for n in names)
+            or list(names) != [n for n in SEGMENTATION_NETWORKS if n in names]
+            or len(set(names)) != len(names)
+        ):
+            raise ValueError("invalid fusion networks")
+        result.append(tuple(names))
+    return tuple(result)
+
+
+class SegmentationFusion:
+    """Folds the networks' (N, C, H, W) probabilities of one batch into the fused map; channel 0
+    is the background. The only implementation of the fusion rules (training test stage,
+    ``model_evaluation`` and inference all predict through ``Bundle``).
+
+    ``mean_probability`` (engine 0.8 and older): the most probable channel of the networks' sum
+    (the same as of their mean); a tie goes to the lowest channel.
+
+    ``class_networks``: for each defect channel k with its networks N_k,
+    ``s_k = mean over n in N_k of (p_n[k] - p_n[0])``; the pixel is the channel with the largest
+    ``s_k`` when it is > 0 (a tie between channels goes to the lowest), otherwise background.
+    With every network in every N_k this is the mean rule."""
+
+    def __init__(self, torch: Any, fusion: str, per_channel: tuple[tuple[str, ...], ...] | None) -> None:
+        if fusion not in FUSIONS or (per_channel is None) != (fusion == FUSION_MEAN_PROBABILITY):
+            raise ValueError("unknown fusion")
+        self._torch = torch
+        self._fusion = fusion
+        self._per_channel = per_channel
+        self._fused: Any = None
+        self._counts: Any = None
+
+    def add(self, name: str, probabilities: Any) -> None:
+        """Takes one network's probabilities (may modify them in place)."""
+        torch = self._torch
+        if self._per_channel is None:
+            self._fused = probabilities if self._fused is None else self._fused.add_(probabilities)
+            return
+        selected = torch.tensor(
+            [name in names for names in self._per_channel], dtype=probabilities.dtype, device=probabilities.device
+        ).view(1, -1, 1, 1)
+        difference = (probabilities[:, 1:] - probabilities[:, :1]).mul_(selected)
+        if self._fused is None:
+            self._fused, self._counts = difference, selected.clone()
+        else:
+            self._fused.add_(difference)
+            self._counts.add_(selected)
+
+    def class_map(self) -> npt.NDArray[np.uint8]:
+        """(N, H, W) channel indexes of the fused map; ends the batch."""
+        torch = self._torch
+        fused, self._fused = self._fused, None
+        if fused is None:
+            raise ValueError("no probabilities")
+        if self._per_channel is None:
+            return fused.max(dim=1).indices.to(torch.uint8).cpu().numpy()
+        counts, self._counts = self._counts, None
+        if bool((counts == 0).any()):
+            raise ValueError("a channel without networks")
+        best = fused.div_(counts).max(dim=1)
+        channels = torch.where(best.values > 0, best.indices + 1, torch.zeros_like(best.indices))
+        return channels.to(torch.uint8).cpu().numpy()
+
+
 class Bundle:
     """The three models, the meta-model and the threshold, on one device."""
 
@@ -472,8 +581,12 @@ class Bundle:
         threshold: float,
         mean: tuple[float, ...],
         std: tuple[float, ...],
+        fusion: str,
+        fusion_networks: Mapping[int, Sequence[str]] | None,
     ) -> None:
+        self._fusion_channels = networks_per_channel(fusion, active_classes, fusion_networks)
         self._torch = torch
+        self.fusion = fusion
         self.device = device
         self.active_classes = active_classes
         self._backbone = backbone
@@ -499,6 +612,8 @@ class Bundle:
         segmentation_descriptions: Mapping[str, Mapping[str, Any]],
         meta_model: MetaModel,
         threshold: float,
+        fusion: str,
+        fusion_networks: Mapping[int, Sequence[str]] | None,
         mean: tuple[float, ...] = IMAGENET_MEAN,
         std: tuple[float, ...] = IMAGENET_STD,
     ) -> Bundle:
@@ -507,6 +622,7 @@ class Bundle:
         torch = import_torch()
         if meta_model.features != feature_names(active_classes):
             raise ValueError("features do not match the classes")
+        networks_per_channel(fusion, active_classes, fusion_networks)
         channels = len(active_classes) + 1
         backbone = None
         patchcore = None
@@ -545,6 +661,8 @@ class Bundle:
             threshold=threshold,
             mean=mean,
             std=std,
+            fusion=fusion,
+            fusion_networks=fusion_networks,
         )
 
     def predict(
@@ -570,7 +688,7 @@ class Bundle:
         if patchcore_scores.shape[0] != batch.shape[0] or not np.isfinite(patchcore_scores).all():
             raise ValueError("unexpected PatchCore scores")
         columns = [patchcore_scores[:, None]]
-        fused = None
+        fusion = SegmentationFusion(torch, self.fusion, self._fusion_channels)
         model_scores: dict[str, npt.NDArray[np.float64]] = {"patchcore": patchcore_scores}
         with torch.inference_mode():
             for name in SEGMENTATION_NETWORKS:
@@ -580,11 +698,10 @@ class Bundle:
                 features = probability_features(torch, probabilities)
                 columns.append(features)
                 model_scores[name] = features[:, 0]
-                # The sum has the same most probable class as the mean of the two networks.
-                fused = probabilities if fused is None else fused.add_(probabilities)
+                fusion.add(name, probabilities)
                 del probabilities
-            channel_map = fused.max(dim=1).indices.to(torch.uint8).cpu().numpy()
-            del fused
+            channel_map = fusion.class_map()
+            del fusion
         matrix = np.hstack(columns)
         probabilities_meta = self.meta_model.probabilities(matrix)
         predictions: list[Prediction] = []

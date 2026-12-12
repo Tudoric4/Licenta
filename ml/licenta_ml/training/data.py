@@ -50,9 +50,12 @@ PURPOSE_META_FIT: Final = "meta_fit"
 PURPOSE_STANDARDIZATION: Final = "standardization"
 PURPOSE_THRESHOLD: Final = "threshold"
 PURPOSE_PREDICT: Final = "predict"
+PURPOSE_FUSION_CHOICE: Final = "fusion_choice"
+"""A training mask compared with the out-of-fold maps to choose the fusion networks."""
 PURPOSE_TEST: Final = "test"
 TRAINING_PURPOSES: Final = frozenset(
     {
+        PURPOSE_FUSION_CHOICE,
         PURPOSE_PATCHCORE_FIT,
         PURPOSE_SEGMENTATION_TRAIN,
         PURPOSE_SEGMENTATION_VALIDATION,
@@ -189,6 +192,15 @@ class ImageStore:
         """The mask in class indexes for the test measurements: zeros for an OK image, None for
         a defect image without a mask."""
         self._record(PURPOSE_TEST, run, None, (image_id,))
+        return self._class_truth(image_id)
+
+    def fusion_truth(self, image_id: int) -> npt.NDArray[np.uint8] | None:
+        """The same as ``truth``, for a training image whose out-of-fold maps choose the fusion
+        networks (recorded without a fold, like the threshold: the choice uses every fold)."""
+        self._record(PURPOSE_FUSION_CHOICE, "fusion", None, (image_id,))
+        return self._class_truth(image_id)
+
+    def _class_truth(self, image_id: int) -> npt.NDArray[np.uint8] | None:
         entry = self._by_id[image_id]
         if entry.label == "ok":
             return np.zeros((WORK_SIZE, WORK_SIZE), dtype=np.uint8)

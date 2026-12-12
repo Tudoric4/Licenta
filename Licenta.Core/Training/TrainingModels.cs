@@ -71,6 +71,19 @@ public static class TrainingRules
 
     public static TrainingSettings Default(QualityThresholds thresholds) => new(DefaultSeed, DefaultMissRatePermille(thresholds));
 
+    /// <summary>The share of good parts rejected in validation, in percent, from which the Training page warns.</summary>
+    public const int FalseRejectWarningPercent = 10;
+
+    /// <summary>
+    /// True when the chosen threshold rejected <see cref="FalseRejectWarningPercent"/>% or more of
+    /// the good parts in validation (a few defects the models cannot tell apart pulled it down).
+    /// </summary>
+    public static bool RejectsManyGoodParts(TrainingValidation validation)
+    {
+        ArgumentNullException.ThrowIfNull(validation);
+        return validation.Ok > 0 && (long)validation.FalseRejects * 100 >= (long)validation.Ok * FalseRejectWarningPercent;
+    }
+
     public static bool IsValid(TrainingSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);

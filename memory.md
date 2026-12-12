@@ -1,8 +1,9 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-06, după Pasul 8 (feedback-ul operatorului și re-antrenarea automată),
-plus `start.bat` și aducerea bazei reale la schema 9 (aceeași zi).
+Ultima actualizare: 2026-12-12, după prima antrenare pe poze reale (MetalParts, RobustAD):
+harta comună a rețelelor aleasă pe tip de defect și tabelul pragului (serverul ML 0.9.0). Înainte:
+2026-12-06, Pasul 8, `start.bat` și aducerea bazei reale la schema 9.
 
 ## Unde suntem
 
@@ -56,6 +57,84 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Prima antrenare pe poze reale: harta comună și tabelul pragului (2026-12-12, după Pasul 8)
+
+Utilizatorul a antrenat proiectul „MetalParts (RobustAD)” din `LicentaDb` (644 de poze reale de
+2681×1500: 382 OK, 131 „Chipping”, 131 „Porosity”; test 77 OK + 53 cu defect; 2 ore și 23 de
+minute) și a întrebat de ce rezultatul este slab și de ce unele poze sunt semnalate ca prea
+întunecate sau prea luminate. Sesiunea a citit baza și fișierele (fără nicio scriere) și a rulat
+modelul salvat pe toate pozele, dintr-un script de probă din afara repo-ului.
+
+Ce s-a găsit:
+
+- **Modelul separă bine, pragul era problema.** Pe test: 53 din 53 defecte prinse, dar 45 din 77
+  piese bune respinse (acuratețe 65%), cu AUROC 99,85%. Pragul ales (0,038, la 10‰ ratări
+  permise) este sub probabilitatea mediană a unei piese bune (0,043). Regula „cel mult 2 din 209
+  defecte ratate în validare” lasă pragul la al treilea cel mai greu defect, iar câteva ciobituri
+  de câțiva pixeli (mediana 59 de pixeli în copia de 512×512, minimum 7) sunt invizibile.
+  Raportul antrenării spunea deja 167 din 305 piese bune respinse în validare, dar pagina nu
+  atrăgea atenția. (Ca diagnostic, nu ca măsurătoare de raportat: același model la pragul 0,2 ar
+  greși 5 poze de test, la 0,5 trei.)
+- **Tipul „Chipping” nu apărea niciodată pe hartă** (tip corect la 0 din 27 de poze de test, IoU
+  0): SegFormer nu a învățat deloc ciobiturile (probabilitate 0,000), iar media celor două
+  rețele îl lăsa să anuleze U-Net++, care singur le marchează în 27 din 27 (IoU 0,40).
+- **Avertismentele de luminozitate sunt corecte și fără legătură cu rezultatul**: cele 30 de poze
+  semnalate sunt toate din seria `Lighting_Ambient_Light_Var` a setului (lumină schimbată
+  intenționat; se schimbă și piesa, nu doar fundalul), iar respingerile false sunt împărțite egal
+  între serii.
+
+Ce s-a schimbat (cerut de utilizator: „repară ambele”, cu sub-agenți):
+
+- **Harta comună, `class_networks`** (`docs/antrenare.md`, „Harta comună”): pentru fiecare tip
+  de defect, rețelele care dau harta se aleg pe predicțiile out-of-fold din validarea
+  încrucișată (IoU pentru media celor două, doar SegFormer, doar U-Net++; implicit ambele, o
+  singură rețea doar când depășește media cu mai mult de 0,05) și se scriu în `meta.json`
+  (`fusion_networks`). Modelele deja antrenate (`mean_probability`) se încarcă și prezic exact
+  ca înainte; verdictul nu depinde de hartă. O primă variantă (reuniunea celor două rețele) a
+  fost aruncată: readucea ciobiturile, dar scădea IoU-ul porozității de la 0,823 la 0,530.
+- **Tabelul pragului**: rezultatul jobului `training` are `validation.tradeoff` (prag, defecte
+  ratate și piese bune respinse pentru ratele 0, 5, 10, 20, 30, 50, 100‰ și rata jobului, pe
+  aceleași probabilități out-of-fold ca pragul). Pagina Training arată un avertisment când cel
+  puțin 10% din piesele bune sunt respinse în validare (și pentru rapoartele vechi) și tabelul
+  dedesubt. Regula pragului a rămas aceeași; pragul unui model nu se schimbă după antrenare.
+- Serverul ML este la versiunea 0.9.0. Nicio migrare: schema rămâne 9, raportul unui model
+  păstrat de o versiune mai veche se citește în continuare.
+
+Verificat (pe Windows, 2026-12-12):
+
+- Build: 0 erori, 0 avertismente. Niciun pachet nou.
+- Suita Python completă: 1085 trec, 7 sărite; după ea s-au adăugat doar două teste
+  (`test_training_pipeline.py` și `test_training_metrics.py`: 103 trec).
+- Suita C# pe codul final, în două rulări: cu `LICENTA_TEST_SQL` (LocalDB), fără serverul ML:
+  4249 trec, 14 sărite, 0 picate; testele cu serverul Python real (`Integration.Ml*`, cu
+  `LICENTA_TEST_ML`): 11 din 11 trec. **Într-o singură rulare cu ambele variabile, suita a avut
+  de trei ori câte 3–6 picări prin expirarea timpului** (SQL și ML, de fiecare dată alte teste):
+  cele patru antrenări de test pornite în paralel umplu placa video (7,6 din 8 GB, la fel și pe
+  codul vechi), iar după ore de lucru la 100% aceleași teste au durat pe codul vechi 11 minute
+  în loc de 4. De rulat suita completă pe calculatorul odihnit, fără aplicația deschisă.
+- Pe modelul salvat, doar pe pozele de antrenare (rețelele finale, deci nu out-of-fold), cu
+  „Chipping” ascultând doar de U-Net++: IoU Chipping 0,001 → 0,476, Porosity 0,823 → 0,823;
+  poze OK cu pixeli marcați: 1 → 12 din 305 (mediana 13 pixeli).
+- Review independent (Opus): nimic obligatoriu; cele cinci observații mici au fost aplicate
+  (două teste noi, textul avertismentului la rata maximă, acordul din tabelul în română).
+
+Rămas de făcut sau de știut:
+
+- **Pagina Training nu a fost văzută în aplicație** (avertismentul, tabelul, tema întunecată):
+  doar build și teste de view-model.
+- **Proiectul MetalParts trebuie antrenat din nou** ca să primească harta nouă și tabelul;
+  Champion-ul de acum rămâne cu pragul 0,038 și fără „Chipping” pe hartă. La deschiderea paginii
+  Training avertismentul apare deja pentru el (167 din 305).
+- Pe poze OK, tipul ascultat de o singură rețea nu mai este „vetoat” de cealaltă: pot apărea
+  câțiva pixeli marcați pe o piesă bună (verdictul nu se schimbă).
+- Defectele de câțiva pixeli rămân la limita rezoluției de lucru (512×512); zona de interes nu
+  ajută când piesa umple deja cadrul. O rezoluție mai mare sau împărțirea în bucăți este o
+  schimbare de arhitectură, nehotărâtă.
+- În acest set aceeași piesă apare în mai multe serii (lumină, poziție, rotație), deci poate fi
+  și în antrenare, și în test (văzut: id 526 și 598); amprenta nu le grupează. Cifrele de test
+  pot fi optimiste pentru el.
+- SegFormer nu învață ciobiturile (oprit la epoca 31); cauza nu a fost căutată.
 
 ## `start.bat` (2026-12-06, după Pasul 8)
 

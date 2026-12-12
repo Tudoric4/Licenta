@@ -489,6 +489,13 @@ public static class TextKeys
     public const string TrainingValidationImages = "Training_Validation_Images";
     public const string TrainingValidationAuroc = "Training_Validation_Auroc";
     public const string TrainingValidationThreshold = "Training_Validation_Threshold";
+    public const string TrainingFalseRejectWarning = "Training_FalseRejectWarning";
+    public const string TrainingFalseRejectWarningAtMaximum = "Training_FalseRejectWarning_AtMaximum";
+    public const string TrainingTradeoffRate = "Training_Tradeoff_Rate";
+    public const string TrainingTradeoffRateUsed = "Training_Tradeoff_RateUsed";
+    public const string TrainingTradeoffCount = "Training_Tradeoff_Count";
+    public const string TrainingTradeoffCountPercent = "Training_Tradeoff_CountPercent";
+    public const string TrainingTradeoffRowName = "Training_Tradeoff_RowName";
     public const string TrainingChampionConfirmTitle = "Training_ChampionConfirm_Title";
     public const string TrainingChampionConfirmMessage = "Training_ChampionConfirm_Message";
     public const string TrainingRunStateRunning = "Training_Run_State_Running";

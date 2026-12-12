@@ -9,8 +9,9 @@ ties and the 0 permille case follow from one definition.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Final
 
 import numpy as np
@@ -93,6 +94,30 @@ def choose_threshold(
     missed = int((defects < threshold).sum())
     false_rejects = int((probability_array[label_array == 0] >= threshold).sum())
     return ThresholdChoice(threshold, missed, false_rejects, allowed)
+
+
+TRADEOFF_RATES_PERMILLE: Final = (0, 5, 10, 20, 30, 50, 100)
+
+
+def threshold_tradeoff(
+    labels: Sequence[int] | npt.NDArray[np.int8],
+    probabilities: Sequence[float] | npt.NDArray[np.float64],
+    own_rate_permille: int,
+) -> list[dict[str, int | float]]:
+    """``choose_threshold`` at the usual rates and at the run's own, ascending by rate (each
+    rate once): what each allowed miss rate would cost in rejected OK images on the same
+    out-of-fold probabilities the threshold was chosen from."""
+    rates = sorted({*TRADEOFF_RATES_PERMILLE, own_rate_permille})
+    rows: list[dict[str, int | float]] = []
+    for rate in rates:
+        choice = choose_threshold(labels, probabilities, rate)
+        rows.append({
+            "max_miss_rate_permille": rate,
+            "threshold": choice.threshold,
+            "missed": choice.missed,
+            "false_rejects": choice.false_rejects,
+        })
+    return rows
 
 
 # ---- Clopper-Pearson -----------------------------------------------------------------------
@@ -271,6 +296,50 @@ def tally_types(
         predicted_c = (predicted_map == class_index) & known
         tally.intersection += int(np.count_nonzero(truth_c & predicted_c))
         tally.union += int(np.count_nonzero(truth_c | predicted_c))
+
+
+# ---- choice of the fusion networks ---------------------------------------------------------
+
+SINGLE_NETWORK_MARGIN: Final = Fraction(5, 100)
+"""A class listens to a single network only when that network's out-of-fold IoU beats the IoU
+of both networks together by more than this (compared exactly, without rounding)."""
+
+
+def choose_fusion_networks(
+    counts: Mapping[tuple[str, ...], Mapping[int, tuple[int, int]]],
+    networks: Sequence[str],
+) -> dict[int, tuple[str, ...]]:
+    """Per class, the networks the ``class_networks`` fusion listens to.
+
+    ``counts``: candidate (``tuple(networks)`` for both, ``(name,)`` for each network alone) ->
+    class index -> (intersection, union) accumulated over the out-of-fold predictions. Both
+    networks by default; a single network only when its IoU exceeds the both-IoU by more than
+    ``SINGLE_NETWORK_MARGIN``; between two such singles the higher IoU, a tie to the first in
+    ``networks``. A class whose union is 0 for every candidate keeps both (an IoU of an empty
+    union counts as 0 otherwise)."""
+    both = tuple(networks)
+    singles = [(name,) for name in networks]
+    classes = sorted(counts[both])
+    if any(sorted(counts[c]) != classes for c in singles):
+        raise ValueError("candidates differ in classes")
+    choice: dict[int, tuple[str, ...]] = {}
+    for class_index in classes:
+        ious = {c: _exact_iou(*counts[c][class_index]) for c in (both, *singles)}
+        if all(counts[c][class_index][1] == 0 for c in ious):
+            choice[class_index] = both
+            continue
+        best = both
+        for single in singles:
+            if ious[single] - ious[both] > SINGLE_NETWORK_MARGIN and (best == both or ious[single] > ious[best]):
+                best = single
+        choice[class_index] = best
+    return choice
+
+
+def _exact_iou(intersection: int, union: int) -> Fraction:
+    if not 0 <= intersection <= union:
+        raise ValueError("invalid counts")
+    return Fraction(intersection, union) if union > 0 else Fraction(0)
 
 
 def first_ids(ids: Sequence[int]) -> list[int]:

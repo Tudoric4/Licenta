@@ -130,6 +130,102 @@ def test_threshold_is_the_highest_allowed() -> None:
         assert (defects < higher).sum() * 1000 > permille * defects.size
 
 
+NETWORKS = ("segformer", "unetpp")
+
+
+def _choose(both: tuple[int, int], segformer: tuple[int, int], unetpp: tuple[int, int]) -> tuple[str, ...]:
+    counts = {NETWORKS: {7: both}, ("segformer",): {7: segformer}, ("unetpp",): {7: unetpp}}
+    return metrics.choose_fusion_networks(counts, NETWORKS)[7]
+
+
+def test_fusion_keeps_both_networks_by_default() -> None:
+    assert _choose((40, 100), (40, 100), (40, 100)) == NETWORKS
+    assert _choose((40, 100), (44, 100), (30, 100)) == NETWORKS  # better, but within the margin
+
+
+def test_fusion_chooses_a_single_network_only_above_the_margin() -> None:
+    assert _choose((40, 100), (10, 100), (46, 100)) == ("unetpp",)
+    assert _choose((0, 120), (0, 80), (40, 100)) == ("unetpp",)  # the real case: the mean sees nothing
+    assert _choose((40, 100), (10, 100), (45, 100)) == NETWORKS  # exactly the margin keeps both
+    assert _choose((8, 20), (9, 20), (1, 20)) == NETWORKS  # 0.45 - 0.40, exactly the margin again
+
+
+def test_fusion_between_two_qualifying_networks() -> None:
+    assert _choose((10, 100), (50, 100), (60, 100)) == ("unetpp",)
+    assert _choose((10, 100), (50, 100), (50, 100)) == ("segformer",)  # tie: canonical order
+
+
+def test_fusion_with_empty_unions() -> None:
+    assert _choose((0, 0), (0, 0), (0, 0)) == NETWORKS
+    assert _choose((0, 0), (0, 10), (0, 5)) == NETWORKS  # IoU 0 everywhere
+
+
+def test_fusion_choice_per_class_and_bad_counts() -> None:
+    counts = {
+        NETWORKS: {1: (0, 100), 2: (80, 100)},
+        ("segformer",): {1: (0, 90), 2: (82, 100)},
+        ("unetpp",): {1: (40, 100), 2: (50, 100)},
+    }
+    assert metrics.choose_fusion_networks(counts, NETWORKS) == {1: ("unetpp",), 2: NETWORKS}
+    with pytest.raises(ValueError):
+        metrics.choose_fusion_networks({**counts, ("unetpp",): {1: (40, 100)}}, NETWORKS)
+    with pytest.raises(ValueError):
+        metrics.choose_fusion_networks({**counts, ("unetpp",): {1: (5, 4), 2: (0, 0)}}, NETWORKS)
+
+
+def _row(rate: int, threshold: float, missed: int, false_rejects: int) -> dict[str, int | float]:
+    return {"max_miss_rate_permille": rate, "threshold": threshold, "missed": missed, "false_rejects": false_rejects}
+
+
+def test_tradeoff_on_hand_computed_rates() -> None:
+    defects = [(k + 1) / 40 for k in range(40)]
+    labels = [1] * 40 + [0] * 5
+    probabilities = defects + [0.01, 0.03, 0.06, 0.2, 0.9]
+    # Allowed misses floor(rate * 40 / 1000): 0, 0, 0, 0, 1 (own 25), 1, 2, 4.
+    assert metrics.threshold_tradeoff(labels, probabilities, 25) == [
+        _row(0, defects[0], 0, 4),
+        _row(5, defects[0], 0, 4),
+        _row(10, defects[0], 0, 4),
+        _row(20, defects[0], 0, 4),
+        _row(25, defects[1], 1, 3),
+        _row(30, defects[1], 1, 3),
+        _row(50, defects[2], 2, 2),
+        _row(100, defects[4], 4, 2),
+    ]
+
+
+def test_tradeoff_on_separable_data_is_one_threshold() -> None:
+    rows = metrics.threshold_tradeoff([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9], 10)
+    assert rows == [_row(rate, 0.8, 0, 0) for rate in (0, 5, 10, 20, 30, 50, 100)]  # own rate once
+
+
+def test_tradeoff_when_the_rate_allows_more_misses_than_there_are_defects() -> None:
+    rows = metrics.threshold_tradeoff([1, 1, 0], [0.3, 0.7, 0.5], 1000)
+    assert rows[0] == _row(0, 0.3, 0, 1)
+    # 1000 permille of 2 defects: 2 misses allowed, the highest defect probability is the threshold.
+    assert rows[-1] == _row(1000, 0.7, 1, 0)
+    assert len(rows) == 8
+
+
+def test_tradeoff_rows_match_choose_threshold_and_are_monotone() -> None:
+    rng = np.random.default_rng(11)
+    for _ in range(50):
+        labels = rng.integers(0, 2, size=60)
+        labels[0] = 1
+        probabilities = np.round(rng.random(60), 2)
+        own = int(rng.integers(0, 201))
+        rows = metrics.threshold_tradeoff(labels, probabilities, own)
+        rates = [row["max_miss_rate_permille"] for row in rows]
+        assert rates == sorted({0, 5, 10, 20, 30, 50, 100, own})
+        for row in rows:
+            choice = metrics.choose_threshold(labels, probabilities, row["max_miss_rate_permille"])
+            assert (row["threshold"], row["missed"], row["false_rejects"]) == (choice.threshold, choice.missed, choice.false_rejects)
+        for before, after in itertools.pairwise(rows):
+            assert before["threshold"] <= after["threshold"]
+            assert before["missed"] <= after["missed"]
+            assert before["false_rejects"] >= after["false_rejects"]
+
+
 # ---- confusion and per-type numbers --------------------------------------------------------
 
 

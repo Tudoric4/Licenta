@@ -67,6 +67,33 @@ internal static class TrainingTestReports
     /// <summary>The example as a mutable tree, for the tests that change one field.</summary>
     public static JsonObject ExampleNode() => (JsonObject)JsonNode.Parse(ExampleJson)!;
 
+    /// <summary>
+    /// The example as engine 0.9.0 sends it: with <c>validation.tradeoff</c> (rates 0 to 100; the
+    /// row of 10, the run's own rate, equals the validation numbers: 0.37, 0 missed, 5 rejected).
+    /// </summary>
+    public static JsonObject ExampleNodeWithTradeoff()
+    {
+        var root = ExampleNode();
+        root["engine_version"] = "0.9.0";
+        root["validation"]!["tradeoff"] = new JsonArray(
+            TradeoffRow(0, 0.37, 0, 5),
+            TradeoffRow(5, 0.37, 0, 5),
+            TradeoffRow(10, 0.37, 0, 5),
+            TradeoffRow(20, 0.41, 1, 3),
+            TradeoffRow(30, 0.41, 1, 3),
+            TradeoffRow(50, 0.55, 3, 1),
+            TradeoffRow(100, 0.62, 5, 0));
+        return root;
+    }
+
+    public static JsonObject TradeoffRow(int rate, double threshold, int missed, int falseRejects) => new()
+    {
+        ["max_miss_rate_permille"] = rate,
+        ["threshold"] = threshold,
+        ["missed"] = missed,
+        ["false_rejects"] = falseRejects,
+    };
+
     /// <summary>The content a fake store holds for each model file (distinct per file).</summary>
     public static byte[] FileContent(string name) => Encoding.UTF8.GetBytes("weights of " + name);
 

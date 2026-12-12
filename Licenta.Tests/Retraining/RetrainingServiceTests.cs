@@ -130,7 +130,7 @@ public sealed class RetrainingServiceTests : IDisposable
 
     private static MlJob EvaluationJob(TrainingTestResult test)
     {
-        var json = ModelEvaluationJson.Serialize(new ModelEvaluationResult("0.8.0", 4.2, "cuda", test));
+        var json = ModelEvaluationJson.Serialize(new ModelEvaluationResult("0.9.0", 4.2, "cuda", test));
         return FakeMlClient.Job(MlJobState.Succeeded, 1, null, JsonDocument.Parse(json).RootElement.Clone(), MlApi.ModelEvaluationJob);
     }
 
