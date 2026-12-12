@@ -88,6 +88,12 @@ public sealed partial class EvaluationTextsTests
     [InlineData(10, 300, 290, 700, 7, "70", 4143)]
     [InlineData(299, 300, 1, 990, 50, "99", 2)]
     [InlineData(1, 300, 299, 0, 20, "0", 1495)]
+    // The rows above are reports saved with the old rule of three (300 pictures for 99%): they are
+    // shown as stored. The rows below are what the evaluation sends now (368 for 99%, exact interval).
+    [InlineData(300, 368, 68, 987, 20, "98.7", 340)]
+    [InlineData(367, 368, 1, 989, 20, "98.9", 5)]
+    [InlineData(5, 368, 363, 478, 20, "47.8", 1815)]
+    [InlineData(1, 368, 367, 25, 20, "2.5", 1835)]
     public void The_test_set_advice_gives_the_supported_accuracy_and_the_images_to_add(int have, int need, int missing, int supported, int testPercent, string percent, int toAdd)
     {
         var (title, advice) = Describe(F("test_set_too_small", null, 0, ("have", have), ("need", need), ("missing", missing), ("supported_permille", supported)), testPercent);

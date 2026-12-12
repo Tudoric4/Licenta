@@ -18,6 +18,7 @@ namespace Licenta.Tests.Integration;
 /// application writes them, the job runs in the real Python server, and its result must pass
 /// <see cref="EvaluationReportJson"/>. Runs only with <c>LICENTA_TEST_ML</c> set.
 /// </summary>
+[Collection(MlServerTests.Name)]
 public sealed class MlEvaluationIntegrationTests : IDisposable
 {
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(5);

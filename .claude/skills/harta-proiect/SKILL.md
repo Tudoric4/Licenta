@@ -254,7 +254,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 
 | Fișier | Rol |
 |---|---|
-| `App.xaml`, `App.xaml.cs` | Stilurile WPF-UI; pornire: log, configurare, host și servicii, tratarea globală a excepțiilor, alegerea primei ferestre |
+| `App.xaml`, `App.xaml.cs` | Stilurile WPF-UI și stilurile comune ale paginilor (titluri, etichete, **rândurile unei liste**: `ListTitleText`, `ListSecondaryText` — al doilea rămâne lizibil pe rândul selectat, în ambele teme); pornire: log, configurare, host și servicii, tratarea globală a excepțiilor, alegerea primei ferestre |
 | `Services/WindowNavigator.cs` | Trecerea de la o fereastră la alta, câte un set de servicii per fereastră; închiderea aplicației |
 | `Services/AppearanceService.cs` | Aplică limba și tema în toată aplicația |
 | `Services/Localizer.cs` | Textele pentru view-model-uri (`ILocalizer`) |
@@ -304,7 +304,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Integration/UserAdminHardeningIntegrationTests.cs` | Constatările review-ului: interblocări, apeluri într-o tranzacție a apelantului, deblocarea propriului cont |
 | `Integration/SqlTestDatabase.cs` | Baza de test, contul cu drepturi minime, atributele `SqlFact` / `SqlTheory`; `SearchPlansAsync` (căutarea în Query Store și în planurile păstrate; nu își găsește niciodată propriul plan), `SearchPlansPopulatedAsync` (verificarea prealabilă a testelor „secrete în planuri”; când serverul își golește planurile, `SearchCacheAtOnceAsync` rulează și caută într-un singur lot) |
 | `Integration/PlanSearchIntegrationTests.cs` | Testele acestor căutări (o căutare nu se găsește pe ea însăși; căutarea într-un singur lot) |
-| `Integration/MlServerIntegrationTests.cs` | Partea C# cu serverul Python real (pornire la cerere, token, job, oprire la inactivitate); rulează doar cu `LICENTA_TEST_ML` setat; atributul `MlFact` |
+| `Integration/MlServerIntegrationTests.cs` | Partea C# cu serverul Python real (pornire la cerere, token, job, oprire la inactivitate); rulează doar cu `LICENTA_TEST_ML` setat; atributul `MlFact`; colecția xUnit `MlServerTests` („ML server”, fără paralelism): **toate clasele `Integration/Ml*.cs` sunt în ea**, ca să pornească un singur server Python o dată |
+| `Integration/MlServerCollectionTests.cs` | Verifică, doar din atribute, că orice clasă cu un `MlFact` este în colecția `MlServerTests` (rulează pe orice calculator) |
 | `Ml/MlServerHostTests.cs` | Ciclul de viață al serverului ML, cu lansator și ceas false |
 | `Ml/` (restul) | Clientul și canalul HTTP pe un server fals, contractele JSON, opțiunile, lansatorul (fără proces), înregistrarea serviciilor |
 | `Storage/` | Validarea rădăcinii de date, `DataRootGuard`, `SafeFile` și `ProjectStore` pe foldere reale (inclusiv joncțiuni) |

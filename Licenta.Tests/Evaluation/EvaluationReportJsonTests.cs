@@ -144,6 +144,37 @@ public sealed class EvaluationReportJsonTests
         Assert.Equal(140, report.Estimate.OkTrainNeeded);
     }
 
+    // Reports saved before the test-set size followed the exact interval hold the numbers of
+    // the rule of three (need = ceil(3000 / (1000 - target)), supported = 1000 - ceil(3000 / have),
+    // 0 for three pictures or fewer). They are stored text and must still be read as they are.
+    [Theory]
+    [InlineData(250, 300, 50, 988)]
+    [InlineData(5, 300, 295, 400)]
+    [InlineData(3, 300, 297, 0)]
+    [InlineData(2999, 3000, 1, 998)]
+    public void A_report_saved_with_the_old_test_set_rule_is_still_read(int have, int need, int missing, int supported)
+    {
+        var stored = TestReports.Json(TestReports.Report(
+        [
+            TestReports.Finding(
+                "test_set_too_small",
+                FindingSeverity.Warning,
+                EvaluationGroup.Quantity,
+                values: [TestReports.V("have", have), TestReports.V("need", need), TestReports.V("missing", missing), TestReports.V("supported_permille", supported)]),
+        ]));
+
+        var report = EvaluationReportJson.TryParse(stored);
+
+        Assert.NotNull(report);
+        Assert.Equal(EvaluationVerdict.Yellow, report.Verdict);
+        var finding = Assert.Single(report.Findings);
+        Assert.Equal("test_set_too_small", finding.Code);
+        Assert.Equal(have, finding.Value("have"));
+        Assert.Equal(need, finding.Value("need"));
+        Assert.Equal(missing, finding.Value("missing"));
+        Assert.Equal(supported, finding.Value("supported_permille"));
+    }
+
     [Fact]
     public void The_element_overload_reads_the_same_report_and_refuses_a_non_object()
     {

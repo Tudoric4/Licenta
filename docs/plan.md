@@ -404,8 +404,9 @@ anume lipsește. Cerință explicită a utilizatorului.
 - Rezultat: scor 0–100, verdict roșu / galben / verde, listă de recomandări concrete
   („mai adaugă aproximativ 15 poze cu defectul «zgârietură»”), lista pozelor problematice.
 - Praguri implicite, configurabile per proiect: minim 100 poze OK, minim 30 pe fiecare tip de
-  defect, minim 300 în setul de test pentru ținta de 99% (regula celor trei: cu n poze și
-  zero greșeli se poate susține o rată de eroare de cel mult 3/n).
+  defect, minim 368 în setul de test pentru ținta de 99% (cu n poze și zero greșeli, limita
+  de jos a intervalului exact de 95% este 0,025^(1/n); 368 este primul n la care ea atinge
+  99%). Planul inițial spunea 300, din regula celor trei; vezi mai jos.
 - `db/migrations/`: `DatasetEvaluations`. Pagina Dataset arată raportul și istoricul.
 - Roșu blochează antrenarea. Galben o permite, cu avertisment înregistrat.
 
@@ -423,9 +424,11 @@ măști goale, dezechilibru — fiecare trebuie prins și raportat cu recomandar
   și `torchvision`: sunt necesare doar straturile până la `layer3`, iar fără ele serverul are
   cu două dependențe mari mai puțin. Fișierul de ponderi este descărcat de `ml/setup.ps1` și
   verificat prin SHA-256; serverul nu accesează rețeaua.
-- Pragul „minim 300 în setul de test pentru 99%” nu este o valoare separată: proiectul are o
-  țintă de acuratețe (`TargetAccuracyPermille`), din care mărimea setului de test rezultă prin
-  regula celor trei.
+- Pragul pentru setul de test nu este o valoare separată: proiectul are o țintă de acuratețe
+  (`TargetAccuracyPermille`), din care rezultă mărimea setului de test. Inițial prin regula
+  celor trei (300 pentru 99%); din decembrie 2026 prin intervalul exact Clopper–Pearson cu
+  două cozi, același cu care pagina Training decide „ținta este susținută” (368 pentru 99%),
+  ca evaluarea și antrenarea să nu mai dea două numere diferite pentru același lucru.
 - Verificările întorc coduri și numere; textele recomandărilor se compun în aplicație, din
   resurse, în limba aleasă.
 - Estimarea folosește un PatchCore redus (256×256, bancă de memorie aleasă aleator) și

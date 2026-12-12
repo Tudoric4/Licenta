@@ -27,9 +27,28 @@ public sealed class MlFactAttribute : FactAttribute
 }
 
 /// <summary>
+/// The collection of every test class that starts the real Python server. xUnit runs the
+/// classes of one collection one after another, so only one server (PyTorch, and CUDA when the
+/// machine has it) is loaded at a time: started side by side, as separate classes are by
+/// default, they need about 6 GB of memory together and fail by timeouts on a laptop GPU.
+/// <see cref="CollectionDefinitionAttribute.DisableParallelization"/> also keeps the collection
+/// away from the rest of the suite: xUnit runs it after the parallel collections have finished,
+/// so the time limits of these tests are not spent waiting for a processor busy with other tests.
+/// The other test classes still run in parallel with each other. A new class with an
+/// <see cref="MlFactAttribute"/> must be put in this collection
+/// (<c>MlServerCollectionTests</c> fails otherwise).
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class MlServerTests
+{
+    public const string Name = "ML server";
+}
+
+/// <summary>
 /// The C# side against the real Python server: the process is started by
 /// <see cref="ProcessMlServerLauncher"/>, exactly as the application starts it.
 /// </summary>
+[Collection(MlServerTests.Name)]
 public sealed class MlServerIntegrationTests : IDisposable
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(90);

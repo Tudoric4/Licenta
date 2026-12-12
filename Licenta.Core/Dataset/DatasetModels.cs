@@ -1,3 +1,5 @@
+using Licenta.Core.Training;
+
 namespace Licenta.Core.Dataset;
 
 /// <summary>What an image shows, as decided by the person who added it.</summary>
@@ -62,17 +64,14 @@ public sealed record QualityThresholds(int MinOkImages, int MinImagesPerDefectTy
     public static QualityThresholds Default { get; } = new(100, 30, 990);
 
     /// <summary>
-    /// Size of the test part the target needs, by the rule of three: with n pictures and no
-    /// mistake, an error rate of at most 3/n can be claimed. 300 for 99%.
+    /// Size of the test part the target needs: the smallest number of pictures for which the
+    /// lower bound of the exact 95% interval of the accuracy reaches the target when every one
+    /// of them is judged right. 368 for 99%. It is the very number the Training page uses to
+    /// say "the test set is too small for the target" (<see cref="TrainingMetrics.MinTestImagesForTarget"/>),
+    /// so the dataset evaluation and the model report cannot disagree. A target outside
+    /// 0.1%–99.9% is not valid; it is read as the nearest end so that this never throws.
     /// </summary>
-    public int MinTestImages
-    {
-        get
-        {
-            var allowedErrors = Math.Max(1, 1000 - TargetAccuracyPermille);
-            return (3000 + allowedErrors - 1) / allowedErrors;
-        }
-    }
+    public int MinTestImages => TrainingMetrics.MinTestImagesForTarget(Math.Clamp(TargetAccuracyPermille, 1, 999));
 }
 
 /// <summary>One project: a product, line or station with its own dataset and models.</summary>

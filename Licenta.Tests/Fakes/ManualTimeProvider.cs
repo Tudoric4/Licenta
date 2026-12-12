@@ -29,6 +29,11 @@ internal sealed class ManualTimeProvider : TimeProvider
     /// <summary>How many times a timer of this clock has fired.</summary>
     public int TimersFired => Volatile.Read(ref _fired);
 
+    /// <summary>The zone local time is read in: the one of the machine unless a test sets its own.</summary>
+    public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Local;
+
+    public override TimeZoneInfo LocalTimeZone => Zone;
+
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
     public override long GetTimestamp() => Interlocked.Read(ref _ticks);

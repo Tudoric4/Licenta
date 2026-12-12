@@ -658,7 +658,7 @@
     <value>Nemarcat încă</value>
   </data>
   <data name="Dataset_Summary" xml:space="preserve">
-    <value>{0} imagini: {1} OK, {2} cu defecte, {3} în setul de test</value>
+    <value>Imagini: {0} ({1} OK, {2} cu defecte, {3} în setul de test)</value>
   </data>
   <data name="Dataset_Hint_SelectImage" xml:space="preserve">
     <value>Selectează o imagine din listă ca să o vezi aici.</value>
@@ -880,7 +880,7 @@
     <value>Ținta de acuratețe (%)</value>
   </data>
   <data name="Projects_Thresholds_TargetInfo" xml:space="preserve">
-    <value>Setul de test trebuie să aibă 3 / (1 − țintă) poze ca să poată susține ținta: 300 pentru 99%.</value>
+    <value>Setul de test trebuie să fie destul de mare pentru ca limita de jos a intervalului de 95% să atingă ținta când nicio poză nu este judecată greșit: 368 de poze pentru 99%.</value>
   </data>
   <data name="Projects_Err_InvalidThresholds" xml:space="preserve">
     <value>Cerințele pentru dataset nu sunt valide. Poze OK: cel puțin {0}; poze pe tip de defect: cel puțin {1}; niciuna peste {2}; ținta de acuratețe între {3} și {4}%.</value>

@@ -20,7 +20,13 @@ IMBALANCE_FACTOR: Final = 5
 """A defect type with more than this many times the pictures of another one is an imbalance."""
 
 ACCURACY_SCALE: Final = 1000
-RULE_OF_THREE: Final = 3
+
+CONFIDENCE_LEVEL: Final = 0.95
+"""The level of the accuracy interval the application reports for a model. The same value as
+``licenta_ml.training.metrics.CONFIDENCE_LEVEL`` (a test compares them); repeated here so
+that the quantity checks stay pure arithmetic, with no import from the training package."""
+
+_TAIL: Final = (1.0 - CONFIDENCE_LEVEL) / 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,11 +62,33 @@ def count_defect_types(
     return result
 
 
+def error_free_lower_bound(test_images: int) -> float:
+    """Lower end of the exact two-sided (Clopper-Pearson) interval of the accuracy when all
+    ``test_images`` pictures are judged right: ``(tail) ** (1 / n)``, the closed form of
+    ``clopper_pearson(n, n).low``. It is the highest accuracy a test set of this size can ever
+    support, and the bound the Training page compares with the project's target
+    (``TrainingMetrics.TargetSupported`` in the application)."""
+    if test_images < 1:
+        raise ValueError("no test images")
+    return float(_TAIL ** (1.0 / test_images))
+
+
 def supported_permille(test_images: int) -> int:
-    """Accuracy (per mille) that ``test_images`` error-free pictures can support (rule of three)."""
+    """The highest target (per mille) that ``test_images`` error-free pictures can support:
+    the largest ``t`` with ``error_free_lower_bound(n) >= t / 1000``, the comparison the
+    application makes. So ``supported_permille(n) >= target`` exactly when ``n`` is at least
+    the ``min_test_images`` of that target (368 for 990). 0 without test pictures; never 1000."""
     if test_images <= 0:
         return 0
-    return max(0, ACCURACY_SCALE - math.ceil(RULE_OF_THREE * ACCURACY_SCALE / test_images))
+    low = error_free_lower_bound(test_images)
+    highest = ACCURACY_SCALE - 1  # no finite test set supports 100%
+    permille = min(highest, int(low * ACCURACY_SCALE))
+    # The product may round across a whole number: settle it with the comparison itself.
+    while permille < highest and low >= (permille + 1) / ACCURACY_SCALE:
+        permille += 1
+    while permille > 0 and low < permille / ACCURACY_SCALE:
+        permille -= 1
+    return permille
 
 
 def check_quantity(

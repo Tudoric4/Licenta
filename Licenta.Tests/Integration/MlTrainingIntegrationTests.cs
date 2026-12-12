@@ -21,6 +21,7 @@ namespace Licenta.Tests.Integration;
 /// describe the files really found on disk. Two folds and two epochs keep it short; the
 /// application itself always sends its own constants. Runs only with <c>LICENTA_TEST_ML</c> set.
 /// </summary>
+[Collection(MlServerTests.Name)]
 public sealed class MlTrainingIntegrationTests : IDisposable
 {
     private const int Folds = 2;

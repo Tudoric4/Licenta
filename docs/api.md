@@ -265,7 +265,7 @@ Parametri:
 
 ```json
 {
-  "thresholds": { "min_ok_images": 100, "min_images_per_defect_type": 30, "min_test_images": 300, "target_permille": 990 },
+  "thresholds": { "min_ok_images": 100, "min_images_per_defect_type": 30, "min_test_images": 368, "target_permille": 990 },
   "defect_types": [ { "class_index": 1, "active": true } ],
   "images": [
     {

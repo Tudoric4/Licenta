@@ -19,6 +19,7 @@ namespace Licenta.Tests.Integration;
 /// equal, a job must be refused while the session lives, and a closed session must be unknown.
 /// Runs only with <c>LICENTA_TEST_ML</c> set.
 /// </summary>
+[Collection(MlServerTests.Name)]
 public sealed class MlInferenceIntegrationTests : IDisposable
 {
     private const int Folds = 2;

@@ -41,6 +41,33 @@
                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                 <Setter Property="Margin" Value="0,12,0,4" />
             </Style>
+
+            <!-- The lines of a list entry (item templates of a ListBox), shared by the pages. The first line
+                 sets no colour: it takes the one of its row, which the list changes when the row is selected. -->
+            <Style x:Key="ListTitleText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <!-- A secondary line: smaller and dimmer, wraps instead of being cut, takes no room when it has no
+                 text. A selected row is painted in the accent colour (light in the dark theme, dark in the light
+                 one), on which the dimmed colour cannot be read (about 2:1): there the line takes the colour
+                 the theme keeps for text on the accent, the same the first line gets from its row. -->
+            <Style x:Key="ListSecondaryText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                <Style.Triggers>
+                    <Trigger Property="Text" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </Trigger>
+                    <Trigger Property="Text" Value="">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                    </Trigger>
+                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                        <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

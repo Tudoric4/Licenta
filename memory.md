@@ -1500,14 +1500,20 @@ redeschiderea reușită, nu prin deschiderea camerei din alt program; ledul came
 fi privit din sesiune. Nu s-a încercat o a doua cameră, o cameră scoasă din USB în timpul
 previzualizării și nici o cameră cu altă rezoluție.
 
-Observații de la această probă, nereparate (de hotărât de utilizator):
+Observații de la această probă, reparate pe 2026-12-12 (**doar compilate și testate, nevăzute
+în aplicație**; de privit la următoarea probă cu camera):
 
-- Numele pozei făcute cu camera folosește ora UTC (`camera-20261130-114413.png` pentru o poză
-  făcută la 13:44, ora locală): `DatasetService.ImportFrameAsync`.
-- Rezumatul scrie „1 images” pentru o singură imagine (`Dataset_Summary`).
-- Cu panoul camerei deschis, pe o fereastră de circa 1240 de puncte lățime, coloana editorului
-  rămâne îngustă: butoanele Brush se așază unul sub altul, iar suprafața de desen se micșorează.
-  Totul rămâne folosibil.
+- Numele pozei făcute cu camera folosea ora UTC (`camera-20261130-114413.png` pentru o poză
+  făcută la 13:44, ora locală). Acum `DatasetService.ImportFrameAsync` ia ora locală
+  (`TimeProvider.GetLocalNow`); test cu trei fusuri orare.
+- Rezumatul scria „1 images” pentru o singură imagine. `Dataset_Summary` este acum „Images: {0}
+  (…)” / „Imagini: {0} (…)”: numărul nu mai stă lângă substantiv, deci textul este corect
+  pentru orice număr în ambele limbi (și pentru „20 de imagini” în română).
+- Cu panoul camerei deschis, pe fereastra implicită (1240), coloana editorului rămânea îngustă
+  (circa 244 de puncte). Acum, cât camera este deschisă, lista de imagini are 240 în loc de
+  320, iar panoul camerei 280 în loc de 340 (previzualizare de 188 înălțime): editorul primește
+  circa 384. Butoanele panoului stau într-un `WrapPanel`. Pe o fereastră mai îngustă decât cea
+  implicită editorul rămâne tot îngust (cele trei coloane nu au loc); fereastra nu a fost privită.
 
 ### Rămas de verificat sau de știut
 

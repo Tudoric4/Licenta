@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 import pytest
 
 from dq_synthetic import ACTIVE_1, THRESHOLDS, codes, finding_of, stats
 from licenta_ml.dataset_quality.quantity import (
+    CONFIDENCE_LEVEL,
     check_quantity,
     count_defect_types,
+    error_free_lower_bound,
     quantity_score,
     supported_permille,
 )
@@ -168,14 +171,15 @@ def test_test_set_too_small() -> None:
     data = [item for item in healthy() if item.entry.id not in (4, 7, 8)]  # 2 test images (3, 6)
     finding = finding_of(check_quantity(data, THRESHOLDS, ACTIVE_1), "test_set_too_small")
     assert finding.severity == "warning"
-    assert dict(finding.values) == {"have": 2, "need": 4, "missing": 2, "supported_permille": 0}
+    # Two error-free pictures: the exact lower bound is 0.025 ** (1 / 2) = 0.158.
+    assert dict(finding.values) == {"have": 2, "need": 4, "missing": 2, "supported_permille": 158}
 
 
 def test_test_set_too_small_supported_accuracy() -> None:
-    thresholds = Thresholds(4, 2, 300, 990)
-    data = healthy()  # 5 test images: 1000 - ceil(3000 / 5) = 400
+    thresholds = Thresholds(4, 2, 368, 990)
+    data = healthy()  # 5 test images: 0.025 ** (1 / 5) = 0.478
     finding = finding_of(check_quantity(data, thresholds, ACTIVE_1), "test_set_too_small")
-    assert dict(finding.values) == {"have": 5, "need": 300, "missing": 295, "supported_permille": 400}
+    assert dict(finding.values) == {"have": 5, "need": 368, "missing": 363, "supported_permille": 478}
 
 
 def test_test_set_large_enough() -> None:
@@ -183,11 +187,78 @@ def test_test_set_large_enough() -> None:
     assert "test_set_too_small" not in codes(check_quantity(healthy(), thresholds, ACTIVE_1))
 
 
+def _exact_supported_permille(test_images: int) -> int:
+    """Reference in whole numbers, with no floating point: the lower bound of the exact 95%
+    interval of ``n`` right out of ``n`` is ``0.025 ** (1 / n)``, so a target of ``t`` per mille
+    is supported exactly when ``(t / 1000) ** n <= 1 / 40``."""
+    return max(t for t in range(1000) if 40 * t**test_images <= 1000**test_images)
+
+
+def _exact_min_test_images(target_permille: int) -> int:
+    images = 1
+    while 40 * target_permille**images > 1000**images:
+        images += 1
+    return images
+
+
+# Worked by hand from 0.025 ** (1 / n): 368 pictures are the first to reach 99% (367 give
+# 98.9999%), 36 the first to reach 90%, 72 the first to reach 95%, 3688 the first to reach 99.9%.
 @pytest.mark.parametrize(
-    ("have", "expected"), [(0, 0), (1, 0), (3, 0), (4, 250), (30, 900), (300, 990), (3000, 999), (7, 571)]
+    ("have", "expected"),
+    [
+        (-1, 0), (0, 0), (1, 25), (2, 158), (3, 292), (4, 397), (5, 478), (7, 590), (30, 884),
+        (35, 899), (36, 902), (71, 949), (72, 950), (300, 987), (367, 989), (368, 990),
+        (3000, 998), (3687, 998), (3688, 999), (100000, 999), (10**18, 999),
+    ],
 )
 def test_supported_permille(have: int, expected: int) -> None:
     assert supported_permille(have) == expected
+
+
+def test_supported_permille_is_the_exact_bound_for_every_small_test_set() -> None:
+    for have in range(1, 400):
+        assert supported_permille(have) == _exact_supported_permille(have), have
+
+
+@pytest.mark.parametrize(("target", "needed"), [(990, 368), (900, 36), (950, 72), (995, 736), (999, 3688)])
+def test_reference_test_set_sizes(target: int, needed: int) -> None:
+    assert _exact_min_test_images(target) == needed
+    assert supported_permille(needed) >= target
+    assert supported_permille(needed - 1) < target
+
+
+def test_every_target_is_supported_exactly_from_its_minimum_test_set() -> None:
+    """The evaluation and the Training page must agree for every target a project can have:
+    the page says "supported" when the lower bound of n right out of n reaches the target."""
+    for target in range(900, 1000):
+        needed = _exact_min_test_images(target)
+        assert supported_permille(needed) >= target, target
+        assert supported_permille(needed - 1) < target, target
+        assert error_free_lower_bound(needed) >= target / 1000 > error_free_lower_bound(needed - 1), target
+
+
+def test_supported_permille_never_decreases_with_more_pictures() -> None:
+    previous = 0
+    for have in range(0, 5000):
+        current = supported_permille(have)
+        assert previous <= current <= 999, have
+        previous = current
+
+
+def test_error_free_lower_bound_is_the_clopper_pearson_bound_of_the_training_report() -> None:
+    from licenta_ml.training import metrics
+
+    assert CONFIDENCE_LEVEL == metrics.CONFIDENCE_LEVEL
+    for images in (1, 2, 5, 36, 76, 300, 367, 368, 3688):
+        exact = metrics.clopper_pearson(images, images)
+        assert exact.high == 1.0
+        assert math.isclose(error_free_lower_bound(images), exact.low, rel_tol=0, abs_tol=1e-9), images
+
+
+@pytest.mark.parametrize("images", [0, -1])
+def test_error_free_lower_bound_needs_a_picture(images: int) -> None:
+    with pytest.raises(ValueError):
+        error_free_lower_bound(images)
 
 
 # ---- unannotated_defect_images -------------------------------------------------------------
