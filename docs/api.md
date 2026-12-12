@@ -129,7 +129,7 @@ Răspuns rapid, fără GPU și fără PyTorch.
 {
   "status": "ok",
   "api_version": 1,
-  "server_version": "0.9.0",
+  "server_version": "0.10.0",
   "uptime_seconds": 12.4,
   "torch_loaded": false,
   "active_job_id": null
@@ -394,7 +394,7 @@ Parametri:
 ```json
 {
   "seed": 1,
-  "max_miss_rate_permille": 10,
+  "max_miss_rate_permille": null,
   "folds": 5,
   "max_epochs": 60,
   "output_dir": "projects/0f8fad5bd9cb469fa16570867728950e/models/9b2d5b4678f14f0f8d8c1f6f0e2a7c11",
@@ -415,7 +415,7 @@ Parametri:
 | Câmp | Reguli |
 |---|---|
 | `seed` | Întreg 0–2147483647 |
-| `max_miss_rate_permille` | Întreg 0–200: rata de defecte ratate acceptată la alegerea pragului |
+| `max_miss_rate_permille` | Cheia este obligatorie; valoarea este `null` sau un întreg 0–200. `null` (ce trimite aplicația implicit): pragul este ales de regula automată („echilibrată”, mai jos). Un întreg: rata de defecte ratate acceptată la alegerea pragului (regula „limită de ratări”) |
 | `folds` | Întreg 2–10 (aplicația trimite 5) |
 | `max_epochs` | Întreg 1–500: limita de epoci a unei antrenări de segmentare (oprirea timpurie o poate scurta) |
 | `output_dir` | Exact forma `projects/<32 hex>/models/<32 hex>`, cu litere mici; aceeași cheie de proiect ca imaginile |
@@ -427,6 +427,20 @@ Parametri:
 test nu ajunge la antrenare nici printr-o copie aproape identică. Orice abatere este
 `422 invalid_request` la `POST /jobs`, înainte ca jobul să existe.
 
+**Regula pragului** (de la versiunea 0.10.0). Pragul se alege doar pe probabilitățile
+out-of-fold ale meta-modelului (partea de antrenare; nimic din setul de test). O imagine este
+DEFECT dacă probabilitatea ei este ≥ prag; un defect este ratat când probabilitatea lui este
+strict sub prag. Candidații sunt probabilitățile pozelor cu defect.
+
+- `max_miss_rate_permille` = `null` → regula `balanced`: candidatul care minimizează
+  `missed / defect + false_rejects / ok` (rata de defecte ratate plus rata de piese bune
+  respinse, pe validare). Comparația este exactă, pe întregi
+  (`missed × ok + false_rejects × defect`), fără numere cu virgulă. La egalitate câștigă
+  candidatul cu cele mai puține defecte ratate (direcția sigură), adică cel mai mic dintre
+  pragurile egale.
+- `max_miss_rate_permille` = întreg → regula `max_miss_rate`: cel mai mare prag la care
+  `missed / defect ≤ max_miss_rate_permille / 1000` (neschimbată față de 0.9.0).
+
 Etape (`stage`), în ordine: `reading_images`, `loading_models`, `patchcore_folds`,
 `segformer_folds`, `unetpp_folds`, `meta_model`, `patchcore_final`, `segformer_final`,
 `unetpp_final`, `testing`, `saving`. Anularea este verificată la fiecare imagine citită și la
@@ -436,7 +450,7 @@ Rezultat:
 
 ```json
 {
-  "engine_version": "0.9.0",
+  "engine_version": "0.10.0",
   "duration_seconds": 1834.2,
   "device": "cuda",
   "seed": 1,
@@ -456,10 +470,12 @@ Rezultat:
     "images": 304, "ok": 240, "defect": 64,
     "auroc": 0.998,
     "model_auroc": { "patchcore": 0.97, "segformer": 0.985, "unetpp": 0.99 },
+    "threshold_rule": "balanced",
+    "max_miss_rate_permille": null,
     "threshold": 0.37,
-    "max_miss_rate_permille": 10,
     "missed": 0,
     "false_rejects": 5,
+    "balanced": { "threshold": 0.37, "missed": 0, "false_rejects": 5 },
     "tradeoff": [
       { "max_miss_rate_permille": 0, "threshold": 0.37, "missed": 0, "false_rejects": 5 },
       { "max_miss_rate_permille": 5, "threshold": 0.37, "missed": 0, "false_rejects": 5 },
@@ -495,8 +511,9 @@ Rezultat:
 | `models.*.file` | Numele fix al fișierului din `output_dir` (`patchcore.safetensors`, `segformer.safetensors`, `unetpp.safetensors`, `meta.json`); `sha256` cu litere mici; `size` 1–2147483648 |
 | `models.patchcore.memory_patches` | Mărimea băncii de memorie (întreg ≥ 1) |
 | `models.segformer.epochs`, `models.unetpp.epochs` | Epoca păstrată a rețelei finale: cea mai bună pe bucata ei de validare (1–`max_epochs`) |
-| `validation` | Predicțiile out-of-fold pe partea de antrenare. `auroc` și `model_auroc.*`: între 0 și 1. `threshold`: pragul ales, între 0 și 1 (o imagine este DEFECT dacă probabilitatea ei este ≥ prag). `missed`, `false_rejects`: numărul de poze de validare greșite la acest prag |
-| `validation.tradeoff` | Ce ar fi dat aceeași regulă de prag la alte rate admise, pe aceleași predicții out-of-fold (nimic din setul de test): câte un rând pentru ratele 0, 5, 10, 20, 30, 50, 100 ‰ și pentru `max_miss_rate_permille` al jobului, crescător, fiecare rată o singură dată. `threshold` nerotunjit, ca `validation.threshold`; rândul ratei jobului este identic cu `threshold`, `missed`, `false_rejects` de mai sus. Pe măsură ce rata crește, `threshold` și `missed` nu scad, iar `false_rejects` nu crește |
+| `validation` | Predicțiile out-of-fold pe partea de antrenare. `auroc` și `model_auroc.*`: între 0 și 1. `threshold_rule`: regula care a ales pragul, `"balanced"` când parametrul `max_miss_rate_permille` a fost `null`, altfel `"max_miss_rate"`. `max_miss_rate_permille`: parametrul jobului, neschimbat (întreg 0–200 sau `null`; `null` exact când regula este `"balanced"`). `threshold`: pragul folosit de model, între 0 și 1, nerotunjit (o imagine este DEFECT dacă probabilitatea ei este ≥ prag). `missed` (0–`defect`), `false_rejects` (0–`ok`): numărul de poze de validare greșite la acest prag |
+| `validation.balanced` | Mereu prezent: `{ "threshold", "missed", "false_rejects" }`, ce dă regula `balanced` pe aceleași predicții out-of-fold (aceleași tipuri și limite ca valorile de mai sus; `threshold` nerotunjit). Când `threshold_rule` este `"balanced"`, cele trei valori sunt exact `validation.threshold`, `.missed`, `.false_rejects`; când este `"max_miss_rate"`, arată ce prag ar fi ales regula automată |
+| `validation.tradeoff` | Ce ar fi dat regula `max_miss_rate` la mai multe rate admise, pe aceleași predicții out-of-fold (nimic din setul de test): câte un rând pentru ratele 0, 5, 10, 20, 30, 50, 100 ‰, crescător. Rata jobului este adăugată (fiecare rată o singură dată) doar când `threshold_rule` este `"max_miss_rate"`; atunci rândul ei este identic cu `threshold`, `missed`, `false_rejects` de mai sus. Cu regula `"balanced"` sunt exact cele 7 rânduri și niciunul nu este obligat să coincidă cu pragul folosit. `threshold` nerotunjit, ca `validation.threshold`. Pe măsură ce rata crește, `threshold` și `missed` nu scad, iar `false_rejects` nu crește |
 | `test` | Măsurat o singură dată, pe setul fix de test. `images = ok + defect`; `true_positives + false_negatives = defect`; `false_positives + true_negatives = ok` (pozitiv = DEFECT) |
 | `test.accuracy`, `.miss_rate`, `.false_reject_rate` | Proporția și intervalul ei Clopper–Pearson la nivelul `confidence_level` (mereu 0,95); `low ≤ value ≤ high`, toate între 0 și 1. `miss_rate` = `false_negatives / defect`; `false_reject_rate` = `false_positives / ok` |
 | `test.auroc`, `test.model_auroc.*` | Între 0 și 1 (testul are mereu ambele clase: altfel jobul nu pornește) |
@@ -572,7 +589,7 @@ Rezultat:
 
 ```json
 {
-  "engine_version": "0.9.0",
+  "engine_version": "0.10.0",
   "duration_seconds": 4.2,
   "device": "cuda",
   "test": { "images": 76, "ok": 60, "defect": 16, "true_positives": 16, "...": "..." }

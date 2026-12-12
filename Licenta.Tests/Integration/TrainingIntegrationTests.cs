@@ -9,10 +9,11 @@ using Microsoft.Extensions.Options;
 namespace Licenta.Tests.Integration;
 
 /// <summary>
-/// Migrations 005 and 006 (docs/antrenare.md, "Baza de date"): training runs, the training gate
-/// enforced by the database, the lease that allows one training per project at a time, stored
-/// models, their versions, states and pruning, through <see cref="ITrainingRepository"/> and
-/// directly as the low-privilege login.
+/// Migrations 005, 006 and 010 (docs/antrenare.md, "Baza de date"): training runs, the training
+/// gate enforced by the database, the lease that allows one training per project at a time,
+/// stored models, their versions, states and pruning, the threshold rule of a run and the
+/// completion that may be sent again, through <see cref="ITrainingRepository"/> and directly as
+/// the low-privilege login.
 /// </summary>
 [Collection(SqlServerTests.Name)]
 public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
@@ -283,7 +284,6 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
             new StartArgs(token, id, null),
             new StartArgs(token, id, stamp) with { ModelKey = null },
             new StartArgs(token, id, stamp) with { Seed = null },
-            new StartArgs(token, id, stamp) with { MaxMissRatePermille = null },
             new StartArgs(token, id, stamp) with { LeaseToken = null },
         };
         for (var i = 0; i < nulls.Length; i++)
@@ -304,8 +304,14 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         await Assert.ThrowsAsync<ArgumentException>(() => Repo.StartTrainingRunAsync(token, good, new byte[33], None));
         Assert.Equal(before, await Kit.SnapshotAsync());
 
-        // The limits are accepted (the second start, over the first run once its lease is stale).
-        foreach (var run in new[] { good with { Seed = 0, MaxMissRatePermille = 0 }, good with { Seed = int.MaxValue, MaxMissRatePermille = 200 } })
+        // The limits are accepted (each start after the first, over the run before it once its
+        // lease is stale), and so is no miss rate at all: the automatic rule (migration 010).
+        foreach (var run in new[]
+        {
+            good with { Seed = 0, MaxMissRatePermille = 0 },
+            good with { Seed = int.MaxValue, MaxMissRatePermille = 200 },
+            good with { Seed = 7, MaxMissRatePermille = null },
+        })
         {
             await Kit.AgeRunningLeaseAsync(id);
             var started = await Repo.StartTrainingRunAsync(token, run with { ModelKey = Guid.NewGuid() }, TrainingTestKit.NewLease(), None);
@@ -313,7 +319,57 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         }
 
         var runs = (await Repo.ListTrainingRunsAsync(token, id, None)).Runs;
-        Assert.Equal([(int.MaxValue, 200), (0, 0)], runs.Select(r => (r.Seed, r.MaxMissRatePermille)));
+        Assert.Equal(new (int, int?)[] { (7, null), (int.MaxValue, 200), (0, 0) }, runs.Select(r => (r.Seed, r.MaxMissRatePermille)));
+    }
+
+    // ----- The automatic threshold rule: no miss rate (migration 010) -----
+
+    [SqlFact]
+    public async Task A_run_without_a_miss_rate_is_stored_listed_and_completed_like_any_other()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await Kit.StampAsync(token, id);
+
+        // Directly, as any client of the application login could call it: NULL is a value here.
+        var sets = await fixture.Database.CallAsAppAllAsync("app.usp_TrainingRuns_Start", (new StartArgs(token, id, stamp) with { Seed = 9, MaxMissRatePermille = null }).ToParameters());
+        Assert.Equal((byte)0, sets[0][0]["Status"]);
+        var runId = (long)sets[0][0]["TrainingRunId"]!;
+
+        // Stored as NULL, not as some number that stands for it.
+        var stored = await Kit.RunAsAdminAsync(runId);
+        Assert.Null(stored["MaxMissRatePermille"]);
+        Assert.Equal(9, stored["Seed"]);
+
+        var listed = Assert.Single((await Repo.ListTrainingRunsAsync(token, id, None)).Runs);
+        Assert.Equal((runId, TrainingRunDbState.Running, 9, (int?)null), (listed.TrainingRunId, listed.State, listed.Seed, listed.MaxMissRatePermille));
+
+        // The raw list too: the column is there, and NULL.
+        var raw = await fixture.Database.CallAsAppAllAsync("app.usp_TrainingRuns_List", DatasetTestKit.Token(token), DatasetTestKit.Int("@ProjectId", id));
+        var row = Assert.Single(raw[1]);
+        Assert.True(row.ContainsKey("MaxMissRatePermille"));
+        Assert.Null(row["MaxMissRatePermille"]);
+
+        var completed = await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(runId, TrainingTestKit.TrainableCounts), None);
+        Assert.Equal((DatasetDbStatus.Done, 1, ModelDbState.Champion), (completed.Status, completed.Version, completed.State));
+        listed = Assert.Single((await Repo.ListTrainingRunsAsync(token, id, None)).Runs);
+        Assert.Equal((TrainingRunDbState.Succeeded, (int?)null, completed.ModelId), (listed.State, listed.MaxMissRatePermille, listed.ModelId));
+
+        // A run with a rate next to it: each keeps its own.
+        var limited = await Kit.StartAsync(token, id);
+        Assert.Equal(
+            new (long, int?)[] { (limited.TrainingRunId!.Value, 20), (runId, null) },
+            (await Repo.ListTrainingRunsAsync(token, id, None)).Runs.Select(r => (r.TrainingRunId, r.MaxMissRatePermille)));
+
+        // The table still refuses a rate outside the range, from any writer.
+        foreach (var rate in new[] { -1, 201 })
+        {
+            var ex = await Assert.ThrowsAsync<SqlException>(() => Kit.Dataset.ExecuteAsAdminAsync(
+                "UPDATE dbo.TrainingRuns SET MaxMissRatePermille = @Rate WHERE TrainingRunId = @Id;",
+                DatasetTestKit.Int("@Rate", rate),
+                DatasetTestKit.BigInt("@Id", runId)));
+            Assert.Contains("CK_TrainingRuns_MaxMissRatePermille", ex.Message, StringComparison.Ordinal);
+        }
     }
 
     // ----- The lease: one training per project at a time (migration 006) -----
@@ -965,9 +1021,173 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(DatasetDbStatus.Done, await Dataset.SetProjectArchivedAsync(token, id, false, None));
         Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(token, good, None)).Status);
 
-        // Completed: 5, and twice the same never makes two models.
-        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.CompleteTrainingRunAsync(token, good, None)).Status);
+        // Completed: another result for it is 5, and the same one again never makes two models
+        // (it is recognised, see below).
+        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.CompleteTrainingRunAsync(token, good with { AurocPermyriad = 9499 }, None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(token, good, None)).Status);
         Assert.Equal(1, await Kit.CountModelsAsync(id));
+
+        // The matrix is checked against the run before anything about the model: 2, not 5.
+        Assert.Equal(DatasetDbStatus.InvalidInput, (await Repo.CompleteTrainingRunAsync(token, wrongSums, None)).Status);
+    }
+
+    // ----- Complete, sent again (migration 010) -----
+
+    /// <summary>
+    /// The application sends the registration again when the answer of the first call was lost.
+    /// The same result for a run that already succeeded is answered as the first call was, with
+    /// the model it made, and writes nothing; anything else about that run stays a conflict.
+    /// </summary>
+    [SqlFact]
+    public async Task A_completion_sent_again_with_the_same_values_is_answered_with_the_same_model_and_writes_nothing()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var started = await Kit.StartAsync(token, id);
+        var runId = started.TrainingRunId!.Value;
+        var sent = TrainingTestKit.Completed(runId, started.Counts!) with { DurationMs = 5_000, EngineVersion = "0.6.0-rc" };
+
+        var first = await Repo.CompleteTrainingRunAsync(token, sent, None);
+        Assert.Equal((DatasetDbStatus.Done, 1, ModelDbState.Champion), (first.Status, first.Version, first.State));
+
+        // Again, as the service repeats it: everything the same but the duration, which is read anew.
+        var before = await Kit.SnapshotAsync();
+        for (var i = 0; i < 3; i++)
+        {
+            var again = await Repo.CompleteTrainingRunAsync(token, sent with { DurationMs = 9_000 + i }, None);
+            Assert.Equal((first.Status, first.ModelId, first.Version, first.State), (again.Status, again.ModelId, again.Version, again.State));
+            Assert.Empty(again.RemovedModelKeys);
+        }
+
+        // Nothing was written: one model, the duration and the times of the first call.
+        Assert.Equal(before, await Kit.SnapshotAsync());
+        Assert.Equal(1, await Kit.CountModelsAsync(id));
+        Assert.Equal(5_000, Assert.Single((await Repo.ListTrainingRunsAsync(token, id, None)).Runs).DurationMs);
+
+        // One value that differs is another result: a conflict, as before 010. (The sums of the
+        // matrix still match the run: one that does not is refused as invalid input before this.)
+        var other = RandomNumberGenerator.GetBytes(32);
+        var different = new (string Label, CompletedTraining Row)[]
+        {
+            ("another matrix", sent with { TruePositives = sent.TruePositives - 1, FalseNegatives = sent.FalseNegatives + 1 }),
+            ("another AUROC", sent with { AurocPermyriad = sent.AurocPermyriad - 1 }),
+            ("no AUROC", sent with { AurocPermyriad = null }),
+            ("another PatchCore hash", sent with { Patchcore = sent.Patchcore with { Sha256 = other } }),
+            ("another PatchCore size", sent with { Patchcore = sent.Patchcore with { Size = sent.Patchcore.Size + 1 } }),
+            ("another SegFormer hash", sent with { Segformer = sent.Segformer with { Sha256 = other } }),
+            ("another SegFormer size", sent with { Segformer = sent.Segformer with { Size = sent.Segformer.Size + 1 } }),
+            ("another U-Net++ hash", sent with { Unetpp = sent.Unetpp with { Sha256 = other } }),
+            ("another U-Net++ size", sent with { Unetpp = sent.Unetpp with { Size = sent.Unetpp.Size + 1 } }),
+            ("another meta hash", sent with { Meta = sent.Meta with { Sha256 = other } }),
+            ("another meta size", sent with { Meta = sent.Meta with { Size = sent.Meta.Size + 1 } }),
+            ("the files in another order", sent with { Patchcore = sent.Segformer, Segformer = sent.Patchcore }),
+            ("another engine version", sent with { EngineVersion = "0.6.1" }),
+            ("an engine version that differs only in case", sent with { EngineVersion = "0.6.0-RC" }),
+            ("a longer engine version", sent with { EngineVersion = "0.6.0-rc1" }),
+            ("another report of the same length", sent with { Report = sent.Report.Replace("\"schema\":1", "\"schema\":2", StringComparison.Ordinal) }),
+            ("a longer report", sent with { Report = sent.Report.Replace("{}", "{ }", StringComparison.Ordinal) }),
+            ("a report that differs only in case", sent with { Report = sent.Report.Replace("schema", "Schema", StringComparison.Ordinal) }),
+        };
+        var failures = new List<string>();
+        foreach (var (label, row) in different)
+        {
+            var result = await Repo.CompleteTrainingRunAsync(token, row, None);
+            if (result != new CompleteTrainingRecord(DatasetDbStatus.Conflict, null, null, null, result.RemovedModelKeys) || result.RemovedModelKeys.Count != 0)
+            {
+                failures.Add($"{label}: {result.Status}");
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // Only an administrator's session is answered, the repeated call too: nothing about the
+        // model is told to anyone else.
+        foreach (var caller in new[] { RandomNumberGenerator.GetBytes(32), await Kit.Dataset.OperatorTokenAsync() })
+        {
+            var refused = await Repo.CompleteTrainingRunAsync(caller, sent, None);
+            Assert.Equal(new CompleteTrainingRecord(DatasetDbStatus.Unauthorized, null, null, null, refused.RemovedModelKeys), refused);
+            Assert.Empty(refused.RemovedModelKeys);
+        }
+
+        Assert.Equal(before, await Kit.SnapshotAsync());
+    }
+
+    [SqlFact]
+    public async Task A_completion_sent_again_is_answered_with_the_state_the_model_has_now_even_in_an_archived_project()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var started = await Kit.StartAsync(token, id);
+        var sent = TrainingTestKit.Completed(started.TrainingRunId!.Value, started.Counts!);
+        var first = await Repo.CompleteTrainingRunAsync(token, sent, None);
+        Assert.Equal((DatasetDbStatus.Done, 1, ModelDbState.Champion), (first.Status, first.Version, first.State));
+
+        // Two more models, and the newest made Champion: the first one is archived now.
+        await Kit.TrainAsync(token, id);
+        var (_, newest) = await Kit.TrainAsync(token, id);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.SetChampionAsync(token, newest.ModelId!.Value, None)).Status);
+
+        var before = await Kit.SnapshotAsync();
+        var again = await Repo.CompleteTrainingRunAsync(token, sent, None);
+        Assert.Equal((DatasetDbStatus.Done, first.ModelId, 1, ModelDbState.Archived), (again.Status, again.ModelId, again.Version, again.State));
+        Assert.Empty(again.RemovedModelKeys);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // A run that a later start is running does not change the answer about the old one.
+        var running = await Kit.StartAsync(token, id);
+        Assert.Equal(DatasetDbStatus.Done, (await Repo.CompleteTrainingRunAsync(token, sent, None)).Status);
+        Assert.Equal("running", await Kit.RunStateAsync(running.TrainingRunId!.Value));
+
+        // Archived meanwhile: the model was recorded, and that is what the repeated call is told;
+        // anything else about a run of an archived project is refused as before.
+        Assert.Equal(DatasetDbStatus.Done, await Dataset.SetProjectArchivedAsync(token, id, true, None));
+        before = await Kit.SnapshotAsync();
+        again = await Repo.CompleteTrainingRunAsync(token, sent, None);
+        Assert.Equal((DatasetDbStatus.Done, first.ModelId, 1, ModelDbState.Archived), (again.Status, again.ModelId, again.Version, again.State));
+        Assert.Equal(DatasetDbStatus.Archived, (await Repo.CompleteTrainingRunAsync(token, sent with { AurocPermyriad = 1 }, None)).Status);
+        Assert.Equal(DatasetDbStatus.Archived, (await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(running.TrainingRunId!.Value, running.Counts!), None)).Status);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+    }
+
+    [SqlFact]
+    public async Task A_completion_sent_again_for_a_run_that_did_not_succeed_or_whose_model_was_pruned_is_a_conflict()
+    {
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var id = (await Kit.OpenProjectAsync(token)).ProjectId;
+
+        // The run another start closed as abandoned while the database could not be reached:
+        // its result is lost, and the repeated call is told so.
+        var abandoned = await Kit.StartAsync(token, id);
+        var lost = TrainingTestKit.Completed(abandoned.TrainingRunId!.Value, abandoned.Counts!);
+        var next = await Kit.SupersedeAsync(token, id);
+        Assert.Equal("abandoned", await Kit.RunStateAsync(abandoned.TrainingRunId!.Value));
+        var before = await Kit.SnapshotAsync();
+        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.CompleteTrainingRunAsync(token, lost, None)).Status);
+        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.CompleteTrainingRunAsync(token, lost, None)).Status);
+        Assert.Equal(before, await Kit.SnapshotAsync());
+
+        // Failed and cancelled runs: the same.
+        Assert.Equal(DatasetDbStatus.Done, await Repo.FinishTrainingRunAsync(token, next.TrainingRunId!.Value, TrainingRunDbState.Failed, "oom", 1, None));
+        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(next.TrainingRunId!.Value, next.Counts!), None)).Status);
+
+        // A model that pruning removed is not brought back by the call that made it: the run
+        // has no model any more, so there is nothing to answer with. (A Champion first: the
+        // model of this run is a Challenger, archived by the next one and pruned after four.)
+        await Kit.TrainAsync(token, id);
+        var first = await Kit.StartAsync(token, id);
+        var sent = TrainingTestKit.Completed(first.TrainingRunId!.Value, first.Counts!);
+        var model = await Repo.CompleteTrainingRunAsync(token, sent, None);
+        Assert.Equal(DatasetDbStatus.Done, model.Status);
+        for (var i = 0; i < 6; i++)
+        {
+            await Kit.TrainAsync(token, id);
+        }
+
+        Assert.DoesNotContain((await Repo.ListModelsAsync(token, id, None)).Models, m => m.ModelId == model.ModelId);
+        before = await Kit.SnapshotAsync();
+        Assert.Equal(DatasetDbStatus.Conflict, (await Repo.CompleteTrainingRunAsync(token, sent, None)).Status);
+        Assert.Equal(before, await Kit.SnapshotAsync());
     }
 
     // ----- Versions and pruning -----
@@ -1326,6 +1546,104 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var ex = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(6));
         Assert.Contains("already been applied", ex.Message, StringComparison.Ordinal);
         Assert.Equal(6, await kit.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+    }
+
+    /// <summary>
+    /// A database at schema 8 refuses migration 010; brought to 9 and holding a model and a run
+    /// left running, both recorded by the procedures as they were at 9, it is brought to 10 by
+    /// applying 010 alone, as db/setup.ps1 does: no row changes, the runs keep their miss rate,
+    /// and what 010 adds works on the old data.
+    /// </summary>
+    [SqlFact]
+    public async Task Migration_010_upgrades_a_populated_version_9_database_and_is_refused_before_009()
+    {
+        const string nullable = "SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.TrainingRuns') AND name = N'MaxMissRatePermille';";
+        const string version = "SELECT MAX(Version) FROM dbo.SchemaVersion;";
+        await using var database = await SqlTestDatabase.CreateAsync(workFactor: 10, upToMigration: 8);
+        using (var setup = database.CreateApp())
+        {
+            Assert.Equal(CreateUserStatus.Created, await setup.Auth.CreateFirstAdminAsync("Upg10.Admin", "upgrade ten admin pass 1"));
+        }
+
+        var kit = new TrainingTestKit(database);
+        var repo = kit.Repository;
+        var token = await kit.Dataset.TokenAsync("Upg10.Admin", "upgrade ten admin pass 1");
+
+        // 010 is refused before 009, and changes nothing.
+        var early = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(10));
+        Assert.Contains("requires migration 009", early.Message, StringComparison.Ordinal);
+        Assert.Equal(8, await kit.ScalarAsAdminAsync<int>(version));
+        Assert.False(await kit.ScalarAsAdminAsync<bool>(nullable));
+
+        await database.ApplyMigrationAsync(9);
+        var id = (await kit.OpenProjectAsync(token)).ProjectId;
+        var stamp = await kit.StampAsync(token, id);
+
+        // Under 9: a model, kept together with the result that made it, and a run left running.
+        var trained = await kit.StartAsync(token, id);
+        var sent = TrainingTestKit.Completed(trained.TrainingRunId!.Value, trained.Counts!);
+        var model = await repo.CompleteTrainingRunAsync(token, sent, None);
+        Assert.Equal((DatasetDbStatus.Done, 1, ModelDbState.Champion), (model.Status, model.Version, model.State));
+        var lease = TrainingTestKit.NewLease();
+        var running = await kit.StartAsync(token, id, lease);
+
+        // What 9 answers: the same result again is a conflict, and a start needs a miss rate.
+        Assert.Equal(DatasetDbStatus.Conflict, (await repo.CompleteTrainingRunAsync(token, sent, None)).Status);
+        Assert.Equal((byte)2, await kit.Dataset.StatusAsync("app.usp_TrainingRuns_Start", (new StartArgs(token, id, stamp) with { MaxMissRatePermille = null }).ToParameters()));
+
+        // This build is written against 10: it reports a version 9 database as not up to date.
+        using (var app = database.CreateApp())
+        {
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 9), await app.AppState.GetDatabaseStateAsync());
+        }
+
+        var before = await kit.SnapshotAsync();
+        await database.ApplyMigrationAsync(10);
+        Assert.Equal(10, await kit.ScalarAsAdminAsync<int>(version));
+        using (var app = database.CreateApp())
+        {
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 10), await app.AppState.GetDatabaseStateAsync());
+        }
+
+        // No row changed. The column takes NULL now, and its range is still checked and trusted.
+        Assert.Equal(before, await kit.SnapshotAsync());
+        Assert.True(await kit.ScalarAsAdminAsync<bool>(nullable));
+        Assert.Equal(1, await kit.ScalarAsAdminAsync<int>(
+            "SELECT COUNT(*) FROM sys.check_constraints WHERE name = N'CK_TrainingRuns_MaxMissRatePermille' AND parent_object_id = OBJECT_ID(N'dbo.TrainingRuns') AND is_disabled = 0 AND is_not_trusted = 0;"));
+
+        // The runs recorded under 9 keep the rate they were started with; the running one is still live.
+        var runs = (await repo.ListTrainingRunsAsync(token, id, None)).Runs;
+        Assert.Equal(
+            new (long, TrainingRunDbState, int?, bool)[]
+            {
+                (running.TrainingRunId!.Value, TrainingRunDbState.Running, 20, true),
+                (trained.TrainingRunId!.Value, TrainingRunDbState.Succeeded, 20, false),
+            },
+            runs.Select(r => (r.TrainingRunId, r.State, r.MaxMissRatePermille, r.IsLive)));
+
+        // The result that made the model under 9, sent again under 10, is recognised: the same
+        // model, and nothing written. Another result for that run is still a conflict.
+        var again = await repo.CompleteTrainingRunAsync(token, sent, None);
+        Assert.Equal((DatasetDbStatus.Done, model.ModelId, 1, ModelDbState.Champion), (again.Status, again.ModelId, again.Version, again.State));
+        Assert.Empty(again.RemovedModelKeys);
+        Assert.Equal(DatasetDbStatus.Conflict, (await repo.CompleteTrainingRunAsync(token, sent with { AurocPermyriad = 1 }, None)).Status);
+        Assert.Equal(before, await kit.SnapshotAsync());
+
+        // The run left running under 9 is renewed and completed under 10; a live run still keeps
+        // a second start away, and then a start without a miss rate is accepted.
+        Assert.Equal(DatasetDbStatus.Done, await repo.HeartbeatTrainingRunAsync(running.TrainingRunId!.Value, lease, None));
+        Assert.Equal(DatasetDbStatus.InUse, (await repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp) with { MaxMissRatePermille = null }, TrainingTestKit.NewLease(), None)).Status);
+        var completed = await repo.CompleteTrainingRunAsync(token, TrainingTestKit.Completed(running.TrainingRunId!.Value, running.Counts!), None);
+        Assert.Equal((DatasetDbStatus.Done, 2, ModelDbState.Challenger), (completed.Status, completed.Version, completed.State));
+        var automatic = await repo.StartTrainingRunAsync(token, TrainingTestKit.Run(id, stamp) with { MaxMissRatePermille = null }, TrainingTestKit.NewLease(), None);
+        Assert.Equal(DatasetDbStatus.Done, automatic.Status);
+        var newest = (await repo.ListTrainingRunsAsync(token, id, None)).Runs[0];
+        Assert.Equal((automatic.TrainingRunId!.Value, (int?)null), (newest.TrainingRunId, newest.MaxMissRatePermille));
+
+        // Applying it again is refused, and changes nothing.
+        var ex = await Assert.ThrowsAsync<SqlException>(() => database.ApplyMigrationAsync(10));
+        Assert.Contains("already been applied", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(10, await kit.ScalarAsAdminAsync<int>(version));
     }
 
     private static SqlParameter[] FinishArgs(byte[] token, long? runId, string? state, string? code, int? duration) =>

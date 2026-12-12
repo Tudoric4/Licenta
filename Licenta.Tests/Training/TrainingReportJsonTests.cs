@@ -189,6 +189,18 @@ public sealed class TrainingReportJsonTests
         Assert.NotNull(TrainingReportJson.TryParse(root.ToJsonString()));
     }
 
+    /// <summary>
+    /// Makes the 0.9.0 example a valid report of a later engine (which must name its rule), so
+    /// that the one thing a test then breaks is the only reason the report can be refused for.
+    /// </summary>
+    private static void WithRule(JsonObject root, string engineVersion)
+    {
+        root["engine_version"] = engineVersion;
+        Validation(root)["threshold_rule"] = "max_miss_rate";
+        Validation(root)["balanced"] = TrainingTestReports.Balanced(0.41, 1, 3);
+        Assert.NotNull(TrainingReportJson.TryParse(root.ToJsonString()));
+    }
+
     private static JsonArray Tradeoff(JsonObject root) => Validation(root)["tradeoff"]!.AsArray();
 
     private static JsonObject TradeoffRow(JsonObject root, int index) => Tradeoff(root)[index]!.AsObject();
@@ -200,9 +212,9 @@ public sealed class TrainingReportJsonTests
     private static readonly Dictionary<string, Action<JsonObject>> TradeoffRejections = new()
     {
         ["missing from a 0.9.0 report"] = r => Validation(r).Remove("tradeoff"),
-        ["missing from a 1.0.0 report"] = r => { r["engine_version"] = "1.0.0"; Validation(r).Remove("tradeoff"); },
-        ["missing from a 0.10.0 report"] = r => { r["engine_version"] = "0.10.0"; Validation(r).Remove("tradeoff"); },
-        ["missing from a report of an unreadable version"] = r => { r["engine_version"] = "dev"; Validation(r).Remove("tradeoff"); },
+        ["missing from a 1.0.0 report"] = r => { WithRule(r, "1.0.0"); Validation(r).Remove("tradeoff"); },
+        ["missing from a 0.10.0 report"] = r => { WithRule(r, "0.10.0"); Validation(r).Remove("tradeoff"); },
+        ["missing from a report of an unreadable version"] = r => { WithRule(r, "dev"); Validation(r).Remove("tradeoff"); },
         ["null"] = r => Validation(r)["tradeoff"] = null,
         ["not an array"] = r => Validation(r)["tradeoff"] = new JsonObject(),
         ["empty"] = r => Validation(r)["tradeoff"] = new JsonArray(),
@@ -320,6 +332,213 @@ public sealed class TrainingReportJsonTests
     [InlineData("1", true)]
     public void The_engines_that_send_the_tradeoff_are_0_9_0_and_later(string engineVersion, bool expected) =>
         Assert.Equal(expected, TrainingReportJson.CarriesTradeoff(engineVersion));
+
+    // ===== the threshold rule (engine 0.10.0) =====
+
+    private static JsonObject BalancedOf(JsonObject root) => Validation(root)["balanced"]!.AsObject();
+
+    [Theory]
+    [InlineData("0.8.0", false)]
+    [InlineData("0.9.0", false)]
+    [InlineData("0.9.12+cu132", false)]
+    [InlineData("0.10.0", true)]
+    [InlineData("0.10.0-rc.1", true)]
+    [InlineData("0.11.2", true)]
+    [InlineData("1.0", true)]
+    [InlineData("dev", true)]
+    public void The_engines_that_name_the_threshold_rule_are_0_10_0_and_later(string engineVersion, bool expected) =>
+        Assert.Equal(expected, TrainingReportJson.CarriesThresholdRule(engineVersion));
+
+    [Fact]
+    public void A_0_10_0_report_of_a_run_with_a_miss_rate_is_read()
+    {
+        var report = TrainingReportJson.TryParse(TrainingTestReports.ExampleNodeWithRule().ToJsonString());
+
+        Assert.NotNull(report);
+        var validation = report.Validation;
+        Assert.Equal(ThresholdRule.MaxMissRate, validation.Rule);
+        Assert.Equal(10, validation.MaxMissRatePermille);
+        Assert.Equal(new BalancedThreshold(0.41, 1, 3), validation.Balanced);
+        Assert.Equal((0.37, 0, 5), (validation.Threshold, validation.Missed, validation.FalseRejects));
+        Assert.Equal([0, 5, 10, 20, 30, 50, 100], validation.Tradeoff!.Select(r => r.MaxMissRatePermille));
+    }
+
+    [Fact]
+    public void A_0_10_0_report_of_a_run_with_the_automatic_rule_is_read()
+    {
+        var report = TrainingReportJson.TryParse(TrainingTestReports.ExampleNodeBalanced().ToJsonString());
+
+        Assert.NotNull(report);
+        var validation = report.Validation;
+        Assert.Equal(ThresholdRule.Balanced, validation.Rule);
+        Assert.Null(validation.MaxMissRatePermille);
+        Assert.Equal(new BalancedThreshold(0.41, 1, 3), validation.Balanced);
+        Assert.Equal((0.41, 1, 3), (validation.Threshold, validation.Missed, validation.FalseRejects));
+
+        // The automatic rule has no rate of its own: the standard rows alone are the whole table.
+        Assert.Equal([0, 5, 10, 20, 30, 50, 100], validation.Tradeoff!.Select(r => r.MaxMissRatePermille));
+    }
+
+    /// <summary>One change per rule of the 0.10.0 fields, on the example of a run with a miss rate of 10.</summary>
+    private static readonly Dictionary<string, Action<JsonObject>> RuleRejections = new()
+    {
+        ["no rule"] = r => Validation(r).Remove("threshold_rule"),
+        ["a null rule"] = r => Validation(r)["threshold_rule"] = null,
+        ["a rule that is not text"] = r => Validation(r)["threshold_rule"] = 1,
+        ["an unknown rule"] = r => Validation(r)["threshold_rule"] = "youden",
+        ["a rule in another case"] = r => Validation(r)["threshold_rule"] = "Max_Miss_Rate",
+        ["the balanced rule with a rate"] = r => Validation(r)["threshold_rule"] = "balanced",
+        ["the rate rule without a rate"] = r => Validation(r)["max_miss_rate_permille"] = null,
+        ["no rate field at all"] = r => Validation(r).Remove("max_miss_rate_permille"),
+        ["a rate over the limit"] = r => Validation(r)["max_miss_rate_permille"] = TrainingRules.MaxMissRatePermille + 1,
+        ["no balanced values"] = r => Validation(r).Remove("balanced"),
+        ["null balanced values"] = r => Validation(r)["balanced"] = null,
+        ["balanced values that are not an object"] = r => Validation(r)["balanced"] = new JsonArray(0.41, 1, 3),
+        ["balanced without its threshold"] = r => BalancedOf(r).Remove("threshold"),
+        ["balanced without its missed"] = r => BalancedOf(r).Remove("missed"),
+        ["balanced without its false rejects"] = r => BalancedOf(r).Remove("false_rejects"),
+        ["a negative balanced threshold"] = r => BalancedOf(r)["threshold"] = -0.01,
+        ["a balanced threshold over 1"] = r => BalancedOf(r)["threshold"] = 1.01,
+        ["negative balanced missed"] = r => BalancedOf(r)["missed"] = -1,
+        ["more balanced missed than defects"] = r => BalancedOf(r)["missed"] = 65,
+        ["fractional balanced missed"] = r => BalancedOf(r)["missed"] = 1.5,
+        ["negative balanced false rejects"] = r => BalancedOf(r)["false_rejects"] = -1,
+        ["more balanced false rejects than ok"] = r => BalancedOf(r)["false_rejects"] = 241,
+        ["no trade-off"] = r => Validation(r).Remove("tradeoff"),
+        ["no row for the run's own rate"] = r => Tradeoff(r).RemoveAt(2),
+        ["the own row with another threshold"] = r => TradeoffRow(r, 2)["threshold"] = 0.38,
+    };
+
+    public static TheoryData<string> RuleRejectionNames => [.. RuleRejections.Keys];
+
+    [Theory]
+    [MemberData(nameof(RuleRejectionNames))]
+    public void A_0_10_0_report_breaking_one_rule_of_the_threshold_rule_is_refused(string rule)
+    {
+        var root = TrainingTestReports.ExampleNodeWithRule();
+        RuleRejections[rule](root);
+
+        Assert.Null(TrainingReportJson.TryParse(root.ToJsonString()));
+    }
+
+    /// <summary>One change per rule that holds only for the automatic rule, on its example (0.41, 1 missed, 3 rejected).</summary>
+    private static readonly Dictionary<string, Action<JsonObject>> BalancedRejections = new()
+    {
+        ["the rate rule with a null rate"] = r => Validation(r)["threshold_rule"] = "max_miss_rate",
+        ["a rate with the balanced rule"] = r => Validation(r)["max_miss_rate_permille"] = 10,
+        ["a threshold other than the balanced one"] = r => Validation(r)["threshold"] = 0.42,
+        ["missed other than the balanced ones"] = r => Validation(r)["missed"] = 2,
+        ["false rejects other than the balanced ones"] = r => Validation(r)["false_rejects"] = 2,
+        ["balanced values other than the ones used"] = r => BalancedOf(r)["threshold"] = 0.4,
+        ["no balanced values"] = r => Validation(r).Remove("balanced"),
+        ["no trade-off"] = r => Validation(r).Remove("tradeoff"),
+        ["an empty trade-off"] = r => Validation(r)["tradeoff"] = new JsonArray(),
+        ["a trade-off row over what its rate allows"] = r => TradeoffRow(r, 0)["missed"] = 1,
+    };
+
+    public static TheoryData<string> BalancedRejectionNames => [.. BalancedRejections.Keys];
+
+    [Theory]
+    [MemberData(nameof(BalancedRejectionNames))]
+    public void A_report_of_the_automatic_rule_breaking_one_rule_is_refused(string rule)
+    {
+        var root = TrainingTestReports.ExampleNodeBalanced();
+        BalancedRejections[rule](root);
+
+        Assert.Null(TrainingReportJson.TryParse(root.ToJsonString()));
+    }
+
+    [Fact]
+    public void With_a_miss_rate_the_balanced_values_may_differ_from_the_ones_used_or_equal_them()
+    {
+        var root = TrainingTestReports.ExampleNodeWithRule();
+        Assert.NotNull(TrainingReportJson.TryParse(root.ToJsonString()));
+
+        Validation(root)["balanced"] = TrainingTestReports.Balanced(0.37, 0, 5);
+        Assert.NotNull(TrainingReportJson.TryParse(root.ToJsonString()));
+    }
+
+    [Fact]
+    public void With_the_automatic_rule_a_trade_off_without_any_particular_rate_is_accepted()
+    {
+        var root = TrainingTestReports.ExampleNodeBalanced();
+        Validation(root)["tradeoff"] = new JsonArray(TrainingTestReports.TradeoffRow(100, 0.62, 5, 0));
+
+        Assert.Single(TrainingReportJson.TryParse(root.ToJsonString())!.Validation.Tradeoff!);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_0_10_0_report_keeps_its_rule_through_the_stored_form(bool automatic)
+    {
+        var root = automatic ? TrainingTestReports.ExampleNodeBalanced() : TrainingTestReports.ExampleNodeWithRule();
+        var report = TrainingReportJson.TryParse(root.ToJsonString())!;
+
+        var text = TrainingReportJson.StoredText(report);
+        var stored = TrainingReportJson.TryParse(text);
+
+        Assert.NotNull(stored);
+        Assert.Equal(report.Validation.Rule, stored.Validation.Rule);
+        Assert.Equal(report.Validation.MaxMissRatePermille, stored.Validation.MaxMissRatePermille);
+        Assert.Equal(report.Validation.Balanced, stored.Validation.Balanced);
+        Assert.Equal(report.Validation.Tradeoff!, stored.Validation.Tradeoff!);
+        Assert.Equal(text, TrainingReportJson.Serialize(stored));
+        Assert.Contains(automatic ? "\"threshold_rule\":\"balanced\"" : "\"threshold_rule\":\"max_miss_rate\"", text, StringComparison.Ordinal);
+        Assert.Contains(automatic ? "\"max_miss_rate_permille\":null" : "\"max_miss_rate_permille\":10", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("0.6.0", false)]
+    [InlineData("0.8.0", false)]
+    [InlineData("0.9.0", true)]
+    public void A_report_of_an_older_engine_is_read_as_before_and_gains_no_rule_fields(string engineVersion, bool tradeoff)
+    {
+        var root = tradeoff ? TrainingTestReports.ExampleNodeWithTradeoff() : TrainingTestReports.ExampleNode();
+        root["engine_version"] = engineVersion;
+
+        var report = TrainingReportJson.TryParse(root.ToJsonString());
+
+        Assert.NotNull(report);
+        Assert.Equal(10, report.Validation.MaxMissRatePermille);
+        Assert.Equal(ThresholdRule.MaxMissRate, report.Validation.Rule);
+        Assert.Null(report.Validation.Balanced);
+        Assert.Equal(tradeoff, report.Validation.Tradeoff is not null);
+
+        var text = TrainingReportJson.Serialize(report);
+        Assert.DoesNotContain("threshold_rule", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("balanced", text, StringComparison.Ordinal);
+        Assert.Equal(text, TrainingReportJson.Serialize(TrainingReportJson.TryParse(text)!));
+    }
+
+    [Theory]
+    [InlineData("0.8.0")]
+    [InlineData("0.9.0")]
+    public void A_report_of_an_older_engine_cannot_have_a_null_rate_whatever_else_it_says(string engineVersion)
+    {
+        // Before 0.10.0 every run had a rate: a null there is a broken report, not the automatic rule.
+        var root = TrainingTestReports.ExampleNodeBalanced();
+        root["engine_version"] = engineVersion;
+
+        Assert.Null(TrainingReportJson.TryParse(root.ToJsonString()));
+    }
+
+    [Theory]
+    [InlineData("0.8.0")]
+    [InlineData("0.9.0")]
+    public void In_a_report_of_an_older_engine_fields_with_the_new_names_are_ignored_like_any_unknown_field(string engineVersion)
+    {
+        var root = TrainingTestReports.ExampleNodeWithTradeoff();
+        root["engine_version"] = engineVersion;
+        Validation(root)["threshold_rule"] = "youden";
+        Validation(root)["balanced"] = "not an object";
+
+        var report = TrainingReportJson.TryParse(root.ToJsonString());
+
+        Assert.NotNull(report);
+        Assert.Null(report.Validation.Balanced);
+        Assert.Equal(10, report.Validation.MaxMissRatePermille);
+    }
 
     [Fact]
     public void A_report_that_fits_is_stored_whole()

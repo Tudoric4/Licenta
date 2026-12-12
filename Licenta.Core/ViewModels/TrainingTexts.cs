@@ -66,6 +66,19 @@ internal static class TrainingTexts
         _ => null,
     };
 
+    /// <summary>
+    /// The warning shown when the threshold of a model rejected many good parts in validation.
+    /// Its advice depends on the rule the model was trained with: with the automatic rule
+    /// (<paramref name="maxMissRatePermille"/> null) there is no miss rate to raise; at the
+    /// highest allowed rate there is no higher one to train with.
+    /// </summary>
+    public static string FalseRejectWarning(int? maxMissRatePermille) => maxMissRatePermille switch
+    {
+        null => TextKeys.TrainingFalseRejectWarningAutomatic,
+        >= TrainingRules.MaxMissRatePermille => TextKeys.TrainingFalseRejectWarningAtMaximum,
+        _ => TextKeys.TrainingFalseRejectWarning,
+    };
+
     /// <summary>The message for the stable error code a failed run was recorded with.</summary>
     public static string ErrorCode(string? code) => Failure(TrainingErrorCodes.ToStatus(code)) ?? TextKeys.TrainingErrorFailed;
 

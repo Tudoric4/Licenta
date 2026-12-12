@@ -22,7 +22,7 @@ import pytest
 from licenta_ml import __version__
 from licenta_ml.dataset_quality import imaging
 from licenta_ml.server.jobs import JobCancelledError, JobFailedError
-from licenta_ml.training import artifacts, pipeline
+from licenta_ml.training import artifacts, metrics, pipeline
 from licenta_ml.training.artifacts import FILE_NAMES, BundleError, load_bundle
 from licenta_ml.training.data import (
     PURPOSE_PATCHCORE_FIT,
@@ -31,6 +31,7 @@ from licenta_ml.training.data import (
     PURPOSE_SEGMENTATION_TRAIN,
     PURPOSE_SEGMENTATION_VALIDATION,
     PURPOSE_TEST,
+    PURPOSE_THRESHOLD,
     TRAINING_PURPOSES,
 )
 from licenta_ml.training.params import TrainingParams
@@ -119,10 +120,17 @@ def _assert_unit(value: Any) -> None:
     assert isinstance(value, float) and 0.0 <= value <= 1.0
 
 
+VALIDATION_KEYS = {
+    "folds", "images", "ok", "defect", "auroc", "model_auroc", "threshold_rule",
+    "max_miss_rate_permille", "threshold", "missed", "false_rejects", "balanced", "tradeoff",
+}
+USUAL_RATES = [0, 5, 10, 20, 30, 50, 100]
+
+
 def test_result_has_exactly_the_documented_shape(good_run: Run) -> None:
     result = good_run.result
     assert set(result) == {"engine_version", "duration_seconds", "device", "seed", "dataset", "models", "validation", "test"}
-    assert result["engine_version"] == __version__ == "0.9.0"
+    assert result["engine_version"] == __version__ == "0.10.0"
     assert isinstance(result["duration_seconds"], float) and result["duration_seconds"] > 0
     assert result["device"] == "cpu" and result["seed"] == 1
 
@@ -144,13 +152,16 @@ def test_result_has_exactly_the_documented_shape(good_run: Run) -> None:
     assert 1 <= models["segformer"]["epochs"] <= 2 and 1 <= models["unetpp"]["epochs"] <= 2
 
     validation = result["validation"]
-    assert set(validation) == {
-        "folds", "images", "ok", "defect", "auroc", "model_auroc", "threshold",
-        "max_miss_rate_permille", "missed", "false_rejects", "tradeoff",
-    }
+    assert set(validation) == VALIDATION_KEYS
     assert (validation["folds"], validation["images"], validation["ok"], validation["defect"]) == (2, 24, 16, 8)
+    assert validation["threshold_rule"] == "max_miss_rate"  # the tests' default: the 0 permille limit
+    balanced = validation["balanced"]
+    assert set(balanced) == {"threshold", "missed", "false_rejects"}
+    _assert_unit(balanced["threshold"])
+    assert type(balanced["missed"]) is int and 0 <= balanced["missed"] <= 8
+    assert type(balanced["false_rejects"]) is int and 0 <= balanced["false_rejects"] <= 16
     tradeoff = validation["tradeoff"]
-    assert [row["max_miss_rate_permille"] for row in tradeoff] == [0, 5, 10, 20, 30, 50, 100]
+    assert [row["max_miss_rate_permille"] for row in tradeoff] == USUAL_RATES
     for row in tradeoff:
         assert set(row) == {"max_miss_rate_permille", "threshold", "missed", "false_rejects"}
         assert isinstance(row["threshold"], float) and isinstance(row["missed"], int)
@@ -236,24 +247,26 @@ def test_models_are_released(good_run: Run) -> None:
 # ---- the fixed test set never reaches training ---------------------------------------------
 
 
-def test_no_test_image_reaches_anything_fitted(good_run: Run) -> None:
-    dataset = good_run.dataset
+def _assert_no_test_image_reaches_anything_fitted(dataset: TrainingDataset, audit: RecordingAudit) -> None:
     test_ids = set(dataset.ids(split="test"))
     group_of = {image["id"]: image["group"] for image in dataset.images}
     test_groups = {group_of[i] for i in test_ids}
-    fitted = [r for r in good_run.audit.records if r[0] in TRAINING_PURPOSES]
+    fitted = [r for r in audit.records if r[0] in TRAINING_PURPOSES]
     assert {r[0] for r in fitted} == TRAINING_PURPOSES  # every kind of fitting was watched
     for purpose, run, fold, ids in fitted:
         assert not set(ids) & test_ids, (purpose, run, fold)
         assert not {group_of[i] for i in ids} & test_groups, (purpose, run, fold)
     # Test images are read only for the final measurement, after every fit.
-    test_reads = [index for index, r in enumerate(good_run.audit.records) if set(r[3]) & test_ids]
-    assert test_reads and all(good_run.audit.records[i][0] == PURPOSE_TEST for i in test_reads)
-    last_fit = max(index for index, r in enumerate(good_run.audit.records) if r[0] in TRAINING_PURPOSES)
+    test_reads = [index for index, r in enumerate(audit.records) if set(r[3]) & test_ids]
+    assert test_reads and all(audit.records[i][0] == PURPOSE_TEST for i in test_reads)
+    last_fit = max(index for index, r in enumerate(audit.records) if r[0] in TRAINING_PURPOSES)
     assert min(test_reads) > last_fit
-    assert {i for i in test_reads for i in good_run.audit.records[i][3]} >= set()
-    tested = {i for r in good_run.audit.records if r[0] == PURPOSE_TEST for i in r[3]}
+    tested = {i for r in audit.records if r[0] == PURPOSE_TEST for i in r[3]}
     assert tested == test_ids
+
+
+def test_no_test_image_reaches_anything_fitted(good_run: Run) -> None:
+    _assert_no_test_image_reaches_anything_fitted(good_run.dataset, good_run.audit)
 
 
 def test_patchcore_fits_saw_only_ok_train_pixels(good_run: Run) -> None:
@@ -325,6 +338,183 @@ def test_patchcore_fit_purposes_cover_ok_images_only(good_run: Run) -> None:
     ok_train = set(good_run.dataset.ids(split="train", label="ok"))
     fits = [r for r in good_run.audit.records if r[0] == PURPOSE_PATCHCORE_FIT]
     assert fits and all(set(r[3]) <= ok_train for r in fits)
+
+
+# ---- the threshold rules -------------------------------------------------------------------
+
+
+@dataclass
+class RuleCall:
+    rule: str
+    labels: list[int]
+    probabilities: list[float]
+    rate: int | None
+
+
+def _watch_rules(monkeypatch: pytest.MonkeyPatch) -> list[RuleCall]:
+    """Records what each threshold rule is given (the trade-off rows go through
+    ``choose_threshold`` too)."""
+    calls: list[RuleCall] = []
+    balanced, limit = metrics.choose_balanced_threshold, metrics.choose_threshold
+
+    def watched_balanced(labels: Any, probabilities: Any) -> Any:
+        calls.append(RuleCall("balanced", [int(v) for v in labels], [float(v) for v in probabilities], None))
+        return balanced(labels, probabilities)
+
+    def watched_limit(labels: Any, probabilities: Any, rate: int) -> Any:
+        calls.append(RuleCall("max_miss_rate", [int(v) for v in labels], [float(v) for v in probabilities], rate))
+        return limit(labels, probabilities, rate)
+
+    monkeypatch.setattr(metrics, "choose_balanced_threshold", watched_balanced)
+    monkeypatch.setattr(metrics, "choose_threshold", watched_limit)
+    return calls
+
+
+@pytest.fixture(scope="module")
+def balanced_run(shared_dataset: TrainingDataset) -> Iterator[tuple[Run, list[RuleCall]]]:
+    """The job of ``good_run`` (same data, seed and epochs) with the automatic threshold rule,
+    and what the rules were given."""
+    monkeypatch = pytest.MonkeyPatch()
+    calls = _watch_rules(monkeypatch)
+    context, audit, log = RecordingContext(), RecordingAudit(), FakeLog()
+    try:
+        params, result = _run(
+            shared_dataset, context=context, audit=audit, log=log, max_epochs=2, max_miss_rate_permille=None
+        )
+    finally:
+        monkeypatch.undo()
+    yield Run(shared_dataset, params, result, context, audit, log, []), calls
+
+
+def _used(validation: dict[str, Any]) -> dict[str, Any]:
+    return {key: validation[key] for key in ("threshold", "missed", "false_rejects")}
+
+
+def _as_report(choice: metrics.ThresholdChoice) -> dict[str, Any]:
+    return {"threshold": choice.threshold, "missed": choice.missed, "false_rejects": choice.false_rejects}
+
+
+def test_the_balanced_rule_result_has_the_documented_shape(balanced_run: tuple[Run, list[RuleCall]]) -> None:
+    run, calls = balanced_run
+    assert run.params["max_miss_rate_permille"] is None
+    validation = run.result["validation"]
+    assert set(validation) == VALIDATION_KEYS
+    assert validation["threshold_rule"] == "balanced"
+    assert validation["max_miss_rate_permille"] is None
+    # ``balanced`` is exactly the threshold in use, and the one the model was saved with.
+    assert validation["balanced"] == _used(validation)
+    _assert_unit(validation["threshold"])
+    assert type(validation["missed"]) is int and type(validation["false_rejects"]) is int
+    meta = json.loads((run.output / "meta.json").read_text(encoding="utf-8"))
+    assert meta["threshold"] == validation["threshold"]
+    # The rule recomputed from what it was given.
+    first = calls[0]
+    assert validation["balanced"] == _as_report(metrics.choose_balanced_threshold(first.labels, first.probabilities))
+    # Only the usual rates: the run has no rate of its own.
+    assert [row["max_miss_rate_permille"] for row in validation["tradeoff"]] == USUAL_RATES
+    for row in validation["tradeoff"]:
+        assert set(row) == {"max_miss_rate_permille", "threshold", "missed", "false_rejects"}
+        choice = metrics.choose_threshold(first.labels, first.probabilities, row["max_miss_rate_permille"])
+        assert {k: v for k, v in row.items() if k != "max_miss_rate_permille"} == _as_report(choice)
+    assert '"max_miss_rate_permille": null' in json.dumps(run.result, allow_nan=False)
+
+
+def test_the_threshold_rule_changes_nothing_but_the_threshold(
+    good_run: Run, balanced_run: tuple[Run, list[RuleCall]]
+) -> None:
+    run, _ = balanced_run
+    rule_keys = {"threshold_rule", "max_miss_rate_permille", "threshold", "missed", "false_rejects"}
+    limited, automatic = good_run.result["validation"], run.result["validation"]
+    # Same out-of-fold probabilities: the same balanced choice and the same trade-off rows
+    # whichever rule the run used (0 permille is one of the usual rates).
+    assert {k: v for k, v in automatic.items() if k not in rule_keys} == {
+        k: v for k, v in limited.items() if k not in rule_keys
+    }
+    assert _used(automatic) == limited["balanced"]
+    assert run.result["dataset"] == good_run.result["dataset"]
+    for key in ("patchcore", "segformer", "unetpp"):
+        assert run.result["models"][key] == good_run.result["models"][key]
+    # meta.json differs by the threshold alone.
+    automatic_meta = json.loads((run.output / "meta.json").read_bytes())
+    limited_meta = json.loads((good_run.output / "meta.json").read_bytes())
+    assert {**automatic_meta, "threshold": None} == {**limited_meta, "threshold": None}
+
+
+def test_the_rules_see_only_out_of_fold_probabilities_of_training_images(
+    balanced_run: tuple[Run, list[RuleCall]]
+) -> None:
+    run, calls = balanced_run
+    dataset = run.dataset
+    _assert_no_test_image_reaches_anything_fitted(dataset, run.audit)
+    train_ids = sorted(dataset.ids(split="train"))
+    label_of = {image["id"]: 1 if image["label"] == "defect" else 0 for image in dataset.images}
+    # One hand-over of the training images for the threshold, after the meta-model predicted
+    # each of them out of fold.
+    records = [(index, r) for index, r in enumerate(run.audit.records) if r[0] == PURPOSE_THRESHOLD]
+    assert [r for _, r in records] == [(PURPOSE_THRESHOLD, "meta", None, tuple(train_ids))]
+    meta_predictions = [
+        index for index, r in enumerate(run.audit.records) if r[0] == PURPOSE_PREDICT and r[1] == "meta"
+    ]
+    assert max(meta_predictions) < records[0][0]
+    # The balanced rule once, then the seven trade-off rows: all on the same 24 probabilities,
+    # one per training image.
+    assert [(call.rule, call.rate) for call in calls] == [("balanced", None)] + [
+        ("max_miss_rate", rate) for rate in USUAL_RATES
+    ]
+    for call in calls:
+        assert call.labels == [label_of[i] for i in train_ids]
+        assert call.probabilities == calls[0].probabilities
+    assert len(calls[0].probabilities) == 24 and all(0.0 <= p <= 1.0 for p in calls[0].probabilities)
+
+
+_BLIND_SPOT_OK = [0.02 + 0.01 * index for index in range(16)]
+_BLIND_SPOT_DEFECT = [0.01, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9]
+"""Out-of-fold probabilities like the real project's: the models do not see one defect at all,
+and the miss-rate limit puts the threshold under every OK image to catch it."""
+
+
+def _blind_spot(self: Any, oof: Any, fold_of: Any, names: Any) -> Any:
+    ok, defect = iter(_BLIND_SPOT_OK), iter(_BLIND_SPOT_DEFECT)
+    return np.array([next(defect) if label == 1 else next(ok) for label in oof.labels], dtype=np.float64)
+
+
+@pytest.mark.parametrize(
+    ("rate", "rule", "used", "rates"),
+    [
+        (None, "balanced", (0.6, 1, 0), USUAL_RATES),
+        (0, "max_miss_rate", (0.01, 0, 16), USUAL_RATES),
+        (10, "max_miss_rate", (0.01, 0, 16), USUAL_RATES),
+        # floor(125 * 8 / 1000) = 1 miss allowed: the run's own rate is a row of its own.
+        (125, "max_miss_rate", (0.6, 1, 0), [*USUAL_RATES, 125]),
+        (124, "max_miss_rate", (0.01, 0, 16), [*USUAL_RATES, 124]),
+    ],
+)
+def test_each_rule_on_a_defect_the_models_do_not_see(
+    shared_dataset: TrainingDataset,
+    monkeypatch: pytest.MonkeyPatch,
+    rate: int | None,
+    rule: str,
+    used: tuple[float, int, int],
+    rates: list[int],
+) -> None:
+    monkeypatch.setattr(pipeline._TrainingJob, "_meta_out_of_fold", _blind_spot)
+    params, result = _run(shared_dataset, max_epochs=1, max_miss_rate_permille=rate)
+    validation = result["validation"]
+    assert set(validation) == VALIDATION_KEYS
+    assert (validation["threshold_rule"], validation["max_miss_rate_permille"]) == (rule, rate)
+    assert (validation["threshold"], validation["missed"], validation["false_rejects"]) == used
+    # 0.01: 0 * 16 + 16 * 8 = 128; 0.6: 1 * 16 + 0 * 8 = 16; each higher candidate 16 more.
+    assert validation["balanced"] == {"threshold": 0.6, "missed": 1, "false_rejects": 0}
+    tradeoff = validation["tradeoff"]
+    assert [row["max_miss_rate_permille"] for row in tradeoff] == rates
+    for row in tradeoff:
+        expected = (0.6, 1, 0) if row["max_miss_rate_permille"] >= 125 else (0.01, 0, 16)
+        assert (row["threshold"], row["missed"], row["false_rejects"]) == expected
+    # The threshold in use is the one written with the model.
+    meta = json.loads(shared_dataset.root.joinpath(*params["output_dir"].split("/"), "meta.json").read_bytes())
+    assert meta["threshold"] == used[0]
+    assert "max_miss_rate_permille" not in meta and "threshold_rule" not in meta
+    json.dumps(result, allow_nan=False)
 
 
 # ---- determinism, reload, tampering --------------------------------------------------------

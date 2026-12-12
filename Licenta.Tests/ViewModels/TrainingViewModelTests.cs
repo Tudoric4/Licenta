@@ -166,7 +166,54 @@ public sealed class TrainingViewModelTests : IDisposable
         await OpenAsync(TestData.Project(1) with { Thresholds = new QualityThresholds(100, 30, 995) });
 
         Assert.Equal(TrainingRules.DefaultSeed, _vm.Seed);
+
+        // The automatic rule is the default; the rate waits, filled from the project's target,
+        // for a user who chooses the limit.
+        Assert.True(_vm.IsAutomaticThreshold);
+        Assert.False(_vm.IsMissRateLimited);
+        Assert.False(_vm.CanEditMissRate);
         Assert.Equal(0.5, _vm.MaxMissRatePercent);
+    }
+
+    [Fact]
+    public async Task Choosing_the_limit_enables_the_rate_and_choosing_automatic_disables_it_again()
+    {
+        await OpenAsync();
+        var changes = Changes(_vm);
+
+        _vm.IsMissRateLimited = true;
+
+        Assert.False(_vm.IsAutomaticThreshold);
+        Assert.True(_vm.CanEditMissRate);
+        Assert.Contains(nameof(TrainingViewModel.IsMissRateLimited), changes);
+        Assert.Contains(nameof(TrainingViewModel.IsAutomaticThreshold), changes);
+        Assert.Contains(nameof(TrainingViewModel.CanEditMissRate), changes);
+
+        // The other option of the pair writes through the same value.
+        changes.Clear();
+        _vm.IsAutomaticThreshold = true;
+
+        Assert.False(_vm.IsMissRateLimited);
+        Assert.False(_vm.CanEditMissRate);
+        Assert.Contains(nameof(TrainingViewModel.IsMissRateLimited), changes);
+        Assert.Contains(nameof(TrainingViewModel.CanEditMissRate), changes);
+    }
+
+    [Fact]
+    public async Task Another_project_goes_back_to_the_automatic_rule()
+    {
+        var other = TestData.Project(2) with { Thresholds = new QualityThresholds(100, 30, 980) };
+        await OpenAsync();
+        _projects.ListResult = new ProjectListResult(DatasetStatus.Done, [TestData.Project(1), other]);
+        await _vm.RefreshCommand.ExecuteAsync(null);
+        _vm.IsMissRateLimited = true;
+        _vm.MaxMissRatePercent = 7;
+
+        _vm.SelectedProject = _vm.Projects.Single(p => p.ProjectId == 2);
+        await SettledAsync();
+
+        Assert.True(_vm.IsAutomaticThreshold);
+        Assert.Equal(TrainingRules.DefaultMissRatePermille(other.Thresholds) / 10d, _vm.MaxMissRatePercent);
     }
 
     // ===== enablement =====
@@ -229,10 +276,89 @@ public sealed class TrainingViewModelTests : IDisposable
     // ===== starting =====
 
     [Fact]
+    public async Task By_default_the_training_starts_with_the_automatic_rule()
+    {
+        await OpenAsync();
+        _vm.Seed = 77;
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 1, ModelState.Champion, null);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal([(1, new TrainingSettings(77, null))], _training.Trained);
+        Assert.Null(_vm.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(20.1)]
+    [InlineData(-0.1)]
+    [InlineData(1.25)]
+    public async Task With_the_automatic_rule_the_rate_left_in_the_field_is_not_judged_and_not_sent(double leftover)
+    {
+        await OpenAsync();
+        _vm.IsMissRateLimited = true;
+        _vm.MaxMissRatePercent = leftover;
+        _vm.IsAutomaticThreshold = true;
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 1, ModelState.Champion, null);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Equal([(1, new TrainingSettings(TrainingRules.DefaultSeed, null))], _training.Trained);
+        Assert.Null(_vm.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(int.MinValue)]
+    [InlineData(-1)]
+    public async Task With_the_automatic_rule_a_seed_that_cannot_be_used_is_refused_in_words_about_the_seed_alone(int seed)
+    {
+        await OpenAsync();
+        _vm.Seed = seed;
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.Empty(_training.Trained);
+        Assert.Equal(TextKeys.TrainingErrorInvalidSeed + $"|{TrainingRules.MinSeed}|{TrainingRules.MaxSeed}", _vm.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData(false, TextKeys.TrainingErrorInvalidSeed)]
+    [InlineData(true, TextKeys.TrainingErrorInvalidSettings)]
+    public async Task Settings_the_service_refuses_are_explained_in_the_words_of_the_mode(bool limited, string expectedKey)
+    {
+        await OpenAsync();
+        _vm.IsMissRateLimited = limited;
+        _training.TrainResult = new TrainingRunResult(TrainingStatus.InvalidSettings, null, null, null, null);
+
+        await _vm.StartTrainingCommand.ExecuteAsync(null);
+
+        Assert.StartsWith(expectedKey + "|", _vm.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task While_training_neither_the_rule_nor_the_rate_can_be_changed()
+    {
+        await OpenAsync();
+        _vm.IsMissRateLimited = true;
+        Assert.True(_vm.CanEditMissRate);
+        var changes = Changes(_vm);
+
+        var running = await StartHeldAsync();
+
+        Assert.False(_vm.CanEditMissRate);
+        Assert.Contains(nameof(TrainingViewModel.CanEditMissRate), changes);
+
+        _training.TrainGate!.SetResult();
+        await Within(running);
+        Assert.True(_vm.CanEditMissRate);
+    }
+
+    [Fact]
     public async Task A_green_gate_starts_at_once_with_the_settings_on_the_page()
     {
         await OpenAsync();
         _vm.Seed = 77;
+        _vm.IsMissRateLimited = true;
         _vm.MaxMissRatePercent = 2.5;
         _training.TrainResult = new TrainingRunResult(TrainingStatus.Done, 9, 1, ModelState.Champion, null);
 
@@ -281,6 +407,7 @@ public sealed class TrainingViewModelTests : IDisposable
     {
         await OpenAsync();
         _vm.Seed = seed;
+        _vm.IsMissRateLimited = true;
         _vm.MaxMissRatePercent = missRate;
 
         await _vm.StartTrainingCommand.ExecuteAsync(null);
@@ -294,6 +421,7 @@ public sealed class TrainingViewModelTests : IDisposable
     {
         await OpenAsync();
         _vm.Seed = int.MaxValue;
+        _vm.IsMissRateLimited = true;
         _vm.MaxMissRatePercent = 20;
 
         await _vm.StartTrainingCommand.ExecuteAsync(null);
@@ -1009,6 +1137,31 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.Equal(expectedKey + "|120|240|50", _vm.FalseRejectWarningText);
     }
 
+    [Theory]
+    [InlineData(24, true)]
+    [InlineData(23, false)]
+    public async Task With_the_automatic_rule_the_warning_does_not_advise_a_higher_rate(int falseRejects, bool warns)
+    {
+        // There is no rate to raise: the advice is about the data, and about choosing a limit.
+        var root = TrainingTestReports.ExampleNodeBalanced();
+        root["validation"]!["false_rejects"] = falseRejects;
+        root["validation"]!["balanced"]!["false_rejects"] = falseRejects;
+        ModelWithReport(root);
+
+        await OpenAsync();
+
+        Assert.Equal(warns ? TextKeys.TrainingFalseRejectWarningAutomatic + $"|{falseRejects}|240|10" : null, _vm.FalseRejectWarningText);
+    }
+
+    [Fact]
+    public void Each_rule_has_its_own_warning()
+    {
+        Assert.Equal(TextKeys.TrainingFalseRejectWarningAutomatic, TrainingTexts.FalseRejectWarning(null));
+        Assert.Equal(TextKeys.TrainingFalseRejectWarning, TrainingTexts.FalseRejectWarning(0));
+        Assert.Equal(TextKeys.TrainingFalseRejectWarning, TrainingTexts.FalseRejectWarning(TrainingRules.MaxMissRatePermille - 1));
+        Assert.Equal(TextKeys.TrainingFalseRejectWarningAtMaximum, TrainingTexts.FalseRejectWarning(TrainingRules.MaxMissRatePermille));
+    }
+
     [Fact]
     public void The_warning_limit_is_ten_percent()
     {
@@ -1050,6 +1203,69 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.Equal("0.5500", row.ThresholdText);
         Assert.Equal(TextKeys.TrainingTradeoffRowName + "|" + string.Join("|", row.RateText, row.MissedText, row.FalseRejectsText, row.ThresholdText), row.Name);
         Assert.Equal(TextKeys.TrainingTradeoffCountPercent + "|5|240|2.08", _vm.TradeoffRows[2].FalseRejectsText);
+
+        // A report of engine 0.9.0 does not say what the automatic rule would have chosen.
+        Assert.DoesNotContain(_vm.TradeoffRows, r => r.IsAutomatic);
+    }
+
+    [Fact]
+    public async Task For_a_model_trained_with_a_rate_the_table_starts_with_the_automatic_rule_unmarked()
+    {
+        ModelWithReport(TrainingTestReports.ExampleNodeWithRule());
+
+        await OpenAsync();
+
+        Assert.Equal(8, _vm.TradeoffRows.Count);
+        Assert.Equal(
+            [
+                TextKeys.TrainingTradeoffAutomatic,
+                TextKeys.TrainingTradeoffRate + "|0",
+                TextKeys.TrainingTradeoffRate + "|0.5",
+                TextKeys.TrainingTradeoffRateUsed + "|1",
+                TextKeys.TrainingTradeoffRate + "|2",
+                TextKeys.TrainingTradeoffRate + "|3",
+                TextKeys.TrainingTradeoffRate + "|5",
+                TextKeys.TrainingTradeoffRate + "|10",
+            ],
+            _vm.TradeoffRows.Select(r => r.RateText));
+        Assert.Equal([false, false, false, true, false, false, false, false], _vm.TradeoffRows.Select(r => r.IsUsed));
+        Assert.Equal([true, false, false, false, false, false, false, false], _vm.TradeoffRows.Select(r => r.IsAutomatic));
+
+        var automatic = _vm.TradeoffRows[0];
+        Assert.Null(automatic.Row);
+        Assert.Equal(TextKeys.TrainingTradeoffCount + "|1|64", automatic.MissedText);
+        Assert.Equal(TextKeys.TrainingTradeoffCountPercent + "|3|240|1.25", automatic.FalseRejectsText);
+        Assert.Equal("0.4100", automatic.ThresholdText);
+        Assert.Equal(
+            TextKeys.TrainingTradeoffRowName + "|" + string.Join("|", automatic.RateText, automatic.MissedText, automatic.FalseRejectsText, automatic.ThresholdText),
+            automatic.Name);
+        Assert.Equal(TextKeys.TrainingValidationThreshold + "|0.3700|1|0|5", _vm.ModelThresholdText);
+    }
+
+    [Fact]
+    public async Task For_a_model_trained_with_the_automatic_rule_its_row_is_the_one_marked()
+    {
+        ModelWithReport(TrainingTestReports.ExampleNodeBalanced());
+
+        await OpenAsync();
+
+        Assert.True(_vm.HasTradeoff);
+        Assert.Equal(8, _vm.TradeoffRows.Count);
+        Assert.Equal(
+            [
+                TextKeys.TrainingTradeoffAutomaticUsed,
+                TextKeys.TrainingTradeoffRate + "|0",
+                TextKeys.TrainingTradeoffRate + "|0.5",
+                TextKeys.TrainingTradeoffRate + "|1",
+                TextKeys.TrainingTradeoffRate + "|2",
+                TextKeys.TrainingTradeoffRate + "|3",
+                TextKeys.TrainingTradeoffRate + "|5",
+                TextKeys.TrainingTradeoffRate + "|10",
+            ],
+            _vm.TradeoffRows.Select(r => r.RateText));
+        Assert.Equal([true, false, false, false, false, false, false, false], _vm.TradeoffRows.Select(r => r.IsUsed));
+        Assert.Equal(TextKeys.TrainingValidationThresholdAutomatic + "|0.4100|1|3", _vm.ModelThresholdText);
+        Assert.Null(_vm.FalseRejectWarningText);
     }
 
     [Fact]
@@ -1118,6 +1334,21 @@ public sealed class TrainingViewModelTests : IDisposable
         Assert.Equal(TextKeys.TrainingRunModel + "|1", _vm.Runs[1].ModelText);
         Assert.Null(_vm.Runs[1].ErrorText);
         Assert.Equal(TextKeys.TrainingRunStateAbandoned, _vm.Runs[2].StateText);
+    }
+
+    [Fact]
+    public async Task A_run_with_the_automatic_rule_says_so_in_place_of_a_rate()
+    {
+        Runs(
+            Run(2, TrainingRunState.Succeeded, version: 1) with { MaxMissRatePermille = null, Seed = 7 },
+            Run(1, TrainingRunState.Failed) with { MaxMissRatePermille = 0 });
+
+        await OpenAsync();
+
+        Assert.Equal(TextKeys.TrainingRunSettingsAutomatic + "|7|76", _vm.Runs[0].SettingsText);
+
+        // A limit of zero is a limit, not the automatic rule.
+        Assert.Equal(TextKeys.TrainingRunSettings + "|1|0|76", _vm.Runs[1].SettingsText);
     }
 
     [Fact]

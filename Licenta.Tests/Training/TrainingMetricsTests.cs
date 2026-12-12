@@ -169,4 +169,23 @@ public sealed class TrainingMetricsTests
         Assert.False(TrainingRules.IsValid(new TrainingSettings(1, 201)));
         Assert.True(TrainingRules.IsValid(new TrainingSettings(int.MaxValue, 0)));
     }
+
+    [Fact]
+    public void A_training_uses_the_automatic_threshold_rule_unless_a_miss_rate_is_chosen()
+    {
+        // The default: no miss rate, whatever the target of the project.
+        Assert.Equal(new TrainingSettings(TrainingRules.DefaultSeed, null), TrainingRules.Default);
+        Assert.True(TrainingRules.Default.IsAutomatic);
+        Assert.True(TrainingRules.IsValid(TrainingRules.Default));
+
+        Assert.True(new TrainingSettings(1, null).IsAutomatic);
+        Assert.False(new TrainingSettings(1, 0).IsAutomatic);
+        Assert.False(new TrainingSettings(1, 10).IsAutomatic);
+
+        // The seed is checked in both modes; the rate only when there is one.
+        Assert.True(TrainingRules.IsValid(new TrainingSettings(int.MaxValue, null)));
+        Assert.False(TrainingRules.IsValid(new TrainingSettings(-1, null)));
+        Assert.True(TrainingRules.IsValid(new TrainingSettings(1, TrainingRules.MaxMissRatePermille)));
+        Assert.False(TrainingRules.IsValid(new TrainingSettings(1, -1)));
+    }
 }

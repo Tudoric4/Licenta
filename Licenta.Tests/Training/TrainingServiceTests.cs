@@ -378,6 +378,46 @@ public sealed class TrainingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_training_with_the_automatic_rule_sends_a_null_miss_rate_and_records_it_as_none()
+    {
+        FilesAppearWithTheJob();
+        _ml.JobStates.Clear();
+        _ml.JobStates.Add(Succeeded(TrainingTestReports.Report(3, 2, 2, 2, 2, [1], seed: 5, missRatePermille: null)));
+
+        var result = await _service.TrainAsync(ProjectId, new TrainingSettings(5, null));
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+
+        // The key is always there (the server asks for it); null is the automatic rule.
+        var parameters = Assert.Single(_ml.JobParameters);
+        Assert.Equal(["seed", "max_miss_rate_permille", "folds", "max_epochs", "output_dir", "defect_types", "images"], parameters.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(JsonValueKind.Null, parameters.GetProperty("max_miss_rate_permille").ValueKind);
+
+        Assert.Null(Assert.Single(_training.Started).MaxMissRatePermille);
+        var stored = TrainingReportJson.TryParse(Assert.Single(_training.Completed).Report);
+        Assert.NotNull(stored);
+        Assert.Equal(ThresholdRule.Balanced, stored.Validation.Rule);
+        Assert.Equal(ThresholdRule.Balanced, result.Report!.Validation.Rule);
+    }
+
+    [Theory]
+    [InlineData(null, 10)]
+    [InlineData(10, null)]
+    [InlineData(10, 20)]
+    public async Task A_result_for_another_threshold_rule_than_the_one_asked_for_is_rejected(int? asked, int? reported)
+    {
+        FilesAppearWithTheJob();
+        _ml.JobStates.Clear();
+        _ml.JobStates.Add(Succeeded(TrainingTestReports.Report(3, 2, 2, 2, 2, [1], missRatePermille: reported, engineVersion: "0.10.0")));
+
+        var result = await _service.TrainAsync(ProjectId, new TrainingSettings(1, asked));
+
+        Assert.Equal(TrainingStatus.ResultRejected, result.Status);
+        Assert.Empty(_training.Completed);
+        AssertClosed(TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected);
+    }
+
+    [Fact]
     public async Task Job_progress_becomes_the_stages_of_the_page()
     {
         FilesAppearWithTheJob();
@@ -817,6 +857,318 @@ public sealed class TrainingServiceTests : IDisposable
         Assert.Empty(_store.DeletedModelFolders);
         Assert.Empty(_training.Finished);
         AssertTokensZeroed();
+
+        // Not a failure of reaching the database (an answer that breaks the contract, an error
+        // of the procedure): sending the same call again would only fail again.
+        Assert.Single(_training.Completed);
+        Assert.Equal((0, 1), (Logged(5061), Logged(5048)));
+    }
+
+    // ===== a database that cannot be reached when the result arrives =====
+
+    private static DataAccessException Transient() => new("connection lost", new TimeoutException(), isTransient: true);
+
+    /// <summary>The clock at each registration call, in order.</summary>
+    private List<DateTimeOffset> CompletionTimes()
+    {
+        var times = new List<DateTimeOffset>();
+        _training.OnCall += call =>
+        {
+            if (call == nameof(ITrainingRepository.CompleteTrainingRunAsync))
+            {
+                lock (times)
+                {
+                    times.Add(_time.GetUtcNow());
+                }
+            }
+        };
+        return times;
+    }
+
+    /// <summary>
+    /// Moves the clock a second at a time until <paramref name="done"/>. A wait of the service
+    /// ends only when the clock passes it, so however the steps fall, nothing is sent early.
+    /// </summary>
+    private async Task AdvanceUntilAsync(Func<bool> done)
+    {
+        for (var i = 0; i < 5_000 && !done(); i++)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(2);
+        }
+
+        Assert.True(done());
+    }
+
+    private int CompletionCalls => _training.Calls.Count(c => c == nameof(ITrainingRepository.CompleteTrainingRunAsync));
+
+    [Fact]
+    public void The_registration_is_repeated_ten_times_over_about_three_minutes()
+    {
+        Assert.Equal(10, TrainingRules.RecordRetryDelays.Count);
+        Assert.All(TrainingRules.RecordRetryDelays, delay => Assert.InRange(delay, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30)));
+        Assert.Equal(TimeSpan.FromSeconds(181), TimeSpan.FromTicks(TrainingRules.RecordRetryDelays.Sum(d => d.Ticks)));
+    }
+
+    [Fact]
+    public async Task A_registration_that_could_not_reach_the_database_is_sent_again_after_a_wait_and_the_model_is_recorded()
+    {
+        FilesAppearWithTheJob();
+        var times = CompletionTimes();
+        _training.CompleteFailures.Enqueue(Transient());
+        _training.CompleteFailures.Enqueue(Transient());
+        _training.CompleteResult = new CompleteTrainingRecord(DatasetDbStatus.Done, 9, 3, ModelDbState.Challenger, []);
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+
+        // Nothing is sent again before the wait has passed, however long the test takes to get here.
+        await WaitUntilAsync(() => Logged(5061) == 1);
+        Assert.Equal(1, CompletionCalls);
+        Assert.False(training.IsCompleted);
+        Assert.Empty(_store.DeletedModelFolders);
+
+        await AdvanceUntilAsync(() => training.IsCompleted);
+        var result = await training;
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal((9L, 3, ModelState.Challenger), (result.ModelId, result.Version, result.State));
+
+        // The same result three times: the database recognises it whichever of them it applied.
+        Assert.Equal(3, _training.Completed.Count);
+        Assert.All(_training.Completed, c => Assert.Equal(_training.Completed[0] with { DurationMs = c.DurationMs }, c));
+        Assert.True(times[1] - times[0] >= TrainingRules.RecordRetryDelays[0]);
+        Assert.True(times[2] - times[1] >= TrainingRules.RecordRetryDelays[1]);
+
+        // The files are the model's: nothing was deleted and no run was closed as failed.
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.Empty(_training.Finished);
+        Assert.Equal((2, 1, 0), (Logged(5061), Logged(5062), Logged(5048)));
+        Assert.All(_training.Cancellation.Where(c => c.Call == nameof(ITrainingRepository.CompleteTrainingRunAsync)), c => Assert.False(c.Cancellable));
+        AssertTokensZeroed();
+        AssertLeaseTokensZeroed();
+    }
+
+    [Fact]
+    public async Task A_database_that_stays_unreachable_ends_the_training_with_the_outcome_unknown_and_the_files_kept()
+    {
+        FilesAppearWithTheJob();
+        var times = CompletionTimes();
+        for (var i = 0; i < 50; i++)
+        {
+            _training.CompleteFailures.Enqueue(Transient());
+        }
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await AdvanceUntilAsync(() => training.IsCompleted);
+
+        await Assert.ThrowsAsync<DataAccessException>(() => training);
+
+        // The first call and one more after each wait, and then no more.
+        Assert.Equal(1 + TrainingRules.RecordRetryDelays.Count, _training.Completed.Count);
+        for (var i = 0; i < TrainingRules.RecordRetryDelays.Count; i++)
+        {
+            Assert.True(times[i + 1] - times[i] >= TrainingRules.RecordRetryDelays[i]);
+        }
+
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.Empty(_training.Finished);
+        Assert.Equal((TrainingRules.RecordRetryDelays.Count, 0, 1), (Logged(5061), Logged(5062), Logged(5048)));
+        Assert.Equal(0, _time.ActiveTimers);
+        AssertTokensZeroed();
+    }
+
+    [Fact]
+    public async Task Stopping_the_training_ends_the_wait_to_register_again_with_the_outcome_unknown_and_the_files_kept()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteFailures.Enqueue(Transient());
+        using var stop = new CancellationTokenSource();
+
+        var training = _service.TrainAsync(ProjectId, Settings, null, null, stop.Token);
+        await WaitUntilAsync(() => Logged(5061) == 1);
+        await stop.CancelAsync();
+
+        // Not "cancelled": the first call may have recorded the model.
+        await Assert.ThrowsAsync<DataAccessException>(() => Soon(training));
+
+        Assert.Single(_training.Completed);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.Empty(_training.Finished);
+        Assert.Equal((1, 0, 1), (Logged(5061), Logged(5062), Logged(5048)));
+        Assert.Equal(0, _time.ActiveTimers);
+    }
+
+    [Fact]
+    public async Task A_failure_that_is_not_one_of_reaching_the_database_ends_the_repeating()
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteFailures.Enqueue(Transient());
+        _training.CompleteFailures.Enqueue(Unreachable());
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await AdvanceUntilAsync(() => training.IsCompleted);
+
+        await Assert.ThrowsAsync<DataAccessException>(() => training);
+        Assert.Equal(2, _training.Completed.Count);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.Equal((1, 0, 1), (Logged(5061), Logged(5062), Logged(5048)));
+    }
+
+    [Theory]
+    [InlineData((int)DatasetDbStatus.Conflict, TrainingStatus.Superseded)]
+    [InlineData((int)DatasetDbStatus.NotFound, TrainingStatus.NotFound)]
+    [InlineData((int)DatasetDbStatus.Archived, TrainingStatus.Archived)]
+    public async Task A_refusal_of_the_repeated_registration_is_final_and_the_files_are_deleted(int refusalCode, TrainingStatus expected)
+    {
+        // A repeated call is answered "done" when the first one was applied; any of these says it
+        // was not, and that it never will be.
+        FilesAppearWithTheJob();
+        _training.CompleteFailures.Enqueue(Transient());
+        _training.CompleteResult = Refused((DatasetDbStatus)refusalCode);
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await AdvanceUntilAsync(() => training.IsCompleted);
+        var result = await training;
+
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(2, _training.Completed.Count);
+        Assert.Equal([(StorageKey, ModelKey)], _store.DeletedModelFolders);
+        Assert.Equal((1, 1, 0), (Logged(5061), Logged(5062), Logged(5048)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Without_a_session_to_repeat_the_registration_with_the_outcome_stays_unknown_and_the_files_are_kept(bool sessionRefused)
+    {
+        FilesAppearWithTheJob();
+        _training.CompleteFailures.Enqueue(Transient());
+        if (sessionRefused)
+        {
+            _training.CompleteResult = Refused(DatasetDbStatus.Unauthorized);
+        }
+        else
+        {
+            _training.OnCall += call =>
+            {
+                if (call == nameof(ITrainingRepository.CompleteTrainingRunAsync))
+                {
+                    _session.SignOut();
+                }
+            };
+        }
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await AdvanceUntilAsync(() => training.IsCompleted);
+
+        // The first call may have recorded the model, and nothing can be asked any more.
+        await Assert.ThrowsAsync<DataAccessException>(() => training);
+        Assert.Equal(sessionRefused ? 2 : 1, _training.Completed.Count);
+        Assert.Empty(_store.DeletedModelFolders);
+        Assert.Empty(_training.Finished);
+        Assert.Equal((1, 0, 1), (Logged(5061), Logged(5062), Logged(5048)));
+    }
+
+    /// <summary>
+    /// The service is waiting to send the registration again after its <paramref name="attempt"/>-th
+    /// failure: the wait exists on the clock (the lease timer and this one), so moving the clock ends it.
+    /// </summary>
+    private Task WaitingToRegisterAgainAsync(int attempt) =>
+        WaitUntilAsync(() => Logged(5061) == attempt && _time.TimersCreated == 1 + attempt && _time.ActiveTimers == 2);
+
+    [Fact]
+    public async Task The_lease_is_renewed_between_the_attempts_to_register()
+    {
+        FilesAppearWithTheJob();
+        for (var i = 0; i < 3; i++)
+        {
+            _training.CompleteFailures.Enqueue(Transient());
+        }
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await WaitingToRegisterAgainAsync(1);
+
+        // Each interval brings a renewal, and ends the wait of an attempt that fails again.
+        await RenewAsync();
+        await WaitingToRegisterAgainAsync(2);
+        await RenewAsync();
+        await WaitingToRegisterAgainAsync(3);
+        Assert.False(training.IsCompleted);
+
+        await AdvanceUntilAsync(() => training.IsCompleted);
+        var result = await training;
+
+        // The run stayed this application's for all that time: the fourth call recorded the model.
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal(4, _training.Completed.Count);
+        Assert.Equal((0, 0), (Logged(5054), Logged(5056)));
+        AssertRenewalsEndedAt(2);
+    }
+
+    [Fact]
+    public async Task A_renewal_refused_after_a_registration_without_an_answer_is_not_taken_for_a_lost_lease()
+    {
+        // The call that got no answer may have recorded the model and closed the run; the
+        // database then refuses the renewal of a run that is no longer running. That must not
+        // stop the repeating: the repeated call is what tells the two cases apart.
+        FilesAppearWithTheJob();
+        for (var i = 0; i < 5; i++)
+        {
+            _training.CompleteFailures.Enqueue(Transient());
+        }
+
+        var training = _service.TrainAsync(ProjectId, Settings);
+        await WaitingToRegisterAgainAsync(1);
+
+        _training.HeartbeatResult = DatasetDbStatus.Conflict;
+        await RenewAsync();
+        await WaitingToRegisterAgainAsync(2);
+        Assert.False(training.IsCompleted);
+
+        // Waits of 2, 4, 8 and 16 seconds follow: two more renewals would have fallen due.
+        await AdvanceUntilAsync(() => training.IsCompleted);
+        var result = await training;
+
+        Assert.Equal(TrainingStatus.Done, result.Status);
+        Assert.Equal(6, _training.Completed.Count);
+
+        // One renewal was refused, and with it the renewing ended; nothing was called lost, and
+        // the job token was left alone (the waits went on to their end).
+        Assert.Equal(0, Logged(5056));
+        Assert.Empty(_store.DeletedModelFolders);
+        AssertRenewalsEndedAt(1);
+    }
+
+    [Theory]
+    [InlineData(-2, 11, true)]
+    [InlineData(1205, 13, true)]
+    [InlineData(1222, 16, true)]
+    [InlineData(4060, 11, true)]
+    [InlineData(921, 14, true)]
+    [InlineData(6005, 14, true)]
+    [InlineData(18401, 14, true)]
+    [InlineData(233, 20, true)]
+    [InlineData(64, 20, true)]
+    [InlineData(701, 19, true)]
+    [InlineData(50000, 16, false)]
+    [InlineData(2627, 14, false)]
+    [InlineData(547, 16, false)]
+    [InlineData(8152, 16, false)]
+    [InlineData(229, 14, false)]
+    public void Only_failures_of_reaching_the_database_are_worth_repeating(int number, int severity, bool expected) =>
+        Assert.Equal(expected, SqlAuthRepository.IsTransientSqlError(number, (byte)severity));
+
+    [Fact]
+    public void A_broken_contract_is_never_worth_repeating_and_a_lost_connection_is()
+    {
+        Assert.False(SqlAuthRepository.IsTransientFailure(new InvalidCastException()));
+        Assert.False(SqlAuthRepository.IsTransientFailure(new InvalidDataException()));
+        Assert.True(SqlAuthRepository.IsTransientFailure(new InvalidOperationException("The connection is closed.")));
+        Assert.True(SqlAuthRepository.IsTransientFailure(new TimeoutException()));
+        Assert.True(SqlAuthRepository.IsTransientFailure(new IOException()));
+
+        Assert.False(new DataAccessException("x", new InvalidOperationException()).IsTransient);
+        Assert.True(new DataAccessException("x", new InvalidOperationException(), isTransient: true).IsTransient);
     }
 
     [Fact]

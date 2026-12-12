@@ -72,8 +72,11 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
                 p.Add(UniqueIdentifier("@ModelKey", run.ModelKey));
                 p.Add(Int("@Seed", run.Seed));
 
-                // Outside smallint it is sent as the nearest limit, never as a valid value: refused (2).
-                p.Add(SmallIntClamped("@MaxMissRatePermille", run.MaxMissRatePermille));
+                // NULL is the automatic threshold rule. Outside smallint a value is sent as the
+                // nearest limit, never as a valid value: refused (2).
+                p.Add(run.MaxMissRatePermille is { } missRate
+                    ? SmallIntClamped("@MaxMissRatePermille", missRate)
+                    : new SqlParameter("@MaxMissRatePermille", SqlDbType.SmallInt) { Value = DBNull.Value });
                 p.Add(leaseParameter);
             },
             static async (reader, ct) =>
@@ -191,12 +194,10 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
                 var modelId = ValidModelId(Required(reader, "ModelId", static (r, i) => r.GetInt64(i)));
                 var version = ValidVersion(Required(reader, "Version", static (r, i) => r.GetInt32(i)));
 
-                // A model that was just created is the champion or the challenger, never archived.
+                // The state of the model now. A model that was just created is the champion or the
+                // challenger; the answer to a repeated call (migration 010) is the model the first
+                // call recorded, in whatever state it has reached since, archived included.
                 var state = ParseModelState(Required(reader, "State", static (r, i) => r.GetString(i)));
-                if (state == ModelDbState.Archived)
-                {
-                    throw new InvalidDataException("A new model cannot be archived.");
-                }
 
                 var removed = await ReadKeysAsync(reader, ct).ConfigureAwait(false);
                 return new CompleteTrainingRecord(status, modelId, version, state, removed);
@@ -478,7 +479,7 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
             ParseGateVerdict(reader.GetString(c.EvaluationVerdict)),
             ValidCount(reader.GetInt32(c.EvaluationWarningCount)),
             ValidCount(reader.GetInt32(c.Seed)),
-            ValidMaxMissRate(reader.GetInt16(c.MaxMissRatePermille)),
+            ValidMaxMissRate(reader.IsDBNull(c.MaxMissRatePermille) ? null : reader.GetInt16(c.MaxMissRatePermille)),
             new TrainingSetCounts(
                 ValidCount(reader.GetInt32(c.TrainOkCount)),
                 ValidCount(reader.GetInt32(c.TrainDefectCount)),
@@ -563,8 +564,9 @@ internal sealed partial class SqlAuthRepository : ITrainingRepository
     private static int ValidVersion(int value) =>
         value >= 1 ? value : throw new InvalidDataException("A model version is out of range.");
 
-    private static int ValidMaxMissRate(short value) =>
-        value is >= 0 and <= MaxMissRatePermilleLimit ? value : throw new InvalidDataException("MaxMissRatePermille is out of range.");
+    /// <summary>Null (the automatic threshold rule) or 0 to 200.</summary>
+    private static int? ValidMaxMissRate(int? value) =>
+        value is null or (>= 0 and <= MaxMissRatePermilleLimit) ? value : throw new InvalidDataException("MaxMissRatePermille is out of range.");
 
     private static int ValidAuroc(short value) =>
         value is >= 0 and <= AurocPermyriadLimit ? value : throw new InvalidDataException("AurocPermyriad is out of range.");

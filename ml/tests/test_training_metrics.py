@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -128,6 +129,134 @@ def test_threshold_is_the_highest_allowed() -> None:
         assert (defects < choice.threshold).sum() * 1000 <= permille * defects.size
         higher = np.nextafter(choice.threshold, 2.0)
         assert (defects < higher).sum() * 1000 > permille * defects.size
+
+
+# ---- the balanced threshold ------------------------------------------------------------------
+
+
+def _balanced(labels: list[int], probabilities: list[float]) -> tuple[float, int, int]:
+    choice = metrics.choose_balanced_threshold(labels, probabilities)
+    assert choice.allowed_misses is None  # the rule has no limit of misses
+    return choice.threshold, choice.missed, choice.false_rejects
+
+
+def test_balanced_threshold_on_separable_data_makes_no_error() -> None:
+    assert _balanced([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]) == (0.8, 0, 0)
+    assert _balanced([1, 0, 1, 0], [0.9, 0.2, 0.8, 0.1]) == (0.8, 0, 0)  # any order of the images
+
+
+def test_balanced_threshold_on_overlapping_data() -> None:
+    labels = [1, 1, 1, 1, 0, 0, 0, 0, 0]
+    probabilities = [0.2, 0.5, 0.7, 0.9, 0.05, 0.1, 0.3, 0.4, 0.6]
+    # missed * 5 + false_rejects * 4 at each defect probability:
+    #   0.2: 0 missed, 3 rejected -> 12      0.5: 1 missed, 1 rejected -> 9
+    #   0.7: 2 missed, 0 rejected -> 10      0.9: 3 missed, 0 rejected -> 15
+    assert _balanced(labels, probabilities) == (0.5, 1, 1)
+
+
+def test_balanced_threshold_tie_goes_to_the_fewest_missed_defects() -> None:
+    # 0.4: 0 missed, 1 of 2 OK rejected; 0.8: 1 of 2 missed, 0 rejected. Both sums are 1/2.
+    assert _balanced([1, 1, 0, 0], [0.4, 0.8, 0.1, 0.6]) == (0.4, 0, 1)
+    # Three candidates with the same sum (1/3 + 1/3 = 2/3 = 2/3): the lowest threshold again.
+    labels = [1, 1, 1, 0, 0, 0]
+    probabilities = [0.3, 0.5, 0.7, 0.1, 0.4, 0.6]
+    # 0.3: (0, 2) -> 6; 0.5: (1, 1) -> 6; 0.7: (2, 0) -> 6.
+    assert _balanced(labels, probabilities) == (0.3, 0, 2)
+
+
+def test_balanced_threshold_with_equal_probabilities() -> None:
+    # Defects tied with the threshold are caught, the OK image tied with it is rejected (>=);
+    # the repeated defect probability is one candidate.
+    labels = [1, 1, 1, 0, 0, 0]
+    probabilities = [0.3, 0.3, 0.9, 0.3, 0.1, 0.2]
+    # 0.3: 0 missed, 1 rejected -> 3; 0.9: 2 missed, 0 rejected -> 6.
+    assert _balanced(labels, probabilities) == (0.3, 0, 1)
+
+
+def test_balanced_threshold_with_a_single_defect() -> None:
+    # One candidate only, whatever it costs.
+    assert _balanced([0, 1, 0], [0.2, 0.6, 0.7]) == (0.6, 0, 1)
+    assert _balanced([1, 0, 0], [0.1, 0.5, 0.6]) == (0.1, 0, 2)
+    assert _balanced([0, 0, 1], [0.1, 0.2, 0.2]) == (0.2, 0, 1)
+
+
+def test_balanced_threshold_weighs_rates_not_counts() -> None:
+    # Few defects, many OK images: 2 defects at 0.3 and 0.9; 15 OK below 0.3, 5 between.
+    #   0.3: 0 missed, 5 rejected -> rates 0 + 5/20; 5 wrong images
+    #   0.9: 1 missed, 0 rejected -> rates 1/2 + 0;  1 wrong image
+    # A rule counting wrong images would take 0.9 and miss half of the defects.
+    labels = [1, 1] + [0] * 20
+    probabilities = [0.3, 0.9] + [0.01 * k for k in range(1, 16)] + [0.4, 0.5, 0.6, 0.7, 0.8]
+    assert _balanced(labels, probabilities) == (0.3, 0, 5)
+    # Many defects, few OK images: 5 defects below the OK image at 0.5, 15 above it.
+    #   0.2: 0 missed, 1 rejected -> rates 0 + 1/2;  1 wrong image
+    #   0.6: 5 missed, 0 rejected -> rates 5/20 + 0; 5 wrong images
+    # A rule counting wrong images would take 0.2 and reject half of the good parts.
+    high = [0.6 + 0.025 * k for k in range(15)]
+    labels = [1] * 20 + [0, 0]
+    probabilities = [0.2, 0.25, 0.3, 0.35, 0.4, *high, 0.1, 0.5]
+    assert _balanced(labels, probabilities) == (0.6, 5, 0)
+
+
+def test_balanced_threshold_compares_exactly_not_in_floats() -> None:
+    # 10 defects, 10 OK. 0.4: 1 missed, 2 rejected; 0.6: 3 missed, 0 rejected: both exactly
+    # 3/10, so the fewest missed wins. In floats 0.1 + 0.2 = 0.30000000000000004 > 0.3 + 0.0 and
+    # the comparison would take 0.6, with three defects missed instead of one.
+    assert 1 / 10 + 2 / 10 > 3 / 10 + 0 / 10  # the trap is real on this machine
+    defects = [0.30, 0.40, 0.50, 0.60, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
+    ok = [0.05, 0.06, 0.07, 0.08, 0.09, 0.10, 0.31, 0.32, 0.51, 0.52]
+    # 0.30: (0, 4) -> 40; 0.40: (1, 2) -> 30; 0.50: (2, 2) -> 40; 0.60: (3, 0) -> 30; then more.
+    assert _balanced([1] * 10 + [0] * 10, defects + ok) == (0.40, 1, 2)
+
+
+def test_balanced_threshold_without_ok_images_misses_no_defect() -> None:
+    # Not reachable from the job (it needs OK training images); defined, never a division.
+    assert _balanced([1, 1, 1], [0.3, 0.2, 0.9]) == (0.2, 0, 0)
+
+
+def test_balanced_threshold_refuses_bad_input() -> None:
+    with pytest.raises(ValueError):
+        metrics.choose_balanced_threshold([0, 0], [0.1, 0.2])  # no defect
+    with pytest.raises(ValueError):
+        metrics.choose_balanced_threshold([0, 1], [0.1, float("nan")])
+    with pytest.raises(ValueError):
+        metrics.choose_balanced_threshold([0, 1], [0.1, float("inf")])
+    with pytest.raises(ValueError):
+        metrics.choose_balanced_threshold([0, 1, 1], [0.1, 0.2])
+
+
+def _errors(labels: list[int], probabilities: list[float], threshold: float) -> tuple[int, int]:
+    missed = sum(1 for y, p in zip(labels, probabilities, strict=True) if y == 1 and p < threshold)
+    rejected = sum(1 for y, p in zip(labels, probabilities, strict=True) if y == 0 and p >= threshold)
+    return missed, rejected
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_balanced_threshold_is_the_exact_minimum_over_every_threshold(seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    for _ in range(40):
+        defect_count, ok_count = int(rng.integers(1, 30)), int(rng.integers(1, 30))
+        labels = [1] * defect_count + [0] * ok_count
+        probabilities = [float(v) for v in np.round(rng.random(defect_count + ok_count), 1)]  # many ties
+        choice = metrics.choose_balanced_threshold(labels, probabilities)
+        assert (choice.missed, choice.false_rejects) == _errors(labels, probabilities, choice.threshold)
+        assert choice.threshold in probabilities[:defect_count]
+        chosen = Fraction(choice.missed, defect_count) + Fraction(choice.false_rejects, ok_count)
+        # Every threshold that changes a verdict: each probability, and one above them all.
+        for threshold in {*probabilities, 2.0}:
+            missed, rejected = _errors(labels, probabilities, threshold)
+            other = Fraction(missed, defect_count) + Fraction(rejected, ok_count)
+            assert other >= chosen
+            if other == chosen:
+                assert missed >= choice.missed  # among equals, the fewest missed
+
+
+def test_tradeoff_without_an_own_rate_has_only_the_usual_rates() -> None:
+    labels = [1] * 40 + [0] * 5
+    probabilities = [(k + 1) / 40 for k in range(40)] + [0.01, 0.03, 0.06, 0.2, 0.9]
+    rows = metrics.threshold_tradeoff(labels, probabilities, None)
+    assert [row["max_miss_rate_permille"] for row in rows] == [0, 5, 10, 20, 30, 50, 100]
+    assert rows == metrics.threshold_tradeoff(labels, probabilities, 10)  # a usual rate adds no row
 
 
 NETWORKS = ("segformer", "unetpp")

@@ -30,6 +30,12 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
     /// <summary>Answers of the next <c>_Complete</c> calls, one each; after them <see cref="CompleteResult"/>.</summary>
     public Queue<CompleteTrainingRecord> CompleteScript { get; } = new();
 
+    /// <summary>
+    /// What the next <c>_Complete</c> calls fail with, one each, before any of them answers: a
+    /// database that cannot be reached when the result arrives.
+    /// </summary>
+    public Queue<Exception> CompleteFailures { get; } = new();
+
     /// <summary>The answer of a renewal that <see cref="HeartbeatScript"/> does not script.</summary>
     public DatasetDbStatus HeartbeatResult { get; set; } = DatasetDbStatus.Done;
 
@@ -142,7 +148,13 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
     public Task<CompleteTrainingRecord> CompleteTrainingRunAsync(byte[] sessionToken, CompletedTraining training, CancellationToken cancellationToken)
     {
         Completed.Add(training);
-        return Run(nameof(CompleteTrainingRunAsync), sessionToken, () => CompleteScript.TryDequeue(out var scripted) ? scripted : CompleteResult, cancellationToken);
+        CompleteFailures.TryDequeue(out var failure);
+        return Run(
+            nameof(CompleteTrainingRunAsync),
+            sessionToken,
+            () => CompleteScript.TryDequeue(out var scripted) ? scripted : CompleteResult,
+            cancellationToken,
+            failure);
     }
 
     public Task<TrainingRunListRecord> ListTrainingRunsAsync(byte[] sessionToken, int projectId, CancellationToken cancellationToken) =>
@@ -160,7 +172,7 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
         return Run(nameof(SetChampionAsync), sessionToken, () => ChampionResult, cancellationToken);
     }
 
-    private Task<T> Run<T>(string call, byte[] token, Func<T> answer, CancellationToken cancellationToken)
+    private Task<T> Run<T>(string call, byte[] token, Func<T> answer, CancellationToken cancellationToken, Exception? failure = null)
     {
         Calls.Add(call);
         ReceivedTokens.Add(token);
@@ -168,6 +180,11 @@ internal sealed class FakeTrainingRepository : ITrainingRepository
         Cancellation.Add((call, cancellationToken.CanBeCanceled));
         Journal.Add("training:" + call);
         OnCall?.Invoke(call);
+        if (failure is not null)
+        {
+            return Task.FromException<T>(failure);
+        }
+
         if (Exception is { } exception && (ThrowOnCall is null || ThrowOnCall == call))
         {
             return Task.FromException<T>(exception);

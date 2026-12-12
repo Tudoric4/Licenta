@@ -460,6 +460,7 @@ public static class TextKeys
     public const string TrainingErrorSuperseded = "Training_Err_Superseded";
     public const string TrainingErrorDatasetChanged = "Training_Err_DatasetChanged";
     public const string TrainingErrorInvalidSettings = "Training_Err_InvalidSettings";
+    public const string TrainingErrorInvalidSeed = "Training_Err_InvalidSeed";
     public const string TrainingErrorTooManyImages = "Training_Err_TooManyImages";
     public const string TrainingErrorNotEnoughData = "Training_Err_NotEnoughData";
     public const string TrainingErrorDatasetUnreadable = "Training_Err_DatasetUnreadable";
@@ -489,10 +490,14 @@ public static class TextKeys
     public const string TrainingValidationImages = "Training_Validation_Images";
     public const string TrainingValidationAuroc = "Training_Validation_Auroc";
     public const string TrainingValidationThreshold = "Training_Validation_Threshold";
+    public const string TrainingValidationThresholdAutomatic = "Training_Validation_ThresholdAutomatic";
     public const string TrainingFalseRejectWarning = "Training_FalseRejectWarning";
     public const string TrainingFalseRejectWarningAtMaximum = "Training_FalseRejectWarning_AtMaximum";
+    public const string TrainingFalseRejectWarningAutomatic = "Training_FalseRejectWarning_Automatic";
     public const string TrainingTradeoffRate = "Training_Tradeoff_Rate";
     public const string TrainingTradeoffRateUsed = "Training_Tradeoff_RateUsed";
+    public const string TrainingTradeoffAutomatic = "Training_Tradeoff_Automatic";
+    public const string TrainingTradeoffAutomaticUsed = "Training_Tradeoff_AutomaticUsed";
     public const string TrainingTradeoffCount = "Training_Tradeoff_Count";
     public const string TrainingTradeoffCountPercent = "Training_Tradeoff_CountPercent";
     public const string TrainingTradeoffRowName = "Training_Tradeoff_RowName";
@@ -509,6 +514,7 @@ public static class TextKeys
     public const string TrainingRunDuration = "Training_Run_Duration";
     public const string TrainingRunModel = "Training_Run_Model";
     public const string TrainingRunSettings = "Training_Run_Settings";
+    public const string TrainingRunSettingsAutomatic = "Training_Run_SettingsAutomatic";
     public const string TrainingRunWarnings = "Training_Run_Warnings";
 
     public static string ForRole(Role role) => role switch

@@ -2,7 +2,8 @@
 
 Everything here is exact and deterministic: AUROC by ranks with ties counted half, Clopper-
 Pearson intervals from the regularised incomplete beta function (``math.lgamma`` and a
-continued fraction, inverted by bisection; no SciPy), and the threshold rule written so that
+continued fraction, inverted by bisection; no SciPy), and the two threshold rules: the balanced
+one (the automatic rule, compared in exact integers) and the miss-rate limit, written so that
 ties and the 0 permille case follow from one definition.
 """
 
@@ -59,7 +60,67 @@ class ThresholdChoice:
     """Defect images with probability below the threshold."""
     false_rejects: int
     """OK images with probability at or above the threshold."""
-    allowed_misses: int
+    allowed_misses: int | None
+    """Misses the rate allowed (``choose_threshold``); None for the balanced rule, which has
+    no such limit."""
+
+
+def _threshold_inputs(
+    labels: Sequence[int] | npt.NDArray[np.int8],
+    probabilities: Sequence[float] | npt.NDArray[np.float64],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """The defect and the OK probabilities, each sorted ascending."""
+    label_array = np.asarray(labels, dtype=np.int64)
+    probability_array = np.asarray(probabilities, dtype=np.float64)
+    if label_array.shape != probability_array.shape or label_array.ndim != 1:
+        raise ValueError("labels and probabilities differ")
+    if not np.isfinite(probability_array).all():
+        raise ValueError("probabilities must be finite")
+    defects = np.sort(probability_array[label_array == 1], kind="stable")
+    if defects.size == 0:
+        raise ValueError("no defect images")
+    return defects, np.sort(probability_array[label_array == 0], kind="stable")
+
+
+def choose_balanced_threshold(
+    labels: Sequence[int] | npt.NDArray[np.int8],
+    probabilities: Sequence[float] | npt.NDArray[np.float64],
+) -> ThresholdChoice:
+    """The threshold with the lowest ``missed / defects + false_rejects / ok`` on these images
+    (the automatic rule: the miss rate and the false reject rate weigh the same, whatever the
+    number of images of each kind).
+
+    Same verdict as everywhere: an image is DEFECT when its probability is >= the threshold, a
+    defect is missed when strictly below. The candidates are the distinct defect probabilities,
+    and no other threshold can do better: between two neighbouring candidates the higher one
+    misses the same defects and rejects no more OK images; below the lowest candidate nothing
+    more is caught; above the highest every defect is missed, a sum of at least 1, which the
+    lowest candidate (no miss, a false reject rate of at most 1) never exceeds.
+
+    The sums are compared exactly, as the integers ``missed * ok + false_rejects * defects``
+    (both sums multiplied by ``defects * ok``): two candidates with the same sum are never
+    separated by a rounding of floats. Ties go to the fewest missed defects, the safe direction;
+    as each candidate misses strictly more defects than the one below it, that is the lowest of
+    the tied thresholds and the choice is unique.
+
+    Without any OK image there is no false reject to weigh: every sum is 0 and the tie rule
+    gives the lowest defect probability (no defect missed). The training job cannot get here
+    (it refuses to start with fewer than ``2 * folds`` OK training images); the case is defined
+    so that the function never divides by a count.
+    """
+    defects, ok = _threshold_inputs(labels, probabilities)
+    candidates = np.unique(defects)  # ascending
+    missed = np.searchsorted(defects, candidates, side="left")
+    false_rejects = ok.size - np.searchsorted(ok, candidates, side="left")
+    defect_count, ok_count = int(defects.size), int(ok.size)
+    best = min(
+        range(candidates.size),
+        key=lambda index: (
+            int(missed[index]) * ok_count + int(false_rejects[index]) * defect_count,  # exact
+            int(missed[index]),
+        ),
+    )
+    return ThresholdChoice(float(candidates[best]), int(missed[best]), int(false_rejects[best]), None)
 
 
 def choose_threshold(
@@ -78,21 +139,13 @@ def choose_threshold(
     defect probability and no defect is missed. ``n`` small: ``m`` is often 0 (one miss in 16
     is already 62.5 permille), which the report shows through the image counts.
     """
-    label_array = np.asarray(labels, dtype=np.int64)
-    probability_array = np.asarray(probabilities, dtype=np.float64)
-    if label_array.shape != probability_array.shape or label_array.ndim != 1:
-        raise ValueError("labels and probabilities differ")
-    if not np.isfinite(probability_array).all():
-        raise ValueError("probabilities must be finite")
     if not 0 <= max_miss_rate_permille <= 1000:
         raise ValueError("permille out of range")
-    defects = np.sort(probability_array[label_array == 1], kind="stable")
-    if defects.size == 0:
-        raise ValueError("no defect images")
+    defects, ok = _threshold_inputs(labels, probabilities)
     allowed = (max_miss_rate_permille * int(defects.size)) // 1000
     threshold = float(defects[allowed]) if allowed < defects.size else float(defects[-1])
     missed = int((defects < threshold).sum())
-    false_rejects = int((probability_array[label_array == 0] >= threshold).sum())
+    false_rejects = int((ok >= threshold).sum())
     return ThresholdChoice(threshold, missed, false_rejects, allowed)
 
 
@@ -102,14 +155,18 @@ TRADEOFF_RATES_PERMILLE: Final = (0, 5, 10, 20, 30, 50, 100)
 def threshold_tradeoff(
     labels: Sequence[int] | npt.NDArray[np.int8],
     probabilities: Sequence[float] | npt.NDArray[np.float64],
-    own_rate_permille: int,
+    own_rate_permille: int | None,
 ) -> list[dict[str, int | float]]:
-    """``choose_threshold`` at the usual rates and at the run's own, ascending by rate (each
-    rate once): what each allowed miss rate would cost in rejected OK images on the same
-    out-of-fold probabilities the threshold was chosen from."""
-    rates = sorted({*TRADEOFF_RATES_PERMILLE, own_rate_permille})
+    """``choose_threshold`` at the usual rates, ascending by rate (each rate once): what each
+    allowed miss rate would cost in rejected OK images on the same out-of-fold probabilities
+    the threshold was chosen from. ``own_rate_permille``: the rate of a run whose threshold
+    came from ``choose_threshold``, added to the rows; None for a run that used the balanced
+    rule, which has no rate of its own."""
+    rates = set(TRADEOFF_RATES_PERMILLE)
+    if own_rate_permille is not None:
+        rates.add(own_rate_permille)
     rows: list[dict[str, int | float]] = []
-    for rate in rates:
+    for rate in sorted(rates):
         choice = choose_threshold(labels, probabilities, rate)
         rows.append({
             "max_miss_rate_permille": rate,

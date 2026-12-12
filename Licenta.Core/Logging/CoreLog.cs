@@ -232,8 +232,8 @@ internal static partial class CoreLog
     public static partial void EvaluationFailed(this ILogger logger, MlErrorKind kind, Exception exception);
 
     // Training (docs/antrenare.md). Ids, counts, codes and the hashes of model files only.
-    [LoggerMessage(EventId = 5040, Level = LogLevel.Information, Message = "Training run {TrainingRunId} of project {ProjectId} started by user {ActorUserId} (seed {Seed}, miss rate {MissRatePermille} per mille, {Images} images).")]
-    public static partial void TrainingStarted(this ILogger logger, long trainingRunId, int projectId, int actorUserId, int seed, int missRatePermille, int images);
+    [LoggerMessage(EventId = 5040, Level = LogLevel.Information, Message = "Training run {TrainingRunId} of project {ProjectId} started by user {ActorUserId} (seed {Seed}, miss rate limit {MissRatePermille} per mille (none: the automatic threshold rule), {Images} images).")]
+    public static partial void TrainingStarted(this ILogger logger, long trainingRunId, int projectId, int actorUserId, int seed, int? missRatePermille, int images);
 
     [LoggerMessage(EventId = 5041, Level = LogLevel.Information, Message = "Training run {TrainingRunId} of project {ProjectId} produced model {ModelId} version {Version} ({State}): {TruePositives} TP, {FalseNegatives} FN, {FalsePositives} FP, {TrueNegatives} TN.")]
     public static partial void TrainingCompleted(this ILogger logger, long trainingRunId, int projectId, long modelId, int version, Licenta.Core.Training.ModelState state, int truePositives, int falseNegatives, int falsePositives, int trueNegatives);
@@ -296,6 +296,12 @@ internal static partial class CoreLog
 
     [LoggerMessage(EventId = 5060, Level = LogLevel.Error, Message = "The lease of training run {TrainingRunId} failed while {Doing}; the training itself is not affected.")]
     public static partial void TrainingLeaseFailed(this ILogger logger, long trainingRunId, string doing, Exception exception);
+
+    [LoggerMessage(EventId = 5061, Level = LogLevel.Warning, Message = "Recording training run {TrainingRunId} failed (attempt {Attempt}); it is tried again in {DelaySeconds} s. Its files are kept.")]
+    public static partial void TrainingCompleteRetried(this ILogger logger, long trainingRunId, int attempt, double delaySeconds, Exception exception);
+
+    [LoggerMessage(EventId = 5062, Level = LogLevel.Information, Message = "Training run {TrainingRunId} was recorded at attempt {Attempt}.")]
+    public static partial void TrainingCompleteRecovered(this ILogger logger, long trainingRunId, int attempt);
 
     // Feedback on recorded inspections (docs/feedback.md). Never pass a session token, a file
     // hash or the content of a picture here.

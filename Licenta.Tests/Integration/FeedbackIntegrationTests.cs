@@ -498,6 +498,41 @@ public sealed class FeedbackIntegrationTests(SharedDatabaseFixture fixture)
             "SELECT COUNT(*) FROM dbo.Retrainings WHERE ProjectId = @Id AND State = 'running';", DatasetTestKit.Int("@Id", project.ProjectId)));
     }
 
+    /// <summary>
+    /// Migration 010: a run may have no miss rate (the automatic threshold rule). A re-training
+    /// repeats the settings of the Champion's run, so it gets the seed and no rate, and that is
+    /// a complete answer, not a missing one.
+    /// </summary>
+    [SqlFact]
+    public async Task Begin_returns_the_seed_and_no_miss_rate_for_a_champion_trained_with_the_automatic_rule()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var id = project.ProjectId;
+        var training = Kit.Training.Repository;
+
+        // A second model, trained with the automatic rule, made Champion.
+        await Kit.Training.EvaluateAsync(admin, id, EvaluationDbVerdict.Green);
+        var stamp = await Kit.Training.StampAsync(admin, id);
+        var started = await training.StartTrainingRunAsync(admin, TrainingTestKit.Run(id, stamp) with { Seed = 77, MaxMissRatePermille = null }, TrainingTestKit.NewLease(), None);
+        Assert.Equal(DatasetDbStatus.Done, started.Status);
+        var model = await training.CompleteTrainingRunAsync(admin, TrainingTestKit.Completed(started.TrainingRunId!.Value, started.Counts!), None);
+        Assert.Equal((DatasetDbStatus.Done, ModelDbState.Challenger), (model.Status, model.State));
+        Assert.Equal(DatasetDbStatus.Done, (await training.SetChampionAsync(admin, model.ModelId!.Value, None)).Status);
+
+        var begun = await Repo.BeginRetrainingAsync(admin, id, RetrainingDbTrigger.Admin, None);
+
+        Assert.Equal(FeedbackDbStatus.Done, begun.Status);
+        Assert.Equal((model.ModelId, model.Version, (int?)77, (int?)null), (begun.ChampionModelId, begun.ChampionVersion, begun.Seed, begun.MaxMissRatePermille));
+
+        // The raw answer (of one more start, which abandons the first): the column is there, and NULL.
+        var raw = await Db.CallAsAppAllAsync(FeedbackTestKit.Begin, DatasetTestKit.Token(admin), DatasetTestKit.Int("@ProjectId", id), DatasetTestKit.TinyInt("@Trigger", 2));
+        Assert.Equal((byte)0, raw[0][0]["Status"]);
+        Assert.True(raw[0][0].ContainsKey("MaxMissRatePermille"));
+        Assert.Null(raw[0][0]["MaxMissRatePermille"]);
+        Assert.Equal(77, raw[0][0]["Seed"]);
+    }
+
     [SqlFact]
     public async Task Begin_refuses_in_the_order_of_the_contract_and_writes_nothing()
     {
@@ -1178,9 +1213,11 @@ public sealed class FeedbackIntegrationTests(SharedDatabaseFixture fixture)
 
         await database.ApplyMigrationAsync(9);
         Assert.Equal(9, await kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;"));
+
+        // This build is written against a later schema: it reports a version 9 database as not up to date.
         using (var app = database.CreateApp())
         {
-            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 9), await app.AppState.GetDatabaseStateAsync());
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 9), await app.AppState.GetDatabaseStateAsync());
         }
 
         // The old data is intact; every project, the archived one too, has the threshold 50.

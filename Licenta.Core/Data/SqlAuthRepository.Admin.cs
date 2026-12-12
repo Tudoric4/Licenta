@@ -227,7 +227,7 @@ internal sealed partial class SqlAuthRepository : IUserAdminRepository, IPrefere
         catch (Exception ex) when (IsDataFailure(ex))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            throw new DataAccessException(FailureMessage(procedure, ex), ex);
+            throw new DataAccessException(FailureMessage(procedure, ex), ex, IsTransientFailure(ex));
         }
     }
 

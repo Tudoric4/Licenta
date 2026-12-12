@@ -23,8 +23,8 @@ internal enum ModelDbState : byte
 /// <summary>Image counts of a dataset, counted by the database when a training run starts.</summary>
 internal sealed record TrainingSetCounts(int TrainOk, int TrainDefect, int TestOk, int TestDefect);
 
-/// <summary>What <c>app.usp_TrainingRuns_Start</c> receives.</summary>
-internal sealed record NewTrainingRun(int ProjectId, byte[] DatasetStamp, Guid ModelKey, int Seed, int MaxMissRatePermille);
+/// <summary>What <c>app.usp_TrainingRuns_Start</c> receives. <see cref="MaxMissRatePermille"/>: null is the automatic threshold rule.</summary>
+internal sealed record NewTrainingRun(int ProjectId, byte[] DatasetStamp, Guid ModelKey, int Seed, int? MaxMissRatePermille);
 
 /// <summary>
 /// Result of <c>app.usp_TrainingRuns_Start</c>. Everything but Status is null (and the list
@@ -59,7 +59,8 @@ internal sealed record CompletedTraining(
 
 /// <summary>
 /// Result of <c>app.usp_TrainingRuns_Complete</c>. <see cref="RemovedModelKeys"/>: folders of
-/// archived models the database deleted to keep only the newest ones.
+/// archived models the database deleted to keep only the newest ones (none when the call
+/// repeated one that had already been applied). <see cref="State"/>: the state of the model now.
 /// </summary>
 internal sealed record CompleteTrainingRecord(
     DatasetDbStatus Status,
@@ -71,6 +72,7 @@ internal sealed record CompleteTrainingRecord(
 /// <summary>
 /// One row of <c>app.usp_TrainingRuns_List</c>. <see cref="IsLive"/>: the run is running and the
 /// application that started it renewed its lease within the lease time (it is alive somewhere).
+/// <see cref="MaxMissRatePermille"/>: null for a run that used the automatic threshold rule.
 /// </summary>
 internal sealed record TrainingRunRow(
     long TrainingRunId,
@@ -81,7 +83,7 @@ internal sealed record TrainingRunRow(
     EvaluationDbVerdict EvaluationVerdict,
     int EvaluationWarningCount,
     int Seed,
-    int MaxMissRatePermille,
+    int? MaxMissRatePermille,
     TrainingSetCounts Counts,
     int? DurationMs,
     string? ErrorCode,
@@ -132,7 +134,7 @@ internal sealed record ModelDetailRecord(
 internal sealed record SetChampionRecord(DatasetDbStatus Status, IReadOnlyList<Guid> RemovedModelKeys);
 
 /// <summary>
-/// The training procedures of schema <c>app</c> (docs/antrenare.md, migrations 005 and 006), one
+/// The training procedures of schema <c>app</c> (docs/antrenare.md, migrations 005, 006 and 010), one
 /// method each. Same failure contract as <see cref="IDatasetRepository"/>: a call that cannot be
 /// completed throws <see cref="DataAccessException"/>; a refusal is a status, never an exception.
 /// </summary>
@@ -161,7 +163,12 @@ internal interface ITrainingRepository
     /// </summary>
     Task<DatasetDbStatus> FinishTrainingRunAsync(byte[] sessionToken, long trainingRunId, TrainingRunDbState state, string? errorCode, int durationMs, CancellationToken cancellationToken);
 
-    /// <summary>Conflict: the run is no longer running.</summary>
+    /// <summary>
+    /// Records the model of a run. Safe to repeat with the same values (migration 010): a call
+    /// for a run whose model already holds exactly these values is answered Done with that model
+    /// and writes nothing. Conflict: the run is not running and this call does not repeat the one
+    /// that recorded its model (the run was closed without a model, or abandoned by another start).
+    /// </summary>
     Task<CompleteTrainingRecord> CompleteTrainingRunAsync(byte[] sessionToken, CompletedTraining training, CancellationToken cancellationToken);
 
     Task<TrainingRunListRecord> ListTrainingRunsAsync(byte[] sessionToken, int projectId, CancellationToken cancellationToken);

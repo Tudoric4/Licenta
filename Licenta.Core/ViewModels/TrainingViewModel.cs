@@ -17,37 +17,80 @@ using Microsoft.Extensions.Logging;
 namespace Licenta.Core.ViewModels;
 
 /// <summary>
-/// One row of the trade-off table of the selected model: what an allowed miss rate would have
-/// cost on the validation predictions. <see cref="IsUsed"/> marks the rate the model was trained with.
+/// One row of the trade-off table of the selected model: what a threshold rule would have cost
+/// on the validation predictions. The automatic rule first, then the allowed miss rates.
+/// <see cref="IsUsed"/> marks the rule the model was trained with.
 /// </summary>
 public sealed class TrainingTradeoffRowViewModel
 {
+    /// <summary>The row of one allowed miss rate.</summary>
     public TrainingTradeoffRowViewModel(ValidationTradeoffRow row, TrainingValidation validation, ILocalizer localizer)
+        : this(
+            row ?? throw new ArgumentNullException(nameof(row)),
+            row.MaxMissRatePermille,
+            row.Threshold,
+            row.Missed,
+            row.FalseRejects,
+            validation,
+            localizer)
     {
-        ArgumentNullException.ThrowIfNull(row);
+    }
+
+    /// <summary>The row of the automatic (balanced) rule.</summary>
+    public TrainingTradeoffRowViewModel(BalancedThreshold balanced, TrainingValidation validation, ILocalizer localizer)
+        : this(
+            null,
+            null,
+            (balanced ?? throw new ArgumentNullException(nameof(balanced))).Threshold,
+            balanced.Missed,
+            balanced.FalseRejects,
+            validation,
+            localizer)
+    {
+    }
+
+    private TrainingTradeoffRowViewModel(
+        ValidationTradeoffRow? row,
+        int? missRatePermille,
+        double threshold,
+        int missed,
+        int falseRejects,
+        TrainingValidation validation,
+        ILocalizer localizer)
+    {
         ArgumentNullException.ThrowIfNull(validation);
         ArgumentNullException.ThrowIfNull(localizer);
 
         var culture = localizer.Culture;
         Row = row;
-        IsUsed = row.MaxMissRatePermille == validation.MaxMissRatePermille;
-        RateText = localizer.Format(
-            IsUsed ? TextKeys.TrainingTradeoffRateUsed : TextKeys.TrainingTradeoffRate,
-            (row.MaxMissRatePermille / 10d).ToString("0.#", culture));
-        MissedText = localizer.Format(TextKeys.TrainingTradeoffCount, row.Missed, validation.Defect);
+
+        // The automatic row is the used one exactly when the run had no miss rate; a rate row,
+        // when its rate is the run's.
+        IsUsed = missRatePermille == validation.MaxMissRatePermille;
+        RateText = missRatePermille is { } rate
+            ? localizer.Format(
+                IsUsed ? TextKeys.TrainingTradeoffRateUsed : TextKeys.TrainingTradeoffRate,
+                (rate / 10d).ToString("0.#", culture))
+            : localizer[IsUsed ? TextKeys.TrainingTradeoffAutomaticUsed : TextKeys.TrainingTradeoffAutomatic];
+        MissedText = localizer.Format(TextKeys.TrainingTradeoffCount, missed, validation.Defect);
         FalseRejectsText = localizer.Format(
             TextKeys.TrainingTradeoffCountPercent,
-            row.FalseRejects,
+            falseRejects,
             validation.Ok,
-            TrainingTexts.Percent(validation.Ok == 0 ? 0 : (double)row.FalseRejects / validation.Ok, culture));
-        ThresholdText = TrainingTexts.Score(row.Threshold, culture);
+            TrainingTexts.Percent(validation.Ok == 0 ? 0 : (double)falseRejects / validation.Ok, culture));
+        ThresholdText = TrainingTexts.Score(threshold, culture);
         Name = localizer.Format(TextKeys.TrainingTradeoffRowName, RateText, MissedText, FalseRejectsText, ThresholdText);
     }
 
-    public ValidationTradeoffRow Row { get; }
+    /// <summary>The row of the report this entry shows; null for the row of the automatic rule.</summary>
+    public ValidationTradeoffRow? Row { get; }
+
+    /// <summary>True for the row of the automatic (balanced) rule.</summary>
+    public bool IsAutomatic => Row is null;
 
     public bool IsUsed { get; }
 
+    /// <summary>The rule of the row: "Automatic", or the allowed miss rate.</summary>
     public string RateText { get; }
 
     public string MissedText { get; }
@@ -154,11 +197,9 @@ public sealed class TrainingRunItemViewModel
         DurationText = run.DurationMs is { } ms
             ? localizer.Format(TextKeys.TrainingRunDuration, TrainingTexts.Duration(TimeSpan.FromMilliseconds(ms), culture))
             : null;
-        SettingsText = localizer.Format(
-            TextKeys.TrainingRunSettings,
-            run.Seed,
-            (run.MaxMissRatePermille / 10d).ToString("0.#", culture),
-            run.TestOk + run.TestDefect);
+        SettingsText = run.MaxMissRatePermille is { } missRate
+            ? localizer.Format(TextKeys.TrainingRunSettings, run.Seed, (missRate / 10d).ToString("0.#", culture), run.TestOk + run.TestDefect)
+            : localizer.Format(TextKeys.TrainingRunSettingsAutomatic, run.Seed, run.TestOk + run.TestDefect);
         WarningsText = run.EvaluationVerdict == EvaluationVerdict.Yellow
             ? localizer.Format(TextKeys.TrainingRunWarnings, run.EvaluationWarningCount)
             : null;
@@ -288,7 +329,10 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     /// <summary>The validation numbers of the selected model (out-of-fold, on the training part).</summary>
     public ObservableCollection<string> ValidationLines { get; } = [];
 
-    /// <summary>What each allowed miss rate would have cost in validation; empty for reports that do not carry it.</summary>
+    /// <summary>
+    /// What each threshold rule would have cost in validation: the automatic rule, then each
+    /// allowed miss rate. Empty for reports that do not carry it.
+    /// </summary>
     public ObservableCollection<TrainingTradeoffRowViewModel> TradeoffRows { get; } = [];
 
     [ObservableProperty]
@@ -309,12 +353,33 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     [ObservableProperty]
     public partial int Seed { get; set; }
 
-    /// <summary>The missed defects allowed when choosing the threshold, in percent with one decimal (1.0).</summary>
+    /// <summary>
+    /// How the threshold of the next run is chosen: false (the default) by the automatic rule,
+    /// true by limiting the missed defects to <see cref="MaxMissRatePercent"/>.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAutomaticThreshold), nameof(CanEditMissRate))]
+    public partial bool IsMissRateLimited { get; set; }
+
+    /// <summary>The other side of <see cref="IsMissRateLimited"/>, for the option that chooses it.</summary>
+    public bool IsAutomaticThreshold
+    {
+        get => !IsMissRateLimited;
+        set => IsMissRateLimited = !value;
+    }
+
+    /// <summary>
+    /// The missed defects allowed when choosing the threshold, in percent with one decimal (1.0).
+    /// Used only when <see cref="IsMissRateLimited"/>; kept while the automatic rule is chosen.
+    /// </summary>
     [ObservableProperty]
     public partial double MaxMissRatePercent { get; set; }
 
+    /// <summary>The rate can be typed only when it is used, and not while a training runs.</summary>
+    public bool CanEditMissRate => IsMissRateLimited && !IsTraining;
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanSelectProject), nameof(TrainingStageText), nameof(ElapsedText))]
+    [NotifyPropertyChangedFor(nameof(CanSelectProject), nameof(TrainingStageText), nameof(ElapsedText), nameof(CanEditMissRate))]
     [NotifyCanExecuteChangedFor(nameof(CancelTrainingCommand))]
     public partial bool IsTraining { get; private set; }
 
@@ -425,12 +490,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         ClearMessages();
         if (ReadSettings() is not { } settings)
         {
-            ErrorMessage = Localizer.Format(
-                TextKeys.TrainingErrorInvalidSettings,
-                TrainingRules.MinSeed,
-                TrainingRules.MaxSeed,
-                (TrainingRules.MinMissRatePermille / 10d).ToString("0.#", Localizer.Culture),
-                (TrainingRules.MaxMissRatePermille / 10d).ToString("0.#", Localizer.Culture));
+            ErrorMessage = InvalidSettingsText();
             return;
         }
 
@@ -639,9 +699,29 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
     private bool CanMakeChampion() =>
         !IsBusy && !IsTraining && SelectedProject is { IsArchived: false } && SelectedModel is { IsChampion: false };
 
-    /// <summary>The settings typed on the page, or null when they are outside the allowed ranges.</summary>
+    /// <summary>
+    /// What is wrong with the settings, in the words of the mode: with the automatic rule only
+    /// the seed can be, so the miss rate (which is not used) is not mentioned.
+    /// </summary>
+    private string InvalidSettingsText() => IsMissRateLimited
+        ? Localizer.Format(
+            TextKeys.TrainingErrorInvalidSettings,
+            TrainingRules.MinSeed,
+            TrainingRules.MaxSeed,
+            (TrainingRules.MinMissRatePermille / 10d).ToString("0.#", Localizer.Culture),
+            (TrainingRules.MaxMissRatePermille / 10d).ToString("0.#", Localizer.Culture))
+        : Localizer.Format(TextKeys.TrainingErrorInvalidSeed, TrainingRules.MinSeed, TrainingRules.MaxSeed);
+
+    /// <summary>The settings chosen on the page, or null when they are outside the allowed ranges.</summary>
     private TrainingSettings? ReadSettings()
     {
+        if (!IsMissRateLimited)
+        {
+            // The automatic rule: whatever the rate field holds is not used, so it is not judged.
+            var automatic = new TrainingSettings(Seed, null);
+            return TrainingRules.IsValid(automatic) ? automatic : null;
+        }
+
         if (!double.IsFinite(MaxMissRatePercent) || MaxMissRatePercent is < 0 or > 100)
         {
             return null;
@@ -659,11 +739,17 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
         return TrainingRules.IsValid(settings) ? settings : null;
     }
 
+    /// <summary>
+    /// The settings a project starts with: the default seed and the automatic rule. The rate
+    /// field is filled with what the project's accuracy target allows, ready for a user who
+    /// chooses to limit the missed defects instead.
+    /// </summary>
     private void ApplyDefaultSettings(QualityThresholds thresholds)
     {
-        var defaults = TrainingRules.Default(thresholds);
+        var defaults = TrainingRules.Default;
         Seed = defaults.Seed;
-        MaxMissRatePercent = defaults.MaxMissRatePermille / 10d;
+        IsMissRateLimited = !defaults.IsAutomatic;
+        MaxMissRatePercent = (defaults.MaxMissRatePermille ?? TrainingRules.DefaultMissRatePermille(thresholds)) / 10d;
     }
 
     private async Task ShowTrainingResultAsync(TrainingRunResult result, CancellationToken token)
@@ -689,12 +775,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
                 await ShowCommonFailureAsync(DatasetStatus.Archived, token);
                 break;
             case TrainingStatus.InvalidSettings:
-                ErrorMessage = Localizer.Format(
-                    TextKeys.TrainingErrorInvalidSettings,
-                    TrainingRules.MinSeed,
-                    TrainingRules.MaxSeed,
-                    (TrainingRules.MinMissRatePermille / 10d).ToString("0.#", Localizer.Culture),
-                    (TrainingRules.MaxMissRatePermille / 10d).ToString("0.#", Localizer.Culture));
+                ErrorMessage = InvalidSettingsText();
                 break;
             case TrainingStatus.TooManyImages:
                 ErrorMessage = Localizer.Format(TextKeys.TrainingErrorTooManyImages, TrainingRules.MaxImages);
@@ -990,23 +1071,32 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
                 TrainingTexts.Score(validation.ModelAuroc.Patchcore, culture),
                 TrainingTexts.Score(validation.ModelAuroc.Segformer, culture),
                 TrainingTexts.Score(validation.ModelAuroc.Unetpp, culture)));
-            ModelThresholdText = Localizer.Format(
-                TextKeys.TrainingValidationThreshold,
-                TrainingTexts.Score(validation.Threshold, culture),
-                (validation.MaxMissRatePermille / 10d).ToString("0.#", culture),
-                validation.Missed,
-                validation.FalseRejects);
+            ModelThresholdText = validation.MaxMissRatePermille is { } missRate
+                ? Localizer.Format(
+                    TextKeys.TrainingValidationThreshold,
+                    TrainingTexts.Score(validation.Threshold, culture),
+                    (missRate / 10d).ToString("0.#", culture),
+                    validation.Missed,
+                    validation.FalseRejects)
+                : Localizer.Format(
+                    TextKeys.TrainingValidationThresholdAutomatic,
+                    TrainingTexts.Score(validation.Threshold, culture),
+                    validation.Missed,
+                    validation.FalseRejects);
 
             if (TrainingRules.RejectsManyGoodParts(validation))
             {
-                // At the highest allowed rate there is no higher one to train with.
                 FalseRejectWarningText = Localizer.Format(
-                    validation.MaxMissRatePermille >= TrainingRules.MaxMissRatePermille
-                        ? TextKeys.TrainingFalseRejectWarningAtMaximum
-                        : TextKeys.TrainingFalseRejectWarning,
+                    TrainingTexts.FalseRejectWarning(validation.MaxMissRatePermille),
                     validation.FalseRejects,
                     validation.Ok,
                     TrainingTexts.Percent((double)validation.FalseRejects / validation.Ok, culture));
+            }
+
+            // The automatic rule first (reports from engine 0.10.0 on carry it), then the rates.
+            if (validation is { Tradeoff: not null, Balanced: { } balanced })
+            {
+                TradeoffRows.Add(new TrainingTradeoffRowViewModel(balanced, validation, Localizer));
             }
 
             foreach (var row in validation.Tradeoff ?? [])

@@ -380,6 +380,30 @@ public sealed class RetrainingServiceTests : IDisposable
         Assert.Empty(_training.Calls);
     }
 
+    [Fact]
+    public async Task A_champion_trained_with_the_automatic_rule_is_retrained_with_the_automatic_rule()
+    {
+        // No miss rate in the Champion's run: that is a setting (the automatic rule), not a missing one.
+        _feedback.MaxMissRatePermille = null;
+
+        var result = await Run();
+
+        Assert.Equal(RetrainingStatus.Done, result.Status);
+        Assert.Equal([(ProjectId, new TrainingSettings(5, null))], _training.Trained);
+        Assert.Empty(_feedback.Finished);
+    }
+
+    [Fact]
+    public async Task A_champion_trained_with_a_limit_of_zero_is_retrained_with_that_limit()
+    {
+        _feedback.MaxMissRatePermille = 0;
+
+        var result = await Run();
+
+        Assert.Equal(RetrainingStatus.Done, result.Status);
+        Assert.Equal([(ProjectId, new TrainingSettings(5, 0))], _training.Trained);
+    }
+
     // ----- the dataset evaluation
 
     [Fact]

@@ -1221,6 +1221,18 @@
   <data name="Training_MissRate_Help" xml:space="preserve">
     <value>Pragul de decizie se alege astfel încât cel mult această parte din defecte să fie ratată pe predicțiile de validare.</value>
   </data>
+  <data name="Training_Threshold" xml:space="preserve">
+    <value>Pragul de decizie</value>
+  </data>
+  <data name="Training_Threshold_Automatic" xml:space="preserve">
+    <value>Automat (echilibrat)</value>
+  </data>
+  <data name="Training_Threshold_Automatic_Help" xml:space="preserve">
+    <value>Pragul de decizie se alege acolo unde rata defectelor ratate și rata rebuturilor false, adunate, sunt cele mai mici pe predicțiile de validare.</value>
+  </data>
+  <data name="Training_Threshold_Limit" xml:space="preserve">
+    <value>Limitează defectele ratate (%)</value>
+  </data>
   <data name="Training_Start" xml:space="preserve">
     <value>Pornește antrenarea</value>
   </data>
@@ -1356,6 +1368,9 @@
   <data name="Training_Err_InvalidSettings" xml:space="preserve">
     <value>Seed-ul trebuie să fie un număr întreg de la {0} la {1}, iar defectele ratate acceptate un procent de la {2} la {3}, cu cel mult o zecimală.</value>
   </data>
+  <data name="Training_Err_InvalidSeed" xml:space="preserve">
+    <value>Seed-ul trebuie să fie un număr întreg de la {0} la {1}.</value>
+  </data>
   <data name="Training_Err_TooManyImages" xml:space="preserve">
     <value>O rulare de antrenare acceptă cel mult {0} imagini; proiectul are mai multe.</value>
   </data>
@@ -1443,17 +1458,23 @@
   <data name="Training_Validation_Threshold" xml:space="preserve">
     <value>Pragul de decizie: {0}, ales pentru cel mult {1}% defecte ratate. La acest prag: defecte ratate: {2}, rebuturi false: {3}.</value>
   </data>
+  <data name="Training_Validation_ThresholdAutomatic" xml:space="preserve">
+    <value>Pragul de decizie: {0}, ales automat (suma cea mai mică dintre rata defectelor ratate și rata rebuturilor false). La acest prag: defecte ratate: {1}, rebuturi false: {2}.</value>
+  </data>
+  <data name="Training_FalseRejectWarning_Automatic" xml:space="preserve">
+    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Regula automată a ales deja pragul cu cele mai puține greșeli în total, deci modelele nu pot deosebi aceste piese bune de defecte: datasetul are nevoie de poze mai multe sau mai clare, cu etichetele și măștile verificate. Ca să fie respinse mai puține piese bune cu prețul mai multor defecte ratate, antrenează din nou cu o limită pentru defectele ratate; tabelul de mai jos arată cât ar costa fiecare limită.</value>
+  </data>
   <data name="Training_FalseRejectWarning" xml:space="preserve">
     <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Antrenează din nou cu o rată de ratări permisă mai mare ca să fie respinse mai puține piese bune.</value>
   </data>
   <data name="Training_Tradeoff_Title" xml:space="preserve">
-    <value>Ce ar costa fiecare rată de ratări permisă (validare)</value>
+    <value>Ce ar costa fiecare regulă a pragului (validare)</value>
   </data>
   <data name="Training_Tradeoff_Name" xml:space="preserve">
-    <value>Costul fiecărei rate de ratări permise</value>
+    <value>Costul fiecărei reguli a pragului</value>
   </data>
   <data name="Training_Tradeoff_Header_Rate" xml:space="preserve">
-    <value>Rată de ratări permisă</value>
+    <value>Regula pragului</value>
   </data>
   <data name="Training_Tradeoff_Header_Missed" xml:space="preserve">
     <value>Defecte ratate</value>
@@ -1465,10 +1486,16 @@
     <value>Prag</value>
   </data>
   <data name="Training_Tradeoff_Rate" xml:space="preserve">
-    <value>{0}%</value>
+    <value>Cel mult {0}% ratate</value>
   </data>
   <data name="Training_Tradeoff_RateUsed" xml:space="preserve">
-    <value>{0}% (folosită)</value>
+    <value>Cel mult {0}% ratate (folosită)</value>
+  </data>
+  <data name="Training_Tradeoff_Automatic" xml:space="preserve">
+    <value>Automată</value>
+  </data>
+  <data name="Training_Tradeoff_AutomaticUsed" xml:space="preserve">
+    <value>Automată (folosită)</value>
   </data>
   <data name="Training_Tradeoff_Count" xml:space="preserve">
     <value>{0} din {1}</value>
@@ -1477,7 +1504,7 @@
     <value>{0} din {1} ({2}%)</value>
   </data>
   <data name="Training_Tradeoff_RowName" xml:space="preserve">
-    <value>Rată de ratări permisă {0}: defecte ratate {1}, piese bune respinse {2}, prag {3}</value>
+    <value>{0}: defecte ratate {1}, piese bune respinse {2}, prag {3}</value>
   </data>
   <data name="Training_FalseRejectWarning_AtMaximum" xml:space="preserve">
     <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Rata de ratări permisă este deja la maximum: datasetul are nevoie de poze cu defect mai clare sau mai multe.</value>
@@ -1520,6 +1547,9 @@
   </data>
   <data name="Training_Run_Settings" xml:space="preserve">
     <value>Seed: {0}; defecte ratate acceptate: {1}%; imagini de test: {2}</value>
+  </data>
+  <data name="Training_Run_SettingsAutomatic" xml:space="preserve">
+    <value>Seed: {0}; prag: automat; imagini de test: {1}</value>
   </data>
   <data name="Training_Run_Warnings" xml:space="preserve">
     <value>Pornită pe o evaluare cu avertismente (avertismente: {0})</value>

@@ -263,7 +263,10 @@ internal sealed class RetrainingService : IRetrainingService
         var run = new RunContext(retrainingId, projectId, championId, championVersion, renewSession, cancellationToken);
         _logger.RetrainingStarted(retrainingId, projectId, starter.User.UserId, trigger, feedbackCount, championVersion);
 
-        if (begin is not { Seed: { } seed, MaxMissRatePermille: { } missRate } || !TrainingRules.IsValid(new TrainingSettings(seed, missRate)))
+        // The settings of the run that produced the Champion. No miss rate means that run used
+        // the automatic threshold rule, and so does this one.
+        var settings = begin.Seed is { } seed ? new TrainingSettings(seed, begin.MaxMissRatePermille) : null;
+        if (settings is null || !TrainingRules.IsValid(settings))
         {
             _logger.RetrainingFailed(retrainingId, "starting", ContractViolation("The settings of the Champion's training are missing or out of range."));
             return await CloseAsync(run, RetrainingDbState.Failed, ReasonInternal, RetrainingStatus.Failed);
@@ -272,7 +275,7 @@ internal sealed class RetrainingService : IRetrainingService
         // 3–7. From here on every way out closes the re-training.
         try
         {
-            return await RunStartedAsync(run, new TrainingSettings(seed, missRate), progress);
+            return await RunStartedAsync(run, settings, progress);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

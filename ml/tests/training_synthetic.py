@@ -147,10 +147,13 @@ class TrainingDataset:
         seed: int = 1,
         folds: int = 2,
         max_epochs: int = 2,
-        max_miss_rate_permille: int = 0,
+        max_miss_rate_permille: int | None = 0,
         output_dir: str | None = None,
         defect_types: Sequence[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        """``max_miss_rate_permille``: None asks for the balanced threshold rule (what the
+        application sends by default); the tests' default stays the 0 permille limit, whose
+        threshold is the lowest out-of-fold defect probability."""
         return {
             "seed": seed,
             "max_miss_rate_permille": max_miss_rate_permille,

@@ -49,8 +49,10 @@ corectează întâi documentul.
 - **Pozele confirmate sunt „folosite” la pornirea unei re-antrenări**, reușită sau nu. O
   re-antrenare eșuată nu repornește singură la nesfârșit; pornește din nou după alte N poze
   sau la cererea unui Admin.
-- O re-antrenare folosește seed-ul și rata de defecte ratate ale antrenării Champion-ului (ca
-  cele două modele să fie comparabile); baza le întoarce la pornire.
+- O re-antrenare folosește seed-ul și regula pragului ale antrenării Champion-ului (ca cele
+  două modele să fie comparabile); baza le întoarce la pornire. Regula pragului este fie cea
+  automată (rulare fără rată de defecte ratate, de la migrarea 010; `docs/antrenare.md`), fie
+  limita de ratări cu rata acelei rulări.
 
 ## Fișiere pe disc
 
@@ -190,6 +192,10 @@ afara 0 – 10000. 4, 6. Aceeași valoare → 0 fără scriere. Nu schimbă `Upd
 **`usp_Retraining_Begin`** — Admin. `@ProjectId int, @Trigger tinyint`. Rezultat:
 `Status, RetrainingId, FeedbackCount, ChampionModelId, ChampionVersion, Seed,
 MaxMissRatePermille` (ultimele două: ale rulării care a produs Champion-ul).
+`MaxMissRatePermille` este `NULL` când acea rulare a folosit regula automată a pragului
+(migrarea 010 face coloana din `TrainingRuns` opțională; procedura nu a fost schimbată, fiindcă
+întoarce coloana așa cum este). `NULL` aici este un răspuns complet, nu unul lipsă: aplicația
+re-antrenează cu regula automată.
 
 - 2: `NULL`, `@Trigger` altceva decât 1 sau 2. 4, 6.
 - 5: proiectul nu are Champion; sau `@Trigger = 1` și re-antrenarea nu este datorată
@@ -322,7 +328,8 @@ Totul rulează pe fir de fundal. Tipurile de defecte active se citesc cu
 3. Dacă proiectul nu are o evaluare actuală a datasetului, rulează evaluarea
    (`IDatasetEvaluationService.EvaluateAsync`). Verdict roșu → `_Finish(failed,
    'evaluation_red')`, stare `EvaluationRed`.
-4. `ITrainingService.TrainAsync` cu seed-ul și rata întoarse de `_Begin`. Orice alt rezultat
+4. `ITrainingService.TrainAsync` cu seed-ul și rata întoarse de `_Begin` (fără rată = regula
+   automată a pragului). Orice alt rezultat
    decât `Done` cu starea `Challenger` → `_Finish` (`cancelled` la anulare, altfel `failed` cu
    codul `training_<stare>`), iar starea antrenării este întoarsă apelantului.
 5. Citește datasetul (`DatasetSnapshotReader`), păstrează pozele de test, citește Champion-ul

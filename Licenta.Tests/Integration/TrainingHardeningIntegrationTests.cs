@@ -610,6 +610,84 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
     }
 
     /// <summary>
+    /// Migration 010: the application may send the registration of a result again while its first
+    /// call is still being applied (the answer was lost, not the call). Six calls with the same
+    /// result and two with another one race for each run. Whichever call is applied first makes
+    /// the model; every call with that same result is answered with that one model (0, the same
+    /// id, version and state), every other call with 5; the run has one model; the keys of
+    /// pruned folders are returned once, by the call that pruned them; and nobody deadlocks.
+    /// </summary>
+    [SqlFact]
+    public async Task Concurrent_completions_with_the_same_result_are_answered_with_one_model()
+    {
+        const int rounds = 12;
+        var token = await Kit.Dataset.AdminTokenAsync();
+        var projectId = (await Kit.OpenProjectAsync(token)).ProjectId;
+        var failures = new ConcurrentBag<string>();
+        int sameWon = 0, otherWon = 0;
+
+        for (var round = 0; round < rounds; round++)
+        {
+            var run = await Kit.StartAsync(token, projectId);
+            var runId = run.TrainingRunId!.Value;
+            var same = TrainingTestKit.Completed(runId, run.Counts!);
+            var other = TrainingTestKit.Completed(runId, run.Counts!);
+            var answers = new ConcurrentBag<(bool Same, CompleteTrainingRecord Record)>();
+            var racers = new List<(string, Func<Task>)>();
+            for (var i = 0; i < 6; i++)
+            {
+                var duration = 1_000 + i;
+                racers.Add(($"same {i}", async () => answers.Add((true, await Repo.CompleteTrainingRunAsync(token, same with { DurationMs = duration }, None)))));
+            }
+
+            for (var i = 0; i < 2; i++)
+            {
+                racers.Add(($"other {i}", async () => answers.Add((false, await Repo.CompleteTrainingRunAsync(token, other, None)))));
+            }
+
+            await RaceAsync(failures, round, racers.ToArray());
+
+            var done = answers.Where(a => a.Record.Status == DatasetDbStatus.Done).ToList();
+            var winnerIsSame = done.Count > 0 && done[0].Same;
+            var expectedDone = winnerIsSame ? 6 : 2;
+            if (answers.Any(a => a.Record.Status is not (DatasetDbStatus.Done or DatasetDbStatus.Conflict))
+                || done.Count != expectedDone
+                || done.Any(a => a.Same != winnerIsSame)
+                || done.Select(a => (a.Record.ModelId, a.Record.Version, a.Record.State)).Distinct().Count() != 1)
+            {
+                failures.Add($"round {round}: {string.Join(", ", answers.Select(a => $"{(a.Same ? "same" : "other")}={a.Record.Status}/{a.Record.ModelId}"))}");
+            }
+
+            // From the fifth archived model on each new model prunes one: told by one call only.
+            var removed = done.Sum(a => a.Record.RemovedModelKeys.Count);
+            var archived = await Kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Models WHERE ProjectId = @Id AND State = 'archived';", DatasetTestKit.Int("@Id", projectId));
+            var expectedRemoved = round >= 5 ? 1 : 0;
+            if (removed != expectedRemoved || archived > 3)
+            {
+                failures.Add($"round {round}: {removed} removed keys returned (expected {expectedRemoved}), {archived} archived models");
+            }
+
+            var models = await Kit.Dataset.ScalarAsAdminAsync<int>("SELECT COUNT(*) FROM dbo.Models WHERE TrainingRunId = @Id;", DatasetTestKit.BigInt("@Id", runId));
+            var state = await Kit.RunStateAsync(runId);
+            var duration1 = (int)(await Kit.RunAsAdminAsync(runId))["DurationMs"]!;
+            if (models != 1 || state != "succeeded" || (winnerIsSame ? duration1 is < 1_000 or > 1_005 : duration1 != other.DurationMs))
+            {
+                failures.Add($"round {round}: {models} models of the run, state {state}, duration {duration1}");
+            }
+
+            sameWon += winnerIsSame ? 1 : 0;
+            otherWon += winnerIsSame ? 0 : 1;
+        }
+
+        // The Champion, the Challenger and three archived models: twelve runs made twelve models, no more.
+        Assert.Equal(5, await Kit.CountModelsAsync(projectId));
+        Assert.Equal(rounds, await Kit.Dataset.ScalarAsAdminAsync<int>("SELECT MAX(Version) FROM dbo.Models WHERE ProjectId = @Id;", DatasetTestKit.Int("@Id", projectId)));
+        output.WriteLine($"the repeated result was applied first in {sameWon} rounds, the other one in {otherWon}");
+        Report(failures);
+        Assert.Empty(failures);
+    }
+
+    /// <summary>
     /// Heartbeats hammer a run while starts, the run's completion or finish and list calls work
     /// on the same project. The heartbeat takes no project lock: it must never be part of a
     /// deadlock (no call may fail, and the lists are read to their last row), and what it
@@ -1300,6 +1378,16 @@ public sealed class TrainingHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.Equal(DatasetDbStatus.Done, (await repo.GetModelAsync(admin, champion.ModelId!.Value, None)).Status);
         Assert.Equal(DatasetDbStatus.Done, (await repo.SetChampionAsync(admin, challenger.ModelId!.Value, None)).Status);
         Assert.Equal(DatasetDbStatus.Done, (await repo.SetChampionAsync(admin, challenger.ModelId!.Value, None)).Status);
+
+        // Migration 010: a start with the automatic rule (no miss rate), and a completion sent
+        // again: recognised (the branch that reads the model), and refused with other values.
+        var automatic = await repo.StartTrainingRunAsync(admin, TrainingTestKit.Run(projectId, stamp) with { MaxMissRatePermille = null }, TrainingTestKit.NewLease(), None);
+        Assert.Equal(DatasetDbStatus.Done, automatic.Status);
+        var sent = TrainingTestKit.Completed(automatic.TrainingRunId!.Value, automatic.Counts!);
+        Assert.Equal(DatasetDbStatus.Done, (await repo.CompleteTrainingRunAsync(admin, sent, None)).Status);
+        Assert.Equal(DatasetDbStatus.Done, (await repo.CompleteTrainingRunAsync(admin, sent, None)).Status);
+        Assert.Equal(DatasetDbStatus.Conflict, (await repo.CompleteTrainingRunAsync(admin, sent with { AurocPermyriad = 1 }, None)).Status);
+        Assert.Equal(DatasetDbStatus.Unauthorized, (await repo.CompleteTrainingRunAsync(op, sent, None)).Status);
 
         // The lease token is a secret too: a start that stores its hash, a start refused because
         // of it, and heartbeats that renew, are refused and are malformed.

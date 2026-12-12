@@ -31,6 +31,10 @@ MIN_FOLDS: Final = 2
 MAX_FOLDS: Final = 10
 MAX_EPOCHS: Final = 500
 
+THRESHOLD_RULE_BALANCED: Final = "balanced"
+"""The automatic rule: ``max_miss_rate_permille`` is null."""
+THRESHOLD_RULE_MAX_MISS_RATE: Final = "max_miss_rate"
+
 _OUTPUT_DIR: Final = re.compile(r"projects/([0-9a-f]{32})/models/[0-9a-f]{32}", re.ASCII)
 
 Label = Literal["ok", "defect"]
@@ -72,7 +76,8 @@ class TrainingImageParams(RequestModel):
 
 class TrainingParams(RequestModel):
     seed: Annotated[int, Field(strict=True, ge=0, le=MAX_SEED)]
-    max_miss_rate_permille: Annotated[int, Field(strict=True, ge=0, le=MAX_MISS_RATE_PERMILLE)]
+    # No default: the key is required, and null (the balanced rule) has to be said explicitly.
+    max_miss_rate_permille: Annotated[int, Field(strict=True, ge=0, le=MAX_MISS_RATE_PERMILLE)] | None
     folds: Annotated[int, Field(strict=True, ge=MIN_FOLDS, le=MAX_FOLDS)]
     max_epochs: Annotated[int, Field(strict=True, ge=1, le=MAX_EPOCHS)]
     output_dir: Annotated[str, Field(strict=True, max_length=128)]
@@ -166,12 +171,18 @@ class TrainingRequest:
     """Validated parameters; defect types sorted by class index, images sorted by id."""
 
     seed: int
-    max_miss_rate_permille: int
+    max_miss_rate_permille: int | None
+    """None: the threshold is chosen by the balanced rule."""
     folds: int
     max_epochs: int
     output_dir: str
     defect_types: tuple[TrainingDefectType, ...]
     images: tuple[TrainingImage, ...]
+
+    @property
+    def threshold_rule(self) -> str:
+        """The rule's name in the result (``validation.threshold_rule``)."""
+        return THRESHOLD_RULE_BALANCED if self.max_miss_rate_permille is None else THRESHOLD_RULE_MAX_MISS_RATE
 
     @property
     def active_classes(self) -> tuple[int, ...]:

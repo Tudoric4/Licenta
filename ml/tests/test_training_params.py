@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import subprocess
 import sys
 from collections.abc import Callable
@@ -25,7 +26,7 @@ def valid() -> dict[str, Any]:
     """The documented example plus a test image of another group."""
     return {
         "seed": 1,
-        "max_miss_rate_permille": 10,
+        "max_miss_rate_permille": None,
         "folds": 5,
         "max_epochs": 60,
         "output_dir": OUTPUT,
@@ -53,7 +54,8 @@ def valid() -> dict[str, Any]:
 
 def test_documented_example_is_valid_and_converts() -> None:
     request = TrainingParams.model_validate(valid()).to_request()
-    assert (request.seed, request.max_miss_rate_permille, request.folds, request.max_epochs) == (1, 10, 5, 60)
+    assert (request.seed, request.max_miss_rate_permille, request.folds, request.max_epochs) == (1, None, 5, 60)
+    assert request.threshold_rule == "balanced"
     assert request.output_dir == OUTPUT
     assert [d.class_index for d in request.defect_types] == [1, 2]
     assert request.active_classes == (1,)
@@ -69,6 +71,21 @@ def test_mask_path_may_be_missing_and_boundaries_are_accepted() -> None:
     assert TrainingParams.model_validate(params).images[1].mask_path is None
     params.update(seed=0, max_miss_rate_permille=0, folds=2, max_epochs=1)
     assert TrainingParams.model_validate(params).seed == 0
+
+
+@pytest.mark.parametrize("rate", [0, 1, 10, 199, 200])
+def test_a_miss_rate_selects_the_miss_rate_rule(rate: int) -> None:
+    params = valid()
+    params["max_miss_rate_permille"] = rate
+    request = TrainingParams.model_validate(params).to_request()
+    assert request.max_miss_rate_permille == rate and type(request.max_miss_rate_permille) is int
+    assert request.threshold_rule == "max_miss_rate"  # 0 is a rate, not "no rate"
+
+
+def test_a_null_miss_rate_selects_the_balanced_rule_from_json_too() -> None:
+    params = TrainingParams.model_validate_json(json.dumps(valid()))
+    assert params.max_miss_rate_permille is None
+    assert params.to_request().threshold_rule == "balanced"
 
 
 Mutation = Callable[[dict[str, Any]], None]
@@ -126,7 +143,18 @@ INVALID: dict[str, Mutation] = {
     "seed_missing": _delete(("seed",)),
     "miss_rate_negative": _set(("max_miss_rate_permille",), -1),
     "miss_rate_too_big": _set(("max_miss_rate_permille",), 201),
+    "miss_rate_way_too_big": _set(("max_miss_rate_permille",), 1000),
+    # null selects the balanced rule, but the key itself is required and nothing else means null.
     "miss_rate_missing": _delete(("max_miss_rate_permille",)),
+    "miss_rate_float": _set(("max_miss_rate_permille",), 10.0),
+    "miss_rate_string": _set(("max_miss_rate_permille",), "10"),
+    "miss_rate_empty_string": _set(("max_miss_rate_permille",), ""),
+    "miss_rate_null_string": _set(("max_miss_rate_permille",), "null"),
+    "miss_rate_rule_name": _set(("max_miss_rate_permille",), "balanced"),
+    "miss_rate_false": _set(("max_miss_rate_permille",), False),
+    "miss_rate_true": _set(("max_miss_rate_permille",), True),
+    "miss_rate_list": _set(("max_miss_rate_permille",), [10]),
+    "threshold_rule_extra": _set(("threshold_rule",), "balanced"),
     "folds_one": _set(("folds",), 1),
     "folds_eleven": _set(("folds",), 11),
     "folds_float": _set(("folds",), 5.0),

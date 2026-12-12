@@ -75,7 +75,8 @@ def test_job_codes_are_not_http_errors() -> None:
 
 def test_job_succeeds_through_the_http_api(make_client: ClientFactory, settings: Settings, dataset: TrainingDataset) -> None:
     client = make_client(job_kinds={"training": _kind(settings.data_root)})
-    params = dataset.params(max_epochs=1)
+    # What the application sends by default: a null rate, the automatic threshold rule.
+    params = dataset.params(max_epochs=1, max_miss_rate_permille=None)
     response = client.post("/jobs", json={"kind": "training", "params": params})
     assert response.status_code == 202, response.text
     progress: list[float] = []
@@ -97,6 +98,10 @@ def test_job_succeeds_through_the_http_api(make_client: ClientFactory, settings:
     assert [STAGE_NAMES.index(s) for s in stages] == sorted(STAGE_NAMES.index(s) for s in stages)
     result = final["result"]
     assert set(result) == {"engine_version", "duration_seconds", "device", "seed", "dataset", "models", "validation", "test"}
+    validation = result["validation"]
+    assert validation["threshold_rule"] == "balanced" and validation["max_miss_rate_permille"] is None
+    assert validation["balanced"] == {key: validation[key] for key in ("threshold", "missed", "false_rejects")}
+    assert [row["max_miss_rate_permille"] for row in validation["tradeoff"]] == [0, 5, 10, 20, 30, 50, 100]
     output = settings.data_root.joinpath(*params["output_dir"].split("/"))
     assert sorted(p.name for p in output.iterdir()) == ["meta.json", "patchcore.safetensors", "segformer.safetensors", "unetpp.safetensors"]
 
@@ -140,8 +145,10 @@ def test_cancel_through_http_removes_the_output(make_client: ClientFactory, sett
         lambda p: p["images"][-1].__setitem__("group", p["images"][0]["group"]),
         lambda p: p.__setitem__("folds", 1),
         lambda p: p["images"][0].__setitem__(SECRET, 1),
+        lambda p: p.__setitem__("max_miss_rate_permille", 201),
+        lambda p: p.__delitem__("max_miss_rate_permille"),
     ],
-    ids=["path", "output_dir", "group_in_both_splits", "folds", "extra_field"],
+    ids=["path", "output_dir", "group_in_both_splits", "folds", "extra_field", "miss_rate", "miss_rate_missing"],
 )
 def test_invalid_params_are_422_before_the_job_exists(
     make_client: ClientFactory, settings: Settings, dataset: TrainingDataset, mutate: Any

@@ -14,6 +14,9 @@ internal static class TrainingTestReports
     public static readonly string HexC = new('c', 64);
     public static readonly string HexD = new('d', 64);
 
+    /// <summary>The miss rates every trade-off table has (docs/api.md).</summary>
+    private static readonly int[] StandardRates = [0, 5, 10, 20, 30, 50, 100];
+
     /// <summary>The result example of docs/api.md ("Tipul training"), with real hashes in place of the placeholders.</summary>
     public static string ExampleJson =>
         """
@@ -86,6 +89,44 @@ internal static class TrainingTestReports
         return root;
     }
 
+    /// <summary>
+    /// The example as engine 0.10.0 sends it for a run with a miss rate: the 0.9.0 form plus
+    /// <c>threshold_rule</c> ("max_miss_rate") and <c>balanced</c>, what the automatic rule
+    /// would have chosen on the same predictions (0.41, 1 missed, 3 rejected).
+    /// </summary>
+    public static JsonObject ExampleNodeWithRule()
+    {
+        var root = ExampleNodeWithTradeoff();
+        root["engine_version"] = "0.10.0";
+        root["validation"]!["threshold_rule"] = "max_miss_rate";
+        root["validation"]!["balanced"] = Balanced(0.41, 1, 3);
+        return root;
+    }
+
+    /// <summary>
+    /// The example as engine 0.10.0 sends it for a run with the automatic rule: no miss rate
+    /// (null), the validation numbers are those of <c>balanced</c> (0.41, 1 missed, 3 rejected),
+    /// and the trade-off has the standard rates only.
+    /// </summary>
+    public static JsonObject ExampleNodeBalanced()
+    {
+        var root = ExampleNodeWithRule();
+        var validation = root["validation"]!;
+        validation["threshold_rule"] = "balanced";
+        validation["max_miss_rate_permille"] = null;
+        validation["threshold"] = 0.41;
+        validation["missed"] = 1;
+        validation["false_rejects"] = 3;
+        return root;
+    }
+
+    public static JsonObject Balanced(double threshold, int missed, int falseRejects) => new()
+    {
+        ["threshold"] = threshold,
+        ["missed"] = missed,
+        ["false_rejects"] = falseRejects,
+    };
+
     public static JsonObject TradeoffRow(int rate, double threshold, int missed, int falseRejects) => new()
     {
         ["max_miss_rate_permille"] = rate,
@@ -107,6 +148,10 @@ internal static class TrainingTestReports
     /// A report that passes every check for a dataset with these counts. Every test defect is
     /// detected except <paramref name="falseNegatives"/>; <paramref name="falsePositives"/> OK
     /// images are rejected. The model files are those of <see cref="FileContent"/>.
+    /// <paramref name="missRatePermille"/> null is a run with the automatic rule.
+    /// <paramref name="engineVersion"/>: by default 0.6.0 (the old form) for a run with a miss
+    /// rate and 0.10.0 for the automatic rule, which only that form can say; from 0.10.0 the
+    /// report carries the rule, the balanced values and the trade-off, as the contract asks.
     /// </summary>
     public static TrainingReport Report(
         int trainOk,
@@ -116,17 +161,31 @@ internal static class TrainingTestReports
         int testDefect,
         int[] activeTypes,
         int seed = 1,
-        int missRatePermille = 10,
+        int? missRatePermille = 10,
         int falseNegatives = 0,
         int falsePositives = 0,
-        int epochs = 31)
+        int epochs = 31,
+        string? engineVersion = null)
     {
+        engineVersion ??= missRatePermille is null ? "0.10.0" : "0.6.0";
         var truePositives = testDefect - falseNegatives;
         var trueNegatives = testOk - falsePositives;
         var metrics = TrainingMetrics.FromConfusion(truePositives, falseNegatives, falsePositives, trueNegatives);
         var aurocs = new ModelAurocs(0.97, 0.98, 0.99);
+        var validation = new TrainingValidation(TrainingRules.Folds, trainOk + trainDefect, trainOk, trainDefect, 0.99, aurocs, 0.42, missRatePermille, 0, 0);
+        if (TrainingReportJson.CarriesThresholdRule(engineVersion))
+        {
+            // Every rule gives the same threshold here: nothing missed, nothing rejected.
+            int[] rates = [.. StandardRates.Append(missRatePermille ?? 0).Distinct().Order()];
+            validation = validation with
+            {
+                Balanced = new BalancedThreshold(0.42, 0, 0),
+                Tradeoff = [.. rates.Select(rate => new ValidationTradeoffRow(rate, 0.42, 0, 0))],
+            };
+        }
+
         return new TrainingReport(
-            "0.6.0",
+            engineVersion,
             12.5,
             "cuda",
             seed,
@@ -139,7 +198,7 @@ internal static class TrainingTestReports
                 FileInfo(ProjectPaths.UnetppFile),
                 epochs,
                 FileInfo(ProjectPaths.MetaFile)),
-            new TrainingValidation(TrainingRules.Folds, trainOk + trainDefect, trainOk, trainDefect, 0.99, aurocs, 0.42, missRatePermille, 0, 0),
+            validation,
             new TrainingTestResult(
                 testOk + testDefect,
                 testOk,

@@ -45,7 +45,8 @@ internal sealed class FakeFeedbackRepository : IFeedbackRepository
 
     public int Seed { get; set; } = 5;
 
-    public int MaxMissRatePermille { get; set; } = 20;
+    /// <summary>The miss rate of the Champion's training; null when it used the automatic threshold rule.</summary>
+    public int? MaxMissRatePermille { get; set; } = 20;
 
     public int PendingFeedback { get; set; } = 12;
 

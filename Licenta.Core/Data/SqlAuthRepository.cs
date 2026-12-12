@@ -303,7 +303,7 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
         {
             // SqlClient may report a cancelled command as a SqlException; surface it as cancellation.
             cancellationToken.ThrowIfCancellationRequested();
-            throw new DataAccessException(FailureMessage(procedure, ex), ex);
+            throw new DataAccessException(FailureMessage(procedure, ex), ex, IsTransientFailure(ex));
         }
     }
 
@@ -315,6 +315,32 @@ internal sealed partial class SqlAuthRepository : IAuthRepository
             or InvalidDataException      // value outside the contract
             or IOException
             or TimeoutException;
+
+    /// <summary>
+    /// Whether a data failure is one of reaching the database, so that the same call may succeed
+    /// a little later (<see cref="DataAccessException.IsTransient"/>). A result that does not
+    /// match the contract and an error raised by the procedure itself are not: they would
+    /// repeat. A doubtful case counts as transient: a repetition that fails again costs a wait,
+    /// a failure taken for permanent costs the result.
+    /// </summary>
+    internal static bool IsTransientFailure(Exception ex) => ex switch
+    {
+        InvalidCastException or IndexOutOfRangeException or InvalidDataException => false,
+        SqlException sql => IsTransientSqlError(sql.Number, sql.Class),
+
+        // The pool is exhausted, the connection broke under the call, the network or a timer gave up.
+        _ => true,
+    };
+
+    /// <summary>
+    /// Severity 17 and above is the server or the connection (out of resources, an internal
+    /// error, a connection that was lost or never made), never the statement. Below that, the
+    /// few numbers that mean "not now": the command timed out (-2), a deadlock victim (1205), a
+    /// lock that was not granted in time (1222), a database that cannot be opened or is still
+    /// recovering (4060, 921), a server that is shutting down or being upgraded (6005, 18401).
+    /// </summary>
+    internal static bool IsTransientSqlError(int number, byte severity) =>
+        severity >= 17 || number is -2 or DeadlockVictimError or 1222 or 4060 or 921 or 6005 or 18401;
 
     // Safe to log: procedure name and SQL error number only. Never the connection string or parameter values.
     private static string FailureMessage(string procedure, Exception ex) => ex switch

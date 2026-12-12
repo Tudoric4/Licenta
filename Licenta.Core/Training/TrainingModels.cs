@@ -10,8 +10,26 @@ namespace Licenta.Core.Training;
 
 /// <summary>The settings of one training run.</summary>
 /// <param name="Seed">Fixes the folds and the order of the data (0 to 2147483647).</param>
-/// <param name="MaxMissRatePermille">The share of defects the decision threshold may miss on the validation predictions, in thousandths (0 to 200).</param>
-public sealed record TrainingSettings(int Seed, int MaxMissRatePermille);
+/// <param name="MaxMissRatePermille">
+/// Null: the automatic rule, the threshold where missed defects and false rejects together are
+/// fewest on the validation predictions. Otherwise the share of defects the decision threshold
+/// may miss there, in thousandths (0 to 200).
+/// </param>
+public sealed record TrainingSettings(int Seed, int? MaxMissRatePermille)
+{
+    /// <summary>True when the threshold is chosen by the automatic (balanced) rule.</summary>
+    public bool IsAutomatic => MaxMissRatePermille is null;
+}
+
+/// <summary>How the decision threshold of a model was chosen on the validation predictions.</summary>
+public enum ThresholdRule
+{
+    /// <summary>The highest threshold that misses no more defects than the run's allowed rate.</summary>
+    MaxMissRate,
+
+    /// <summary>The automatic rule: missed-defect rate plus false-reject rate is smallest.</summary>
+    Balanced,
+}
 
 /// <summary>Limits and defaults of a training run; the same as the job (docs/api.md) and the database.</summary>
 public static class TrainingRules
@@ -60,8 +78,30 @@ public static class TrainingRules
     public static readonly TimeSpan LeaseRenewInterval = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// The miss rate a project starts with: the errors its accuracy target allows
-    /// (1000 − target, in thousandths), within the allowed range. 10 (1%) for a 99% target.
+    /// The waits between two attempts to record a finished training whose registration failed
+    /// with a transient data-access error (<see cref="Data.DataAccessException.IsTransient"/>):
+    /// ten more attempts over about three minutes of waiting, each wait cancellable. Long
+    /// enough for a database that restarts or a connection that drops; short enough that the
+    /// page does not look busy for ever when the database is gone.
+    /// </summary>
+    public static IReadOnlyList<TimeSpan> RecordRetryDelays { get; } =
+    [
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromSeconds(4),
+        TimeSpan.FromSeconds(8),
+        TimeSpan.FromSeconds(16),
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromSeconds(30),
+    ];
+
+    /// <summary>
+    /// The miss rate offered when the user chooses to limit missed defects: the errors the
+    /// project's accuracy target allows (1000 − target, in thousandths), within the allowed
+    /// range. 10 (1%) for a 99% target.
     /// </summary>
     public static int DefaultMissRatePermille(QualityThresholds thresholds)
     {
@@ -69,7 +109,8 @@ public static class TrainingRules
         return Math.Clamp(1000 - thresholds.TargetAccuracyPermille, MinMissRatePermille, MaxMissRatePermille);
     }
 
-    public static TrainingSettings Default(QualityThresholds thresholds) => new(DefaultSeed, DefaultMissRatePermille(thresholds));
+    /// <summary>The settings a project starts with: the default seed and the automatic threshold rule.</summary>
+    public static TrainingSettings Default { get; } = new(DefaultSeed, null);
 
     /// <summary>The share of good parts rejected in validation, in percent, from which the Training page warns.</summary>
     public const int FalseRejectWarningPercent = 10;
@@ -88,7 +129,7 @@ public static class TrainingRules
     {
         ArgumentNullException.ThrowIfNull(settings);
         return settings.Seed is >= MinSeed and <= MaxSeed
-            && settings.MaxMissRatePermille is >= MinMissRatePermille and <= MaxMissRatePermille;
+            && settings.MaxMissRatePermille is null or (>= MinMissRatePermille and <= MaxMissRatePermille);
     }
 }
 
@@ -296,6 +337,7 @@ public sealed record TrainingModelSummary(
 /// <summary>
 /// One training run; <see cref="ErrorCode"/> is a stable code, set only when it failed.
 /// <see cref="IsLive"/>: it is running in an application that is alive (this one or another).
+/// <see cref="MaxMissRatePermille"/> is null for a run that used the automatic threshold rule.
 /// </summary>
 public sealed record TrainingRunSummary(
     long TrainingRunId,
@@ -306,7 +348,7 @@ public sealed record TrainingRunSummary(
     EvaluationVerdict EvaluationVerdict,
     int EvaluationWarningCount,
     int Seed,
-    int MaxMissRatePermille,
+    int? MaxMissRatePermille,
     int TrainOk,
     int TrainDefect,
     int TestOk,
@@ -345,7 +387,11 @@ public interface ITrainingService
     /// without a session. When the database refuses to record the result because the session
     /// ended meanwhile, <paramref name="renewSession"/> is awaited: true means the user signed in
     /// again and the call is repeated with the new session; false (or no callback) means the
-    /// refusal stands. The model files are kept until then.
+    /// refusal stands. The model files are kept until then. When the database cannot be reached
+    /// at that moment, the registration is repeated for a few minutes
+    /// (<see cref="TrainingRules.RecordRetryDelays"/>); the database recognises a repetition of
+    /// a call it had already applied. If it still fails, or the training is cancelled while it
+    /// waits, the <see cref="Data.DataAccessException"/> is thrown and the files are kept.
     /// </remarks>
     /// <exception cref="Ml.MlServerException">The ML server could not be used; the run is closed as failed.</exception>
     Task<TrainingRunResult> TrainAsync(int projectId, TrainingSettings settings, IProgress<TrainingProgress>? progress = null, Func<CancellationToken, Task<bool>>? renewSession = null, CancellationToken cancellationToken = default);

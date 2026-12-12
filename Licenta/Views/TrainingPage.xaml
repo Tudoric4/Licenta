@@ -91,12 +91,26 @@
                             IsEnabled="{Binding IsTraining, Converter={StaticResource InverseBoolean}}"
                             Text="{Binding Seed, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
             </StackPanel>
+            <!-- How the decision threshold is chosen: the automatic rule (default) or a limit on missed defects -->
             <StackPanel Margin="0,0,12,4">
-                <TextBlock Text="{loc:Loc Training_MissRate}" Margin="0,0,0,4" />
-                <ui:TextBox x:Name="MissRateInput" Width="100" MaxLength="5" HorizontalAlignment="Left"
-                            ToolTip="{loc:Loc Training_MissRate_Help}"
-                            IsEnabled="{Binding IsTraining, Converter={StaticResource InverseBoolean}}"
-                            Text="{Binding MaxMissRatePercent, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
+                <TextBlock Text="{loc:Loc Training_Threshold}" Margin="0,0,0,4" />
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="ThresholdAutomaticOption" GroupName="TrainingThresholdRule"
+                                 Content="{loc:Loc Training_Threshold_Automatic}" Margin="0,0,12,0"
+                                 ToolTip="{loc:Loc Training_Threshold_Automatic_Help}"
+                                 IsEnabled="{Binding IsTraining, Converter={StaticResource InverseBoolean}}"
+                                 IsChecked="{Binding IsAutomaticThreshold, Mode=TwoWay}" />
+                    <RadioButton x:Name="ThresholdLimitOption" GroupName="TrainingThresholdRule"
+                                 Content="{loc:Loc Training_Threshold_Limit}" Margin="0,0,8,0"
+                                 ToolTip="{loc:Loc Training_MissRate_Help}"
+                                 IsEnabled="{Binding IsTraining, Converter={StaticResource InverseBoolean}}"
+                                 IsChecked="{Binding IsMissRateLimited, Mode=TwoWay}" />
+                    <ui:TextBox x:Name="MissRateInput" Width="100" MaxLength="5" VerticalAlignment="Center"
+                                AutomationProperties.Name="{loc:Loc Training_MissRate}"
+                                ToolTip="{loc:Loc Training_MissRate_Help}"
+                                IsEnabled="{Binding CanEditMissRate, Mode=OneWay}"
+                                Text="{Binding MaxMissRatePercent, UpdateSourceTrigger=LostFocus, Converter={StaticResource NumberText}}" />
+                </StackPanel>
             </StackPanel>
             <ui:Button x:Name="StartTrainingButton" Content="{loc:Loc Training_Start}" Appearance="Primary"
                        Icon="{ui:SymbolIcon BrainCircuit24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
@@ -243,7 +257,8 @@
                         <views:MessageBar x:Name="FalseRejectWarningBar" Severity="Warning" Margin="0,6,0,0"
                                           Message="{Binding FalseRejectWarningText, Mode=OneWay}" />
 
-                        <!-- What each allowed miss rate would have cost in validation; the row of the model's own rate in bold -->
+                        <!-- What each threshold rule would have cost in validation: the automatic rule first, then the
+                             allowed miss rates; the row of the rule the model was trained with in bold -->
                         <StackPanel x:Name="TradeoffPanel" Margin="0,8,0,0" Grid.IsSharedSizeScope="True"
                                     Visibility="{Binding HasTradeoff, Converter={StaticResource BooleanToVisibility}}">
                             <TextBlock Text="{loc:Loc Training_Tradeoff_Title}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4" />

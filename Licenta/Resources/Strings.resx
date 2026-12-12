@@ -1221,6 +1221,18 @@
   <data name="Training_MissRate_Help" xml:space="preserve">
     <value>The decision threshold is chosen so that at most this share of the defects is missed on the validation predictions.</value>
   </data>
+  <data name="Training_Threshold" xml:space="preserve">
+    <value>Decision threshold</value>
+  </data>
+  <data name="Training_Threshold_Automatic" xml:space="preserve">
+    <value>Automatic (balanced)</value>
+  </data>
+  <data name="Training_Threshold_Automatic_Help" xml:space="preserve">
+    <value>The decision threshold is chosen where the missed-defect rate and the false-reject rate, added together, are smallest on the validation predictions.</value>
+  </data>
+  <data name="Training_Threshold_Limit" xml:space="preserve">
+    <value>Limit missed defects (%)</value>
+  </data>
   <data name="Training_Start" xml:space="preserve">
     <value>Start training</value>
   </data>
@@ -1356,6 +1368,9 @@
   <data name="Training_Err_InvalidSettings" xml:space="preserve">
     <value>The seed must be a whole number from {0} to {1}, and the missed defects allowed a percentage from {2} to {3}, with at most one decimal.</value>
   </data>
+  <data name="Training_Err_InvalidSeed" xml:space="preserve">
+    <value>The seed must be a whole number from {0} to {1}.</value>
+  </data>
   <data name="Training_Err_TooManyImages" xml:space="preserve">
     <value>One training run accepts at most {0} images; the project has more.</value>
   </data>
@@ -1443,17 +1458,23 @@
   <data name="Training_Validation_Threshold" xml:space="preserve">
     <value>Decision threshold: {0}, chosen for missed defects of at most {1}%. At this threshold: missed defects: {2}, false rejects: {3}.</value>
   </data>
+  <data name="Training_Validation_ThresholdAutomatic" xml:space="preserve">
+    <value>Decision threshold: {0}, chosen automatically (the smallest sum of the missed-defect rate and the false-reject rate). At this threshold: missed defects: {1}, false rejects: {2}.</value>
+  </data>
+  <data name="Training_FalseRejectWarning_Automatic" xml:space="preserve">
+    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). The automatic rule already chose the threshold with the fewest mistakes overall, so the models cannot tell these good parts from defects: the dataset needs more or clearer pictures, with labels and masks checked. To reject fewer good parts at the price of more missed defects, train again with a limit on missed defects; the table below shows what each limit would cost.</value>
+  </data>
   <data name="Training_FalseRejectWarning" xml:space="preserve">
     <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. Train again with a higher allowed miss rate to reject fewer good parts.</value>
   </data>
   <data name="Training_Tradeoff_Title" xml:space="preserve">
-    <value>What each allowed miss rate would cost (validation)</value>
+    <value>What each threshold rule would cost (validation)</value>
   </data>
   <data name="Training_Tradeoff_Name" xml:space="preserve">
-    <value>Cost of each allowed miss rate</value>
+    <value>Cost of each threshold rule</value>
   </data>
   <data name="Training_Tradeoff_Header_Rate" xml:space="preserve">
-    <value>Allowed miss rate</value>
+    <value>Threshold rule</value>
   </data>
   <data name="Training_Tradeoff_Header_Missed" xml:space="preserve">
     <value>Defects missed</value>
@@ -1465,10 +1486,16 @@
     <value>Threshold</value>
   </data>
   <data name="Training_Tradeoff_Rate" xml:space="preserve">
-    <value>{0}%</value>
+    <value>At most {0}% missed</value>
   </data>
   <data name="Training_Tradeoff_RateUsed" xml:space="preserve">
-    <value>{0}% (used)</value>
+    <value>At most {0}% missed (used)</value>
+  </data>
+  <data name="Training_Tradeoff_Automatic" xml:space="preserve">
+    <value>Automatic</value>
+  </data>
+  <data name="Training_Tradeoff_AutomaticUsed" xml:space="preserve">
+    <value>Automatic (used)</value>
   </data>
   <data name="Training_Tradeoff_Count" xml:space="preserve">
     <value>{0} of {1}</value>
@@ -1477,7 +1504,7 @@
     <value>{0} of {1} ({2}%)</value>
   </data>
   <data name="Training_Tradeoff_RowName" xml:space="preserve">
-    <value>Allowed miss rate {0}: defects missed {1}, good parts rejected {2}, threshold {3}</value>
+    <value>{0}: defects missed {1}, good parts rejected {2}, threshold {3}</value>
   </data>
   <data name="Training_FalseRejectWarning_AtMaximum" xml:space="preserve">
     <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. The allowed miss rate is already at its maximum: the dataset needs clearer or more defect pictures.</value>
@@ -1520,6 +1547,9 @@
   </data>
   <data name="Training_Run_Settings" xml:space="preserve">
     <value>Seed: {0}; missed defects allowed: {1}%; test images: {2}</value>
+  </data>
+  <data name="Training_Run_SettingsAutomatic" xml:space="preserve">
+    <value>Seed: {0}; threshold: automatic; test images: {1}</value>
   </data>
   <data name="Training_Run_Warnings" xml:space="preserve">
     <value>Started on an evaluation with warnings (warnings: {0})</value>

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Licenta.Core.Auth;
@@ -33,6 +34,8 @@ namespace Licenta.Core.Training;
 /// with a random lease token and no session (<see cref="RunLease"/>); a run whose lease is fresh
 /// keeps every other start of the project away. A session that ended meanwhile is waited for
 /// (<see cref="CloseCallAsync"/>): the model files stay on disk until the user has signed in again.
+/// A database that cannot be reached when the model is recorded is tried again for a few minutes
+/// (<see cref="CompleteAsync"/>); the files are never deleted while the outcome is unknown.
 /// </para>
 /// <para>
 /// <see cref="TrainAsync"/> resumes on the caller's context (no <c>ConfigureAwait(false)</c> on
@@ -503,7 +506,17 @@ internal sealed class TrainingService : ITrainingService
         {
             writer.WriteStartObject();
             writer.WriteNumber("seed", settings.Seed);
-            writer.WriteNumber("max_miss_rate_permille", settings.MaxMissRatePermille);
+
+            // The key is always sent; null asks for the automatic (balanced) threshold rule.
+            if (settings.MaxMissRatePermille is { } missRate)
+            {
+                writer.WriteNumber("max_miss_rate_permille", missRate);
+            }
+            else
+            {
+                writer.WriteNull("max_miss_rate_permille");
+            }
+
             writer.WriteNumber("folds", folds);
             writer.WriteNumber("max_epochs", maxEpochs);
             writer.WriteString("output_dir", ProjectPaths.ModelFolder(project.StorageKey, modelKey));
@@ -590,7 +603,8 @@ internal sealed class TrainingService : ITrainingService
 
     /// <summary>
     /// The report, when it follows the contract and describes exactly the job that was asked for:
-    /// the same seed, folds and miss rate, the same images and defect types. Also the text to
+    /// the same seed, folds and threshold rule (the same miss rate, or none for the automatic
+    /// rule), the same images and defect types. Also the text to
     /// store; null when either is not acceptable.
     /// </summary>
     internal static (TrainingReport Report, string Text)? ReadReport(JsonElement? result, DatasetSnapshot snapshot, TrainingSettings settings)
@@ -789,7 +803,11 @@ internal sealed class TrainingService : ITrainingService
         return true;
     }
 
-    /// <summary>6–7. Records the model; on a refusal the files belong to nothing and are deleted.</summary>
+    /// <summary>
+    /// 6–7. Records the model; on a refusal the files belong to nothing and are deleted. When the
+    /// database cannot be reached the call is sent again (see inside); when its outcome stays
+    /// unknown the <see cref="DataAccessException"/> is thrown and the files are kept.
+    /// </summary>
     private async Task<TrainingRunResult> CompleteAsync(RunContext run, TrainingReport report, string text)
     {
         var test = report.Test;
@@ -811,28 +829,59 @@ internal sealed class TrainingService : ITrainingService
 
         CompleteTrainingRecord? record = null;
         DatasetDbStatus? answer;
-        try
+
+        // The last attempt that failed without an answer: from then on the model may be recorded.
+        DataAccessException? unanswered = null;
+        var attempt = 1;
+        while (true)
         {
-            answer = await CloseCallAsync(run, nameof(ITrainingRepository.CompleteTrainingRunAsync), async token =>
+            try
             {
-                if (run.Lease.Lost)
+                answer = await CloseCallAsync(run, nameof(ITrainingRepository.CompleteTrainingRunAsync), async token =>
                 {
-                    // The run is another start's now: its result must not be recorded. What the
-                    // database would say itself, without asking it.
-                    return DatasetDbStatus.Conflict;
+                    if (run.Lease.Lost)
+                    {
+                        // The run is another start's now: its result must not be recorded. What the
+                        // database would say itself, without asking it.
+                        return DatasetDbStatus.Conflict;
+                    }
+
+                    // Not cancellable: once sent, its outcome must be known. The duration is read for
+                    // each attempt: the wait for a new session is part of how long the run lasted.
+                    record = await _training.CompleteTrainingRunAsync(token, completed with { DurationMs = ElapsedMs(run.Started) }, CancellationToken.None);
+                    return record.Status;
+                });
+                break;
+            }
+            catch (DataAccessException ex)
+            {
+                // It may have been recorded before the connection failed: the files may belong to
+                // a model, so nothing is deleted. The database recognises the same call sent again
+                // (migration 010), so a failure of reaching it is answered by sending it again,
+                // a bounded number of times; the lease keeps being renewed meanwhile.
+                unanswered = ex;
+                if (!ex.IsTransient || attempt > TrainingRules.RecordRetryDelays.Count || !await WaitToRecordAgainAsync(run, attempt, ex))
+                {
+                    _logger.TrainingCompleteUnknown(run.TrainingRunId, ex);
+                    throw;
                 }
 
-                // Not cancellable: once sent, its outcome must be known. The duration is read for
-                // each attempt: the wait for a new session is part of how long the run lasted.
-                record = await _training.CompleteTrainingRunAsync(token, completed with { DurationMs = ElapsedMs(run.Started) }, CancellationToken.None);
-                return record.Status;
-            });
+                attempt++;
+            }
         }
-        catch (DataAccessException ex)
+
+        if (unanswered is not null)
         {
-            // It may have been recorded before the connection failed: the files may belong to a model.
-            _logger.TrainingCompleteUnknown(run.TrainingRunId, ex);
-            throw;
+            if (answer is null or DatasetDbStatus.Unauthorized)
+            {
+                // No session to ask with, and an earlier attempt may have recorded the model: the
+                // outcome stays unknown and the files stay. (Every other answer is a definite one:
+                // a repeated call is answered Done when the earlier one was applied.)
+                _logger.TrainingCompleteUnknown(run.TrainingRunId, unanswered);
+                ExceptionDispatchInfo.Capture(unanswered).Throw();
+            }
+
+            _logger.TrainingCompleteRecovered(run.TrainingRunId, attempt);
         }
 
         if (answer == DatasetDbStatus.Done)
@@ -885,6 +934,26 @@ internal sealed class TrainingService : ITrainingService
             default:
                 _logger.DatasetRejectedValidatedInput(nameof(ITrainingRepository.CompleteTrainingRunAsync), answer.Value.ToString());
                 return await CloseAsync(run, TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected, TrainingStatus.ResultRejected);
+        }
+    }
+
+    /// <summary>
+    /// Waits before the registration of a finished run is sent again
+    /// (<see cref="TrainingRules.RecordRetryDelays"/>). False when the training was cancelled
+    /// meanwhile: the wait is given up and the outcome of the registration stays unknown.
+    /// </summary>
+    private async Task<bool> WaitToRecordAgainAsync(RunContext run, int attempt, DataAccessException failure)
+    {
+        var delay = TrainingRules.RecordRetryDelays[attempt - 1];
+        _logger.TrainingCompleteRetried(run.TrainingRunId, attempt, delay.TotalSeconds, failure);
+        try
+        {
+            await Task.Delay(delay, _time, run.Lease.JobToken);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 
@@ -1197,7 +1266,9 @@ internal sealed class TrainingService : ITrainingService
     /// <see cref="Lost"/> becomes true, the renewing stops and <see cref="JobToken"/> is cancelled.
     /// A renewal and a call that closes the run (<see cref="CloseAsync"/>) never overlap, so a
     /// renewal that arrives after the run was closed by this application is never taken for a
-    /// lost lease.
+    /// lost lease. After a closing call that failed without an answer the renewing goes on, so
+    /// that the run stays this application's while the call is sent again; a renewal refused
+    /// from then on only ends the renewing, because the run may have been closed by that call.
     /// </remarks>
     private sealed class RunLease : IAsyncDisposable
     {
@@ -1213,6 +1284,9 @@ internal sealed class TrainingService : ITrainingService
         private readonly Task _renewing;
         private volatile bool _lost;
         private volatile bool _closed;
+
+        /// <summary>A closing call failed without an answer: the run may or may not be closed.</summary>
+        private volatile bool _outcomeUnknown;
 
         /// <param name="leaseToken">Owned by the caller, which zeroes it after this object was disposed.</param>
         /// <param name="cancellationToken">The token of the training; <see cref="JobToken"/> follows it.</param>
@@ -1244,7 +1318,8 @@ internal sealed class TrainingService : ITrainingService
         /// Runs a call that closes the run while no renewal is in flight. An answer that leaves
         /// the run as it was (a refused session, refused input) leaves the renewing as it was too:
         /// another closing call follows, perhaps after a wait. Any other answer ends the renewing:
-        /// the run is closed, or is no longer this application's to close.
+        /// the run is closed, or is no longer this application's to close. A call that throws
+        /// leaves the renewing on as well (its outcome is unknown; the call may be sent again).
         /// </summary>
         public async Task<DatasetDbStatus> CloseAsync(Func<Task<DatasetDbStatus>> call)
         {
@@ -1261,9 +1336,11 @@ internal sealed class TrainingService : ITrainingService
             }
             catch
             {
-                // The outcome is unknown: the run may be closed already, and a renewal answered
-                // "no such running run" would then be taken for a lost lease. The training ends here anyway.
-                _closed = true;
+                // The outcome is unknown: the run may be closed already. The renewing goes on (the
+                // caller may send the call again, and until then the run has to stay this
+                // application's), but from here on a renewal answered "no such running run" says
+                // nothing about the lease: see RenewAsync.
+                _outcomeUnknown = true;
                 throw;
             }
             finally
@@ -1315,6 +1392,15 @@ internal sealed class TrainingService : ITrainingService
                         }
 
                         var status = await _training.HeartbeatTrainingRunAsync(_runId, _leaseToken, _stop.Token).ConfigureAwait(false);
+                        if (status == DatasetDbStatus.Conflict && _outcomeUnknown)
+                        {
+                            // Either the closing call that failed without an answer was applied
+                            // after all, or another start closed the run: this answer cannot tell
+                            // which, the closing call sent again can. Not a lost lease, and the
+                            // job token is left alone; there is nothing left to renew.
+                            return;
+                        }
+
                         if (status == DatasetDbStatus.Conflict)
                         {
                             _lost = true;

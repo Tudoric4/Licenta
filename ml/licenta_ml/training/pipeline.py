@@ -349,12 +349,26 @@ class _TrainingJob:
         self._begin("meta_model")
         names = feature_names(self.active)
         meta_oof = self._meta_out_of_fold(oof, fold_of, names)
+        # One hand-over for everything about the threshold: the rule in use, the balanced rule
+        # (always reported) and the trade-off rows all read these out-of-fold probabilities of
+        # the training images and nothing else. Both classes are present: _check_counts asked
+        # for 2 * folds OK training images and _check_annotations for annotated defect ones,
+        # and every training image has an out-of-fold probability.
         self._record(PURPOSE_THRESHOLD, "meta", None, oof.ids)
-        choice = metrics.choose_threshold(oof.labels, meta_oof, request.max_miss_rate_permille)
+        balanced = metrics.choose_balanced_threshold(oof.labels, meta_oof)
+        rate = request.max_miss_rate_permille
+        choice = balanced if rate is None else metrics.choose_threshold(oof.labels, meta_oof, rate)
+        _LOG.info(
+            "Threshold by the %s rule: %.6f (%d missed, %d false rejects out of fold)",
+            request.threshold_rule,
+            choice.threshold,
+            choice.missed,
+            choice.false_rejects,
+        )
         self._record(PURPOSE_META_FIT, "meta", None, oof.ids)
         self._record(PURPOSE_STANDARDIZATION, "meta", None, oof.ids)
         meta_model = MetaModel.fit(oof.features, oof.labels, names)
-        validation = self._validation_report(oof, meta_oof, choice)
+        validation = self._validation_report(oof, meta_oof, choice, balanced)
         fusion_networks = self._choose_fusion_networks()
 
         self._begin("patchcore_final")
@@ -738,8 +752,14 @@ class _TrainingJob:
     # ---- reports -------------------------------------------------------------------------
 
     def _validation_report(
-        self, oof: _Oof, meta_oof: npt.NDArray[np.float64], choice: metrics.ThresholdChoice
+        self,
+        oof: _Oof,
+        meta_oof: npt.NDArray[np.float64],
+        choice: metrics.ThresholdChoice,
+        balanced: metrics.ThresholdChoice,
     ) -> dict[str, Any]:
+        """``choice``: the threshold the model uses; ``balanced``: what the balanced rule gives
+        on the same probabilities (the same object when that rule is the one in use)."""
         segmentation_width = segmentation_feature_count(len(self.active))
         model_columns = {"patchcore": 0}
         for net_index, name in enumerate(SEGMENTATION_NETWORKS):
@@ -755,10 +775,16 @@ class _TrainingJob:
                 name: metrics.report_number(metrics.auroc(oof.labels, oof.features[:, column]))
                 for name, column in model_columns.items()
             },
-            "threshold": choice.threshold,
+            "threshold_rule": self.request.threshold_rule,
             "max_miss_rate_permille": self.request.max_miss_rate_permille,
+            "threshold": choice.threshold,
             "missed": choice.missed,
             "false_rejects": choice.false_rejects,
+            "balanced": {
+                "threshold": balanced.threshold,
+                "missed": balanced.missed,
+                "false_rejects": balanced.false_rejects,
+            },
             "tradeoff": metrics.threshold_tradeoff(oof.labels, meta_oof, self.request.max_miss_rate_permille),
         }
 

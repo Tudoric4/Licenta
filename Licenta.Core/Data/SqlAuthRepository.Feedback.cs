@@ -205,7 +205,9 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
                         ValidModelId(Required(reader, "ChampionModelId", static (r, i) => r.GetInt64(i))),
                         ValidVersion(Required(reader, "ChampionVersion", static (r, i) => r.GetInt32(i))),
                         ValidCount(Required(reader, "Seed", static (r, i) => r.GetInt32(i))),
-                        ValidMaxMissRate(Required(reader, "MaxMissRatePermille", static (r, i) => r.GetInt16(i))));
+
+                        // NULL: the Champion's run used the automatic threshold rule (migration 010).
+                        ValidMaxMissRate(Optional(reader, "MaxMissRatePermille", static (r, i) => r.GetInt16(i))));
                 }
 
                 await EndOfResultsAsync(reader, ct).ConfigureAwait(false);

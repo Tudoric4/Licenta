@@ -77,10 +77,14 @@ Precizări:
    și niciodată testul.
 4. **Meta-modelul** se antrenează pe trăsăturile out-of-fold ale tuturor imaginilor de
    antrenare.
-5. **Pragul de decizie** se alege pe probabilitățile out-of-fold ale meta-modelului: cel mai
-   mare prag la care rata de defecte ratate pe validare este cel mult
-   `max_miss_rate_permille`. (Cu n poze cu defect, cea mai mică rată nenulă care se poate
-   observa este 1/n; raportul spune câte poze au stat la baza alegerii.)
+5. **Pragul de decizie** se alege pe probabilitățile out-of-fold ale meta-modelului, după una
+   din două reguli. Implicit (`max_miss_rate_permille` = `null`), **regula automată**
+   („echilibrată”, `balanced`): pragul la care suma dintre rata de defecte ratate și rata de
+   piese bune respinse pe validare este cea mai mică. La cerere (`max_miss_rate_permille`
+   întreg), **limita de ratări** (`max_miss_rate`): cel mai mare prag la care rata de defecte
+   ratate pe validare este cel mult `max_miss_rate_permille`. (Cu n poze cu defect, cea mai
+   mică rată nenulă care se poate observa este 1/n; raportul spune câte poze au stat la baza
+   alegerii.)
 6. **Modelele finale** se antrenează pe toată partea de antrenare, cu aceeași rețetă ca
    modelele părților: rețelele de segmentare țin și ele deoparte o bucată de validare din
    pozele lor și se opresc pe ea.
@@ -107,15 +111,39 @@ cod.
   k; aceste probabilități aleg pragul și dau AUROC-ul de validare. Meta-modelul final este
   antrenat pe toate rândurile out-of-fold. Un prag ales pe probabilitățile meta-modelului
   final ar fi optimist (și-ar vedea propriile date).
-- **Regula pragului.** Cu n poze cu defect și `m = floor(max_miss_rate_permille × n / 1000)`,
-  pragul este a (m+1)-a cea mai mică probabilitate a unei poze cu defect: cel mai mare prag cu
-  cel mult m defecte ratate (o imagine este DEFECT la probabilitate ≥ prag). La 0‰ pragul este
-  cea mai mică probabilitate a unui defect din validare.
-- **Compromisul pragului** (`validation.tradeoff`). Câteva defecte pe care modelele nu le
-  văd pot trage pragul foarte jos: pe un proiect real, la 10‰ pragul a ieșit 0,038 și respingea
-  167 din 305 poze OK de validare. Regula rămâne aceeași, dar raportul arată, pe aceleași
-  probabilități out-of-fold, ce prag, câte ratări și câte rebuturi false ar da ratele 0, 5, 10,
-  20, 30, 50, 100 ‰ și rata jobului, ca utilizatorul să poată alege alta în cunoștință de cauză.
+- **Regula pragului** (două reguli, de la versiunea 0.10; `choose_balanced_threshold` și
+  `choose_threshold` din `training/metrics.py`). În amândouă, o imagine este DEFECT la
+  probabilitate ≥ prag, deci un defect este ratat când probabilitatea lui este strict sub prag,
+  iar candidații sunt probabilitățile pozelor cu defect din validare.
+  - **Automată (`balanced`, implicită: `max_miss_rate_permille` = `null`).** Se alege candidatul
+    cu cea mai mică sumă `ratate / defecte + respinse / OK`: cele două rate cântăresc la fel,
+    oricâte poze are fiecare clasă (o regulă care ar număra pozele greșite ar sacrifica clasa
+    mai mică). Niciun alt prag nu poate fi mai bun decât candidații: între doi candidați vecini
+    cel de sus ratează aceleași defecte și nu respinge mai multe piese bune, iar un prag peste
+    toate defectele le ratează pe toate (sumă ≥ 1, cât poate avea cel mult candidatul cel mai
+    mic). Comparația este exactă, pe întregi (`ratate × OK + respinse × defecte`), niciodată pe
+    numere cu virgulă: 0,1 + 0,2 și 0,3 + 0 nu sunt egale în virgulă mobilă. **La egalitate
+    câștigă candidatul cu cele mai puține defecte ratate** (direcția sigură), adică cel mai mic
+    dintre pragurile egale. Fără nicio poză OK în validare toate sumele ar fi 0 și regula ar da
+    cea mai mică probabilitate a unui defect; jobul nu poate ajunge acolo (cere cel puțin
+    `2 × folds` poze OK de antrenare), cazul este doar definit, ca funcția să nu împartă
+    niciodată la un număr de poze.
+  - **Limita de ratări (`max_miss_rate`, la cerere: `max_miss_rate_permille` întreg 0–200).**
+    Cu n poze cu defect și `m = floor(max_miss_rate_permille × n / 1000)`, pragul este a (m+1)-a
+    cea mai mică probabilitate a unei poze cu defect: cel mai mare prag cu cel mult m defecte
+    ratate. La 0‰ pragul este cea mai mică probabilitate a unui defect din validare.
+  - **De ce regula automată este cea implicită.** Câteva defecte pe care modelele nu le văd
+    trag pragul limitei de ratări foarte jos: pe un proiect real, la 10‰ pragul a ieșit 0,038
+    și respingea 167 din 305 poze OK de validare. Regula automată acceptă să rateze acele
+    câteva defecte în schimbul pieselor bune; limita rămâne o opțiune pentru cine vrea garanția
+    ei.
+- **Ce arată raportul despre prag.** `validation.threshold_rule` spune regula folosită, iar
+  `validation.balanced` (mereu prezent) ce prag, câte ratări și câte rebuturi false dă regula
+  automată; cu regula automată el este exact pragul folosit. `validation.tradeoff` arată, pe
+  aceleași probabilități out-of-fold, ce ar da limita de ratări la 0, 5, 10, 20, 30, 50, 100 ‰;
+  rata jobului este un rând în plus doar când regula folosită este limita. Toate vin doar din
+  predicțiile out-of-fold ale părții de antrenare, ca utilizatorul să poată alege altă regulă
+  în cunoștință de cauză fără ca setul de test să fie atins.
 - **Trăsăturile.** „Aria” este rădăcina pătrată a fracțiunii de pixeli prezise ca defect.
   Scorul propriu al unei rețele de segmentare (pentru `model_auroc`) este probabilitatea ei
   maximă de defect.
@@ -194,8 +222,9 @@ cod.
 - **Limite ale validării, cunoscute.** (1) Trăsăturile out-of-fold vin de la modele antrenate
   pe (k−1)/k din date, iar coeficienții, standardizarea și pragul obținute din ele se aplică
   apoi modelelor finale, antrenate pe toate datele (scorul PatchCore, de exemplu, scade ușor
-  când banca de memorie crește). Garanția „rata de ratări ≤ cea cerută” este deci a validării,
-  nu a modelului final: ce se întâmplă cu adevărat spune doar setul de test. (2) Meta-modelul
+  când banca de memorie crește). Garanția „rata de ratări ≤ cea cerută” a limitei de ratări,
+  ca și echilibrul găsit de regula automată, sunt deci ale validării, nu ale modelului final:
+  ce se întâmplă cu adevărat spune doar setul de test. (2) Meta-modelul
   care prezice partea k este refăcut fără rândurile ei, dar trăsăturile celorlalte rânduri vin
   de la modele de bază care au văzut pozele părții k; este o validare încrucișată pe un singur
   nivel, nu imbricată (cea imbricată ar costa de k ori mai mult). Ambele sunt practica
@@ -225,11 +254,15 @@ Fiecare fișier are cel mult 2 GiB. SHA-256 și mărimea fiecăruia sunt întoar
 recalculate de aplicație din fișierele de pe disc și păstrate în bază; la Pasul 7 serverul
 compară hash-ul înainte de a încărca ceva.
 
-## Baza de date (migrările 005 și 006)
+## Baza de date (migrările 005, 006 și 010)
 
 Migrarea `005_training.sql` aduce tabelele și procedurile; `006_training_lease.sql` adaugă
 **lease-ul** unei rulări (mai jos, „O singură antrenare pe proiect”) și recreează `_Start` și
-`_List`. Textul curent al acestor două proceduri este deci cel din 006.
+`_List`. `010_threshold_rule_complete_repeat.sql` face rata de defecte ratate a unei rulări
+opțională (**regula automată a pragului**) și face ca un `_Complete` trimis din nou cu același
+rezultat să fie recunoscut (mai jos, „Un `_Complete` trimis din nou”); recreează `_Start`,
+`_List` și `_Complete`, al căror text curent este deci cel din 010. Nu schimbă niciun rând
+existent și nu adaugă nicio procedură.
 
 Regulile comune sunt cele din `docs/dataset.md` și `docs/evaluare-dataset.md`: schema `app`,
 `@SessionToken binary(32)` ca prim parametru, sesiune de **Admin** verificată în bază, un
@@ -256,7 +289,7 @@ actualizare) înaintea oricărui alt rând. Singura procedură fără `@SessionT
 | `EvaluationVerdict` | varchar(6) | `yellow` sau `green` |
 | `EvaluationWarningCount` | int ≥ 0 | **Avertismentul înregistrat** la pornirea pe galben |
 | `Seed` | int ≥ 0 | |
-| `MaxMissRatePermille` | smallint 0–200 | Rata de defecte ratate cerută |
+| `MaxMissRatePermille` | smallint NULL, 0–200 | Regula pragului: `NULL` = regula automată (`balanced`); altfel limita de ratări, cu rata de defecte ratate cerută. Opțională de la 010; rulările dinainte au toate o rată |
 | `TrainOkCount`, `TrainDefectCount`, `TestOkCount`, `TestDefectCount` | int ≥ 0 | **Numărate de bază** la pornire, sub blocarea proiectului |
 | `StartedByUserId` | int (FK `Users`) | |
 | `StartedAt` | datetime2(3) | |
@@ -299,11 +332,11 @@ cheile lor pentru ca aplicația să le șteargă folderele.
 
 | Procedură | Parametri | Rezultat | 5 = Conflict înseamnă |
 |---|---|---|---|
-| `usp_TrainingRuns_Start` | `@ProjectId int, @DatasetStamp binary(32), @ModelKey uniqueidentifier, @Seed int, @MaxMissRatePermille smallint, @LeaseToken binary(32)` | `Status, TrainingRunId, EvaluationVerdict, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount`; apoi (doar la 0) cheile `ModelKey` ale rulărilor abandonate de această pornire | **Poarta este închisă**: proiectul nu are nicio evaluare; cea mai nouă evaluare are altă ștampilă decât cea curentă; verdictul ei este `red`; sau `@DatasetStamp` diferă de ștampila curentă. **7 = InUse**: proiectul are o rulare vie |
+| `usp_TrainingRuns_Start` | `@ProjectId int, @DatasetStamp binary(32), @ModelKey uniqueidentifier, @Seed int, @MaxMissRatePermille smallint` (`NULL` = regula automată)`, @LeaseToken binary(32)` | `Status, TrainingRunId, EvaluationVerdict, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount`; apoi (doar la 0) cheile `ModelKey` ale rulărilor abandonate de această pornire | **Poarta este închisă**: proiectul nu are nicio evaluare; cea mai nouă evaluare are altă ștampilă decât cea curentă; verdictul ei este `red`; sau `@DatasetStamp` diferă de ștampila curentă. **7 = InUse**: proiectul are o rulare vie |
 | `usp_TrainingRuns_Heartbeat` | **fără `@SessionToken`**: `@TrainingRunId bigint, @LeaseToken binary(32)` | `Status`: 0 lease reînnoit, 2 parametru `NULL`, 5 | Nu există o rulare `running` cu acest identificator și acest lease (identificator necunoscut, token greșit, rulare închisă sau abandonată, cont pornitor care nu mai este un Admin activ; nu se deosebesc) |
 | `usp_TrainingRuns_Finish` | `@TrainingRunId bigint, @State varchar(10), @ErrorCode nvarchar(41), @DurationMs int` | `Status` | Rularea nu mai este `running` |
-| `usp_TrainingRuns_Complete` | `@TrainingRunId bigint, @TruePositives int, @FalseNegatives int, @FalsePositives int, @TrueNegatives int, @AurocPermyriad smallint, @PatchcoreSha256 binary(32), @PatchcoreSize bigint, @SegformerSha256 binary(32), @SegformerSize bigint, @UnetppSha256 binary(32), @UnetppSize bigint, @MetaSha256 binary(32), @MetaSize bigint, @DurationMs int, @EngineVersion nvarchar(21), @Report nvarchar(max)` | `Status, ModelId, Version, State`; apoi (doar la 0) cheile `ModelKey` ale modelelor șterse | Rularea nu mai este `running` |
-| `usp_TrainingRuns_List` | `@ProjectId int` | `Status`; apoi cel mult 50 de rânduri, cele mai noi întâi: `TrainingRunId, State, StartedAt, FinishedAt, StartedBy` (numele contului), `EvaluationVerdict, EvaluationWarningCount, Seed, MaxMissRatePermille, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount, DurationMs, ErrorCode, ModelId, ModelVersion` (ultimele două `NULL` fără model; un model apare doar la o rulare `succeeded`), `IsLive bit` (rulare vie). Citirea se face în două instrucțiuni (rulările, apoi modelele lor), ca lista să nu poată fi victima unui deadlock cu `_Complete` | — |
+| `usp_TrainingRuns_Complete` | `@TrainingRunId bigint, @TruePositives int, @FalseNegatives int, @FalsePositives int, @TrueNegatives int, @AurocPermyriad smallint, @PatchcoreSha256 binary(32), @PatchcoreSize bigint, @SegformerSha256 binary(32), @SegformerSize bigint, @UnetppSha256 binary(32), @UnetppSize bigint, @MetaSha256 binary(32), @MetaSize bigint, @DurationMs int, @EngineVersion nvarchar(21), @Report nvarchar(max)` | `Status, ModelId, Version, State`; apoi (doar la 0) cheile `ModelKey` ale modelelor șterse | Rularea nu mai este `running` **și** apelul nu este repetarea celui care i-a făcut modelul (mai jos) |
+| `usp_TrainingRuns_List` | `@ProjectId int` | `Status`; apoi cel mult 50 de rânduri, cele mai noi întâi: `TrainingRunId, State, StartedAt, FinishedAt, StartedBy` (numele contului), `EvaluationVerdict, EvaluationWarningCount, Seed, MaxMissRatePermille` (`NULL` la regula automată)`, TrainOkCount, TrainDefectCount, TestOkCount, TestDefectCount, DurationMs, ErrorCode, ModelId, ModelVersion` (ultimele două `NULL` fără model; un model apare doar la o rulare `succeeded`), `IsLive bit` (rulare vie). Citirea se face în două instrucțiuni (rulările, apoi modelele lor), ca lista să nu poată fi victima unui deadlock cu `_Complete` | — |
 | `usp_Models_List` | `@ProjectId int` | `Status`; apoi modelele proiectului, versiunea cea mai mare întâi: `ModelId, Version, State, ModelKey, TrainingRunId, CreatedAt, CreatedBy, TestOkCount, TestDefectCount, TruePositives, FalseNegatives, FalsePositives, TrueNegatives, AurocPermyriad, EngineVersion, DatasetIsCurrent bit` | — |
 | `usp_Models_Get` | `@ModelId bigint` | `Status`; apoi un rând cu aceleași coloane plus `ProjectId`, cele patru hash-uri, cele patru mărimi și `Report` | — |
 | `usp_Models_SetChampion` | `@ModelId bigint` | `Status`; apoi (doar la 0) cheile `ModelKey` ale modelelor șterse | — |
@@ -342,7 +375,9 @@ Precizări:
   eliberată înainte de următoarea, deci nu poate închide un cerc.
 - `_Start`: `@ModelKey` zero sau deja folosită (în `TrainingRuns`; cheia unui model este
   mereu cheia rulării lui, care există cât există modelul), `@Seed`
-  negativ, `@MaxMissRatePermille` în afara 0–200, orice parametru `NULL` → 2. Cheia deja
+  negativ, `@MaxMissRatePermille` în afara 0–200, orice alt parametru `NULL` → 2.
+  `@MaxMissRatePermille` `NULL` este o valoare (regula automată a pragului), nu o lipsă: baza
+  păstrează doar ce regulă a fost cerută; pragul îl alege serverul ML. Cheia deja
   folosită se poate afla doar sub blocarea proiectului, deci acest 2 vine înaintea lui 4 și 6.
 - `_Finish`: `@State` este `failed` sau `cancelled` (altceva → 2); `@ErrorCode` este
   obligatoriu la `failed` și interzis (`NULL`) la `cancelled`; forma lui greșită → 2;
@@ -360,6 +395,38 @@ Precizări:
   `challenger` (un challenger existent devine `archived`). `DatasetStamp` al modelului este
   cel al rulării. Ștampila curentă nu se mai compară: imaginile adăugate în timpul antrenării
   nu au făcut parte din ea, iar `DatasetIsCurrent` din listă o spune.
+- **Un `_Complete` trimis din nou (010).** Aplicația nu poate ști dacă un `_Complete` rămas
+  fără răspuns (conexiune căzută) a fost aplicat, așa că îl trimite din nou (mai jos, „Partea
+  C#”). Pentru o rulare deja `succeeded`, apelul este **același succes** exact când modelul
+  rulării are toate valorile trimise: cele patru numere ale matricei, `AurocPermyriad` (sau
+  ambele `NULL`), cele patru hash-uri și cele patru mărimi, `EngineVersion` (comparat binar și
+  ca lungime: nici literele mari, nici spațiile de la sfârșit nu trec drept egale) și raportul
+  (lungimea și SHA-256 al textului). `@DurationMs` nu se compară: aplicația îl recalculează la
+  fiecare încercare. Răspunsul este atunci 0 cu `ModelId` și `Version` ale acelui model și cu
+  **starea lui de acum** (poate fi alta decât la primul răspuns, dacă între timp a fost
+  promovat sau arhivat), iar al doilea set de rezultate este gol. **Nu se scrie nimic:** niciun
+  model nou, nicio stare schimbată, nicio versiune consumată, `UpdatedAt` neatins. Ce
+  garantează și ce nu:
+  - Verificările dinainte rămân, în aceeași ordine: 1 (sesiune de Admin, verificată la început
+    și din nou sub blocări), 2 (inclusiv sumele față de rulare), 4. Apelul repetat trebuie
+    deci să fie al unui Admin cu sesiune validă și nu află nimic ce nu a trimis el însuși:
+    răspunsul 0 înseamnă doar „valorile tale sunt cele păstrate”.
+  - Recunoașterea vine **înaintea lui 6**: pe un proiect arhivat între timp, repetarea
+    primește tot 0. Un 6 ar spune aplicației că fișierele unui model înregistrat nu sunt ale
+    nimănui, iar ea le-ar șterge.
+  - Orice altceva despre o rulare care nu mai este `running` rămâne refuzat ca înainte (6 pe
+    proiect arhivat, altfel 5): o singură valoare diferită, o rulare `failed`, `cancelled` sau
+    `abandoned`, ori o rulare `succeeded` al cărei model a fost între timp șters de regula
+    celor 3 arhivate.
+  - Apelurile pentru aceeași rulare se înșiră pe blocarea rândului din `Projects`: din mai
+    multe apeluri simultane, primul aplicat face modelul, cele cu aceleași valori primesc 0 cu
+    același model, celelalte 5. O rulare are cel mult un model (index unic pe `TrainingRunId`).
+  - Cheile modelelor șterse de regula celor 3 arhivate sunt întoarse **o singură dată**, de
+    apelul care le-a șters. Dacă acel răspuns s-a pierdut, folderele lor rămân pe disc până la
+    curățenia de la pasul 3 al următoarei antrenări a proiectului.
+  - Baza nu poate ști dacă un apel este „același” altfel decât prin valorile lui: nu există o
+    cheie de idempotență aleasă de client, intenționat (nu are încredere în client, iar
+    valorile sunt chiar ce contează).
 - `_SetChampion`: modelul devine `champion`, fostul champion devine `archived`. Model deja
   champion → 0 fără scriere. Proiect arhivat → 6. Promovarea automată, cu regula ei, este a
   Pasului 8; aici este doar alegerea explicită a unui Admin.
@@ -397,7 +464,8 @@ Precizări:
 antrenare, că un proiect nu are două antrenări vii în același timp, că o antrenare nu pornește
 fără o evaluare actuală care nu este roșie, că
 avertismentul unei porniri pe galben rămâne scris, că numerele de pe setul de test ale unui
-model se potrivesc cu mărimea setului de test numărată de ea însăși la pornire și că un
+model se potrivesc cu mărimea setului de test numărată de ea însăși la pornire, că o rulare
+are cel mult un model, oricâte ori i-ar fi trimis rezultatul, și că un
 proiect are un singur champion. Nu poate verifica faptul că predicțiile au fost făcute cinstit:
 ele vin de la serverul ML prin clientul unui Admin.
 
@@ -409,6 +477,7 @@ ele vin de la serverul ML prin clientul unui Admin.
 | `TrainingReport` și `TrainingReportJson` (`Licenta.Core/Training`) | Rezultatul jobului, citit strict: orice număr în afara limitelor respinge raportul |
 | `TrainingMetrics` | Acuratețea, ratele și intervalele lor **recalculate în aplicație din cele patru numere** ale matricei de confuzie (Clopper–Pearson, 95%); valorile venite de la server sunt doar comparate cu ele. `TargetSupported`: limita de jos a acurateței ≥ ținta proiectului |
 | `ITrainingService` / `TrainingService` | Antrenarea cap-coadă și listele (mai jos) |
+| `TrainingSettings(Seed, MaxMissRatePermille)` și `TrainingRules` (`Training/TrainingModels.cs`) | Setările unei antrenări. `MaxMissRatePermille` este `int?`: `null` = **regula automată a pragului** (`IsAutomatic`), altfel limita de ratări 0–200 ‰. `TrainingRules.Default` este seed-ul implicit cu regula automată; `IsValid` acceptă `null` |
 | `TrainingViewModel` | Pagina Training |
 
 Drumul din `TrainingService.TrainAsync`:
@@ -434,8 +503,12 @@ Drumul din `TrainingService.TrainAsync`:
    aplicația se oprește între un apel către bază și ștergerea de pe disc. După `_Start` nicio
    altă rulare a proiectului nu mai poate deveni model, deci ce nu este în listă nu mai este
    al nimănui.
-4. Pornește jobul `training` și îl urmărește (progres, anulare).
-5. La succes: citește raportul strict, verifică potrivirea cu datasetul trimis (numerele de
+4. Pornește jobul `training` și îl urmărește (progres, anulare). Parametrul
+   `max_miss_rate_permille` este trimis mereu: numărul cerut sau `null` pentru regula automată
+   (`TrainingService.BuildParameters`).
+5. La succes: citește raportul strict, verifică potrivirea cu ce a fost cerut (seed-ul și
+   **regula pragului**: un raport cu altă regulă sau cu altă rată decât cea trimisă este
+   respins) și cu datasetul trimis (numerele de
    imagini, tipurile active, numărul de poze de test pe tip, iar pozele raportate ca greșite
    trebuie să fie poze de test cu eticheta corespunzătoare), **recalculează SHA-256 și mărimea celor patru fișiere de pe disc** și le
    compară cu raportul, apoi apelează `usp_TrainingRuns_Complete`. Token-ul de sesiune se
@@ -450,6 +523,16 @@ Drumul din `TrainingService.TrainAsync`:
    nouă. Fișierele modelului rămân pe disc și lease-ul este reînnoit în tot acest timp. Refuzul
    rămâne refuz (fișiere șterse, `NotAuthorized`) doar când sesiunea este validă și tot nu are
    dreptul (contul nu mai este Admin) sau când fereastra este părăsită.
+   **Dacă baza nu poate fi atinsă când modelul se înregistrează** (`_Complete` se termină cu o
+   `DataAccessException` cu `IsTransient`: conexiune căzută, timp expirat, server repornit,
+   deadlock), apelul se trimite din nou, fiindcă baza recunoaște repetarea („Un `_Complete`
+   trimis din nou”): de cel mult 10 ori, după așteptări de 1, 2, 4, 8, 16 și apoi cinci de câte
+   30 de secunde (`TrainingRules.RecordRetryDelays`, 181 s în total), deci cu primul apel cel
+   mult 11 încercări. Așteptarea se oprește la anularea antrenării (butonul de oprire,
+   părăsirea ferestrei). În tot acest timp **folderul modelului nu se șterge** (primul apel
+   poate să fi fost aplicat) și lease-ul este reînnoit mai departe. O eroare care nu este de
+   conexiune (un răspuns care nu respectă contractul) nu se repetă. Cum se termină este în
+   „Limite cunoscute”, mai jos.
 7. Șterge folderele modelelor întoarse ca șterse.
 
 `SetChampionAsync`: apelul către bază nu se anulează odată trimis (răspunsul spune dacă s-a
@@ -457,16 +540,46 @@ schimbat championul și ce foldere se șterg); dacă după un răspuns reușit f
 găsite sau șterse, rezultatul rămâne reușit, iar folderele sunt luate de curățenia de la
 pasul 3 al următoarei antrenări.
 
+**Alegerea regulii pragului (pagina Training).** Lângă seed, pagina are două opțiuni:
+„Automat (echilibrat)”, cea implicită la fiecare proiect deschis, și „Limitează defectele
+ratate (%)”, cu câmpul ratei activ doar pentru a doua (`TrainingViewModel.IsAutomaticThreshold`,
+`IsMissRateLimited`, `CanEditMissRate`). Cu regula automată, ce a rămas scris în câmpul ratei
+nu este nici judecat, nici trimis: antrenarea pornește cu `TrainingSettings(seed, null)`.
+Istoricul rulărilor și detaliile modelului scriu „automat” în locul unei rate.
+
 **Avertismentul și tabelul pragului (pagina Training).** În raportul modelului ales, pagina
 afișează un avertisment când cel puțin 10% din pozele OK de validare au fost respinse la pragul
-ales (`TrainingRules.FalseRejectWarningPercent`; numerele există și în rapoartele vechi) și,
-dedesubt, tabelul `validation.tradeoff`: pentru fiecare rată de ratări permisă, câte defecte ar
-fi ratate, câte piese bune ar fi respinse și pragul, cu rândul ratei folosite marcat. Pragul
-unui model nu se schimbă după antrenare: tabelul spune cu ce rată merită antrenat din nou.
-`TrainingReportJson` citește câmpul strict (rânduri crescătoare după rată, ratări nedescrescătoare
-și cel mult `floor(rată × defecte / 1000)`, rebuturi false necrescătoare, rândul ratei jobului
-egal cu valorile din `validation`); este obligatoriu de la versiunea 0.9.0 a serverului, iar un
-raport păstrat de o versiune mai veche se citește fără el.
+ales (`TrainingRules.FalseRejectWarningPercent`; numerele există și în rapoartele vechi). Sfatul
+din avertisment depinde de regulă (`TrainingTexts.FalseRejectWarning`): la limita de ratări,
+o rată mai mare (sau, la rata maximă, poze cu defect mai clare sau mai multe); la regula
+automată, unde nu există o rată de mărit, poze mai multe sau mai clare, ori o antrenare cu o
+limită de ratări aleasă din tabelul de dedesubt. Dedesubt este tabelul regulilor: întâi
+rândul **„Automată”** (`validation.balanced`: ce prag, câte defecte ratate și câte piese bune
+respinse dă regula automată), apoi rândurile `validation.tradeoff`, câte unul pentru fiecare
+rată de ratări permisă. Rândul regulii folosite de model este marcat: cel automat când rularea
+nu a avut rată, altfel cel al ratei ei. Pragul unui model nu se schimbă după antrenare: tabelul
+spune cu ce regulă merită antrenat din nou.
+
+`TrainingReportJson` citește aceste câmpuri strict, după versiunea serverului care a scris
+raportul:
+
+- **De la 0.10.0** (`CarriesThresholdRule`): `validation.threshold_rule` este obligatoriu și
+  este `balanced` sau `max_miss_rate`; `max_miss_rate_permille` este `null` exact când regula
+  este `balanced`, altfel un întreg 0–200; `validation.balanced` este obligatoriu, un obiect
+  cu `threshold` (0–1), `missed` (cel mult numărul de defecte din validare) și `false_rejects`
+  (cel mult numărul de poze OK), iar la regula `balanced` cele trei sunt egale cu `threshold`,
+  `missed` și `false_rejects` din `validation`. Orice abatere respinge raportul.
+- **De la 0.9.0** (`CarriesTradeoff`): `validation.tradeoff` este obligatoriu: rânduri
+  crescătoare după rată, prag și ratări nedescrescătoare, ratări cel mult
+  `floor(rată × defecte / 1000)`, rebuturi false necrescătoare. La regula `max_miss_rate`,
+  rândul ratei rulării trebuie să existe și să fie egal cu valorile din `validation`; la
+  regula automată rularea nu are o rată a ei, deci nu se cere niciun rând anume.
+- **Rapoartele păstrate de versiuni mai vechi se citesc exact ca înainte:** 0.9.0 fără regulă
+  și fără `balanced` (rata este un număr; `null` este refuzat), mai vechi de 0.9.0 și fără
+  tabel. Un câmp cu unul dintre numele noi într-un asemenea raport este ignorat, ca orice câmp
+  necunoscut. Pagina arată atunci tabelul fără rândul „Automată” sau doar avertismentul.
+- Forma păstrată în bază (`StoredText`) scrie `threshold_rule` și `balanced` doar când raportul
+  le-a avut, deci un raport vechi rescris rămâne un raport vechi valid.
 
 ### O antrenare nu este oprită de nicio limită de timp
 
@@ -508,6 +621,38 @@ pornire.
 
 **Limite cunoscute.** Cât un model terminat așteaptă deblocarea, proiectul rămâne al acelei
 aplicații: alt Admin nu îl poate antrena până când utilizatorul se autentifică, aplicația este
-închisă sau contul este dezactivat. Dacă baza de date nu poate fi atinsă exact când rezultatul
-se înregistrează (`_Complete` se termină cu o eroare de conexiune), rezultatul este pierdut:
-apelul nu se repetă, fiindcă nu se știe dacă a fost aplicat.
+închisă sau contul este dezactivat.
+
+**Baza de date de neatins exact când rezultatul se înregistrează.** `_Complete` se trimite din
+nou (pasul 6 de mai sus), iar baza recunoaște repetarea. Ce este garantat și ce nu:
+
+- **Garantat:** o rulare nu ajunge niciodată să aibă două modele și nicio stare nu se schimbă
+  de două ori, oricâte încercări ar fi fost aplicate. Dacă baza revine în cele 181 de secunde
+  de așteptări, modelul este înregistrat (sau, dacă primul apel fusese deja aplicat, regăsit)
+  și antrenarea se termină normal, cu același `ModelId`. Folderul modelului nu este șters cât
+  timp rezultatul nu este cunoscut.
+- **Refuz clar după o încercare fără răspuns:** 5, 4 sau 6 la apelul repetat sunt răspunsuri
+  sigure (un apel aplicat ar fi fost recunoscut cu 0), deci folderul se șterge ca la orice
+  refuz.
+- **Negarantat – baza lipsește mai mult decât așteptările, antrenarea este anulată în timpul
+  lor sau nu mai există o sesiune cu care să se întrebe** (deconectare; 1 la apelul repetat):
+  rezultatul rămâne **necunoscut**. `TrainAsync` aruncă `DataAccessException`, pagina arată
+  eroarea generică, în log rămâne evenimentul `TrainingCompleteUnknown` (5048; încercările
+  sunt 5061, reușita după repetare 5062), iar folderul rămâne pe disc. Dacă primul apel
+  fusese aplicat, modelul există și apare în listă la următoarea citire; dacă nu, rularea
+  rămâne `running` până când următoarea pornire o trece în `abandoned`, iar curățenia de la
+  pasul 3 al acelei porniri șterge folderul care nu este al niciunui model.
+- **Negarantat – lease-ul expiră cât baza lipsește și altcineva pornește același proiect.**
+  Reînnoirile nu ajung nici ele la bază; după 60 de secunde fără reînnoire rularea pare
+  părăsită. Dacă baza revine și o altă aplicație pornește proiectul **înainte** ca repetarea
+  să ajungă, acea pornire trece rularea în `abandoned`, iar `_Complete` repetat primește 5:
+  rezultatul este pierdut (`Superseded`, folder șters), exact ca la „Limita lease-ului”. Baza
+  nu poate face altfel fără să aibă încredere în client: rularea nu mai este a lui. Dacă
+  repetarea ajunge prima, modelul este înregistrat, iar cealaltă pornire este una obișnuită.
+  Dacă primul apel fusese de fapt aplicat, rularea este deja `succeeded`: nimeni nu o mai
+  poate abandona, iar repetarea primește 0.
+- După o încercare fără răspuns, un 5 la reînnoirea lease-ului nu mai înseamnă neapărat rulare
+  abandonată (o rulare `succeeded` nu mai are lease): serviciul doar oprește reînnoirea și lasă
+  `_Complete` repetat să spună ce s-a întâmplat.
+- Folderele modelelor șterse de regula celor 3 arhivate, întoarse doar de răspunsul pierdut,
+  rămân până la curățenia următoarei antrenări a proiectului.

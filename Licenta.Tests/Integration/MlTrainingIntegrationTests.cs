@@ -51,8 +51,8 @@ public sealed class MlTrainingIntegrationTests : IDisposable
         }
     }
 
-    [MlFact]
-    public async Task A_small_dataset_is_trained_and_the_report_and_the_files_are_accepted()
+    /// <summary>6 OK and 5 defect pictures to train on (4 of them marked), 3 OK and 2 defect ones in the test set.</summary>
+    private List<DatasetImage> SmallDataset()
     {
         var images = new List<DatasetImage>();
         for (var i = 0; i < 6; i++)
@@ -75,7 +75,58 @@ public sealed class MlTrainingIntegrationTests : IDisposable
 
         images.Add(AddImage(ImageLabel.Defect, DatasetSplit.Test, seed: 400, withMask: true));
         images.Add(AddImage(ImageLabel.Defect, DatasetSplit.Test, seed: 401, withMask: false));
+        return images;
+    }
 
+    /// <summary>
+    /// The automatic threshold rule, end to end with the real server (0.10.0): no miss rate is
+    /// sent (null), and the report says "balanced", has no rate, and its threshold and counts
+    /// are those of the balanced rule. <see cref="TrainingReportJson.TryParse(JsonElement)"/>
+    /// refuses a report that breaks any of that; the assertions say it once more, in the open.
+    /// </summary>
+    [MlFact]
+    public async Task A_training_without_a_miss_rate_uses_the_automatic_rule_and_its_report_says_so()
+    {
+        var images = SmallDataset();
+        var settings = new TrainingSettings(Seed: 7, MaxMissRatePermille: null);
+        var modelKey = Guid.NewGuid();
+        var (job, _) = await RunAsync(images, settings, modelKey);
+
+        if (job is { State: MlJobState.Failed, Error.Code: MlApi.ErrorTorchUnavailable or MlApi.ErrorWeightsUnavailable })
+        {
+            Assert.False(Directory.Exists(ModelFolder(modelKey)));
+            return;
+        }
+
+        Assert.Equal(MlJobState.Succeeded, job.State);
+        var report = TrainingReportJson.TryParse(job.Result!.Value);
+        Assert.NotNull(report);
+
+        var validation = report.Validation;
+        Assert.Equal(ThresholdRule.Balanced, validation.Rule);
+        Assert.Null(validation.MaxMissRatePermille);
+        Assert.Equal(new BalancedThreshold(validation.Threshold, validation.Missed, validation.FalseRejects), validation.Balanced);
+
+        // The table has the standard rates only: the run has no rate of its own.
+        Assert.Equal([0, 5, 10, 20, 30, 50, 100], validation.Tradeoff!.Select(r => r.MaxMissRatePermille));
+
+        // The meta-model carries the threshold of the report, whichever rule chose it.
+        using (var meta = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(ModelFolder(modelKey), ProjectPaths.MetaFile))))
+        {
+            Assert.Equal(validation.Threshold, meta.RootElement.GetProperty("threshold").GetDouble(), 12);
+        }
+
+        // What would be stored is read back as the same rule.
+        var stored = TrainingReportJson.TryParse(TrainingReportJson.StoredText(report));
+        Assert.NotNull(stored);
+        Assert.Equal(ThresholdRule.Balanced, stored.Validation.Rule);
+        Assert.Equal(validation.Balanced, stored.Validation.Balanced);
+    }
+
+    [MlFact]
+    public async Task A_small_dataset_is_trained_and_the_report_and_the_files_are_accepted()
+    {
+        var images = SmallDataset();
         var settings = new TrainingSettings(Seed: 7, MaxMissRatePermille: 10);
         var modelKey = Guid.NewGuid();
         var (job, seen) = await RunAsync(images, settings, modelKey);
@@ -103,6 +154,12 @@ public sealed class MlTrainingIntegrationTests : IDisposable
         Assert.Equal(Folds, report.Validation.Folds);
         Assert.Equal(11, report.Validation.Images);
         Assert.Equal(settings.MaxMissRatePermille, report.Validation.MaxMissRatePermille);
+
+        // The rule is named (a limit on missed defects), what the automatic rule would have
+        // chosen comes with it, and the table has the row of the run's own rate.
+        Assert.Equal(ThresholdRule.MaxMissRate, report.Validation.Rule);
+        Assert.NotNull(report.Validation.Balanced);
+        Assert.Contains(report.Validation.Tradeoff!, row => row.MaxMissRatePermille == settings.MaxMissRatePermille);
         Assert.InRange(report.Models.SegformerEpochs, 1, MaxEpochs);
         Assert.InRange(report.Models.UnetppEpochs, 1, MaxEpochs);
 

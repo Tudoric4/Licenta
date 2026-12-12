@@ -42,9 +42,14 @@ public sealed record ModelAurocs(double Patchcore, double Segformer, double Unet
 /// <summary>The threshold one allowed miss rate would have chosen on the validation predictions, and what it would cost there.</summary>
 public sealed record ValidationTradeoffRow(int MaxMissRatePermille, double Threshold, int Missed, int FalseRejects);
 
+/// <summary>What the automatic (balanced) rule gives on the validation predictions: its threshold and what it costs there.</summary>
+public sealed record BalancedThreshold(double Threshold, int Missed, int FalseRejects);
+
 /// <summary>
 /// The out-of-fold predictions on the training part, from which the threshold was chosen.
-/// <see cref="Tradeoff"/> is null for reports of engines before 0.9.0, which did not send it.
+/// <see cref="MaxMissRatePermille"/> is null when the threshold came from the automatic
+/// (balanced) rule. <see cref="Tradeoff"/> is null for reports of engines before 0.9.0, and
+/// <see cref="Balanced"/> for reports of engines before 0.10.0, which did not send them.
 /// </summary>
 public sealed record TrainingValidation(
     int Folds,
@@ -54,10 +59,15 @@ public sealed record TrainingValidation(
     double Auroc,
     ModelAurocs ModelAuroc,
     double Threshold,
-    int MaxMissRatePermille,
+    int? MaxMissRatePermille,
     int Missed,
     int FalseRejects,
-    IReadOnlyList<ValidationTradeoffRow>? Tradeoff = null);
+    IReadOnlyList<ValidationTradeoffRow>? Tradeoff = null,
+    BalancedThreshold? Balanced = null)
+{
+    /// <summary>The rule the threshold was chosen by: the automatic one exactly when the run had no miss rate.</summary>
+    public ThresholdRule Rule => MaxMissRatePermille is null ? ThresholdRule.Balanced : ThresholdRule.MaxMissRate;
+}
 
 /// <summary>How one active defect type did on the test set; <see cref="Iou"/> is null when nothing was predicted or marked.</summary>
 public sealed record DefectTypeTestResult(int ClassIndex, int Images, int Detected, int TypeCorrect, double? Iou);
@@ -111,8 +121,15 @@ public static class TrainingReportJson
     /// <summary>Most rows of <c>validation.tradeoff</c> (the server sends 7 or 8).</summary>
     private const int MaxTradeoffRows = 16;
 
+    /// <summary>The two values of <c>validation.threshold_rule</c>.</summary>
+    private const string RuleBalanced = "balanced";
+    private const string RuleMaxMissRate = "max_miss_rate";
+
     /// <summary>The first engine version that sends <c>validation.tradeoff</c>.</summary>
     private static readonly (int Major, int Minor) TradeoffSince = (0, 9);
+
+    /// <summary>The first engine version that sends <c>validation.threshold_rule</c> and <c>validation.balanced</c>.</summary>
+    private static readonly (int Major, int Minor) ThresholdRuleSince = (0, 10);
 
     /// <summary>The report in <paramref name="json"/>, or null when it is not a valid one.</summary>
     public static TrainingReport? TryParse(string? json)
@@ -198,9 +215,34 @@ public static class TrainingReportJson
             writer.WriteNumber("auroc", validation.Auroc);
             WriteAurocs(writer, validation.ModelAuroc);
             writer.WriteNumber("threshold", validation.Threshold);
-            writer.WriteNumber("max_miss_rate_permille", validation.MaxMissRatePermille);
+
+            // A report of an engine before 0.10.0 has no rule and no balanced values: it is
+            // written back in the form it was read in.
+            if (validation.Balanced is not null)
+            {
+                writer.WriteString("threshold_rule", validation.Rule == ThresholdRule.Balanced ? RuleBalanced : RuleMaxMissRate);
+            }
+
+            if (validation.MaxMissRatePermille is { } missRate)
+            {
+                writer.WriteNumber("max_miss_rate_permille", missRate);
+            }
+            else
+            {
+                writer.WriteNull("max_miss_rate_permille");
+            }
+
             writer.WriteNumber("missed", validation.Missed);
             writer.WriteNumber("false_rejects", validation.FalseRejects);
+            if (validation.Balanced is { } balanced)
+            {
+                writer.WriteStartObject("balanced");
+                writer.WriteNumber("threshold", balanced.Threshold);
+                writer.WriteNumber("missed", balanced.Missed);
+                writer.WriteNumber("false_rejects", balanced.FalseRejects);
+                writer.WriteEndObject();
+            }
+
             if (validation.Tradeoff is { } tradeoff)
             {
                 writer.WriteStartArray("tradeoff");
@@ -443,6 +485,25 @@ public static class TrainingReportJson
         var defect = Int(element.GetProperty("defect"), 0, MaxCount);
         var images = Int(element.GetProperty("images"), 0, MaxCount);
         Require(images == ok + defect);
+
+        // From 0.10.0 the report names the threshold rule, and the miss rate is null exactly for
+        // the automatic one. An older report has neither rule nor null: its rate is a number, as
+        // it always was, and a field of these names in it is ignored like any unknown field.
+        var rateElement = element.GetProperty("max_miss_rate_permille");
+        var namesRule = CarriesThresholdRule(engineVersion);
+        int? missRate;
+        if (namesRule)
+        {
+            var rule = element.GetProperty("threshold_rule").GetString();
+            Require(rule is RuleBalanced or RuleMaxMissRate);
+            Require((rule == RuleBalanced) == (rateElement.ValueKind == JsonValueKind.Null));
+            missRate = rule == RuleBalanced ? null : Int(rateElement, TrainingRules.MinMissRatePermille, TrainingRules.MaxMissRatePermille);
+        }
+        else
+        {
+            missRate = Int(rateElement, TrainingRules.MinMissRatePermille, TrainingRules.MaxMissRatePermille);
+        }
+
         var validation = new TrainingValidation(
             Int(element.GetProperty("folds"), 2, 10),
             images,
@@ -451,9 +512,24 @@ public static class TrainingReportJson
             Fraction(element.GetProperty("auroc"), 0, 1),
             ParseAurocs(element.GetProperty("model_auroc")),
             Fraction(element.GetProperty("threshold"), 0, 1),
-            Int(element.GetProperty("max_miss_rate_permille"), TrainingRules.MinMissRatePermille, TrainingRules.MaxMissRatePermille),
+            missRate,
             Int(element.GetProperty("missed"), 0, defect),
             Int(element.GetProperty("false_rejects"), 0, ok));
+
+        if (namesRule)
+        {
+            // What the automatic rule gives on the same predictions: always present, and the
+            // run's own numbers when that rule is the one the run used.
+            var balancedElement = element.GetProperty("balanced");
+            Require(balancedElement.ValueKind == JsonValueKind.Object);
+            var balanced = new BalancedThreshold(
+                Fraction(balancedElement.GetProperty("threshold"), 0, 1),
+                Int(balancedElement.GetProperty("missed"), 0, defect),
+                Int(balancedElement.GetProperty("false_rejects"), 0, ok));
+            Require(missRate is not null
+                || (balanced.Threshold == validation.Threshold && balanced.Missed == validation.Missed && balanced.FalseRejects == validation.FalseRejects));
+            validation = validation with { Balanced = balanced };
+        }
 
         if (element.TryGetProperty("tradeoff", out var tradeoff))
         {
@@ -469,7 +545,16 @@ public static class TrainingReportJson
     /// Whether the engine that wrote a report sends <c>validation.tradeoff</c> (0.9.0 and later).
     /// A version whose major and minor numbers cannot be read is held to the newest contract.
     /// </summary>
-    internal static bool CarriesTradeoff(string engineVersion)
+    internal static bool CarriesTradeoff(string engineVersion) => IsAtLeast(engineVersion, TradeoffSince);
+
+    /// <summary>
+    /// Whether the engine that wrote a report sends <c>validation.threshold_rule</c> and
+    /// <c>validation.balanced</c> and may send a null miss rate (0.10.0 and later). A version
+    /// whose major and minor numbers cannot be read is held to the newest contract.
+    /// </summary>
+    internal static bool CarriesThresholdRule(string engineVersion) => IsAtLeast(engineVersion, ThresholdRuleSince);
+
+    private static bool IsAtLeast(string engineVersion, (int Major, int Minor) since)
     {
         var core = engineVersion.AsSpan();
         var suffix = core.IndexOfAny('+', '-');
@@ -486,13 +571,14 @@ public static class TrainingReportJson
             return true;
         }
 
-        return major > TradeoffSince.Major || (major == TradeoffSince.Major && minor >= TradeoffSince.Minor);
+        return major > since.Major || (major == since.Major && minor >= since.Minor);
     }
 
     /// <summary>
     /// The rows of <c>validation.tradeoff</c>: ascending by rate, each within what its rate allows,
     /// moving the way a threshold can (up the rates: threshold and misses never lower, false
-    /// rejects never higher), and the row of the run's own rate equal to the run's numbers.
+    /// rejects never higher), and the row of the run's own rate equal to the run's numbers. A run
+    /// that used the automatic rule has no rate of its own, so no row is asked for.
     /// </summary>
     private static List<ValidationTradeoffRow> ParseTradeoff(JsonElement element, TrainingValidation validation)
     {
@@ -527,7 +613,7 @@ public static class TrainingReportJson
             previous = row;
         }
 
-        Require(ownRateFound);
+        Require(ownRateFound || validation.MaxMissRatePermille is null);
         return rows;
     }
 
