@@ -63,9 +63,9 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="320" />
+            <ColumnDefinition Width="270" />
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="320" />
+            <ColumnDefinition Width="290" />
         </Grid.ColumnDefinitions>
 
         <StackPanel Grid.Row="0" Grid.ColumnSpan="3">
@@ -258,48 +258,48 @@
                                           Message="{Binding FalseRejectWarningText, Mode=OneWay}" />
 
                         <!-- What each threshold rule would have cost in validation: the automatic rule first, then the
-                             allowed miss rates; the row of the rule the model was trained with in bold -->
+                             allowed miss rates; the row of the rule the model was trained with in bold. The rule has a
+                             line of its own and the three numbers stand under it, so the table fits the column at the
+                             default window size -->
                         <StackPanel x:Name="TradeoffPanel" Margin="0,8,0,0" Grid.IsSharedSizeScope="True"
                                     Visibility="{Binding HasTradeoff, Converter={StaticResource BooleanToVisibility}}">
                             <TextBlock Text="{loc:Loc Training_Tradeoff_Title}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4" />
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="12,0,0,2">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRate" />
                                     <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffMissed" />
                                     <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRejected" />
                                     <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffThreshold" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="{loc:Loc Training_Tradeoff_Header_Rate}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
-                                <TextBlock Grid.Column="1" Text="{loc:Loc Training_Tradeoff_Header_Missed}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
-                                <TextBlock Grid.Column="2" Text="{loc:Loc Training_Tradeoff_Header_FalseRejects}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
-                                <TextBlock Grid.Column="3" Text="{loc:Loc Training_Tradeoff_Header_Threshold}" Style="{StaticResource SecondaryText}" />
+                                <TextBlock Grid.Column="0" Text="{loc:Loc Training_Tradeoff_Header_Missed}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="1" Text="{loc:Loc Training_Tradeoff_Header_FalseRejects}" Style="{StaticResource SecondaryText}" Margin="0,0,16,0" />
+                                <TextBlock Grid.Column="2" Text="{loc:Loc Training_Tradeoff_Header_Threshold}" Style="{StaticResource SecondaryText}" />
                             </Grid>
                             <ItemsControl x:Name="TradeoffRowsList" ItemsSource="{Binding TradeoffRows}" IsTabStop="False"
                                           AutomationProperties.Name="{loc:Loc Training_Tradeoff_Name}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Margin="0,1" AutomationProperties.Name="{Binding Name, Mode=OneWay}">
-                                            <Grid.Resources>
+                                        <StackPanel Margin="0,3,0,1" AutomationProperties.Name="{Binding Name, Mode=OneWay}">
+                                            <StackPanel.Resources>
                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
-                                                    <Setter Property="Margin" Value="0,0,16,0" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsUsed, Mode=OneWay}" Value="True">
                                                             <Setter Property="FontWeight" Value="SemiBold" />
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
-                                            </Grid.Resources>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRate" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffMissed" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRejected" />
-                                                <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffThreshold" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{Binding RateText, Mode=OneWay}" />
-                                            <TextBlock Grid.Column="1" Text="{Binding MissedText, Mode=OneWay}" />
-                                            <TextBlock Grid.Column="2" Text="{Binding FalseRejectsText, Mode=OneWay}" />
-                                            <TextBlock Grid.Column="3" Text="{Binding ThresholdText, Mode=OneWay}" />
-                                        </Grid>
+                                            </StackPanel.Resources>
+                                            <TextBlock Text="{Binding RateText, Mode=OneWay}" TextWrapping="Wrap" />
+                                            <Grid Margin="12,0,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffMissed" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffRejected" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="TradeoffThreshold" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding MissedText, Mode=OneWay}" Margin="0,0,16,0" />
+                                                <TextBlock Grid.Column="1" Text="{Binding FalseRejectsText, Mode=OneWay}" Margin="0,0,16,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding ThresholdText, Mode=OneWay}" />
+                                            </Grid>
+                                        </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -314,14 +314,29 @@
         <!-- Re-training from the operators' feedback, then the history of the training runs -->
         <Grid Grid.Row="4" Grid.Column="2" Margin="16,0,0,0">
             <Grid.RowDefinitions>
+                <!-- The card takes a share of the height only while it is shown, and scrolls inside it -->
+                <RowDefinition>
+                    <RowDefinition.Style>
+                        <Style TargetType="RowDefinition">
+                            <Setter Property="Height" Value="Auto" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowRetraining}" Value="True">
+                                    <Setter Property="Height" Value="3*" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </RowDefinition.Style>
+                </RowDefinition>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
+                <RowDefinition Height="2*" MinHeight="130" />
             </Grid.RowDefinitions>
-            <Border x:Name="RetrainingCard" Grid.Row="0" CornerRadius="6" Padding="12,10" Margin="0,0,0,12" BorderThickness="1"
+            <Border x:Name="RetrainingCard" Grid.Row="0" CornerRadius="6" Padding="12,10,4,10" Margin="0,0,0,12" BorderThickness="1"
+                    VerticalAlignment="Top"
                     Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                     Visibility="{Binding ShowRetraining, Converter={StaticResource BooleanToVisibility}}">
+                <ScrollViewer x:Name="RetrainingScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,8,0">
                 <StackPanel>
                     <TextBlock Text="{loc:Loc Retrain_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
                     <TextBlock Text="{loc:Loc Retrain_Explanation}" TextWrapping="Wrap" FontSize="12"
@@ -365,6 +380,7 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </StackPanel>
+                </ScrollViewer>
             </Border>
             <TextBlock Grid.Row="1" Text="{loc:Loc Training_Runs_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
             <TextBlock x:Name="NoRunsText" Grid.Row="2" Text="{loc:Loc Training_Runs_None}" TextWrapping="Wrap"
