@@ -1,7 +1,8 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-13: pragul automat, repetarea înregistrării unei antrenări,
+Ultima actualizare: 2026-12-14: a doua antrenare reală pe MetalParts (făcută de utilizator) și
+datele adunate pentru analiza ei, în `docs/analize/`. Înainte: 2026-12-13: pragul automat, repetarea înregistrării unei antrenări,
 retragerea unui feedback, reparația SegFormer și mărunțișurile de după prima antrenare reală
 (schema 11, serverul ML 0.10.0). Înainte: 2026-12-12, harta comună și tabelul pragului (0.9.0).
 
@@ -61,6 +62,38 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## A doua antrenare reală pe MetalParts (2026-12-13 → 14): rezultatul și datele pentru analiză
+
+Utilizatorul a antrenat din nou MetalParts din aplicație, pe `LicentaDb`, cu regula automată a
+pragului (rularea 2, același dataset și același seed ca rularea 1), și a cerut sesiunii să
+noteze tot ce trebuie pentru o analiză „ce putem îmbunătăți”. **Analiza nu este făcută**; datele
+și întrebările ei sunt în `docs/analize/2026-12-14-metalparts-antrenare-2/note.md`, cu
+rapoartele, `meta.json`, predicțiile pe fiecare poză ale ambelor modele și telemetria plăcii
+alături. Sesiunea doar a citit din `LicentaDb` și din folderul de date.
+
+Pe scurt (măsurat de antrenare, pe setul fix de test, 77 OK + 53 defect):
+
+- Rularea 1 (0.8.0, prag 0.038): 53 prinse, 0 ratate, **45 piese bune respinse**, 65.4 %.
+- Rularea 2 (0.10.0, prag automat 0.475): 51 prinse, **2 ratate**, **2 respinse**,
+  **96.9 % [92.3 – 99.2]**, AUROC 0.9988. Chipping apare acum pe hartă: tip corect 25 din 27,
+  IoU 0.469 (era 0); Porosity IoU 0.857. Durata 2 h 39 min (+11 %).
+- Ținta de 99 % nu este susținută și nu poate fi cu 130 de poze de test.
+- **Modelul 2 este Challenger; Champion-ul este încă modelul 1.** Utilizatorul îl promovează
+  din pagina Training („Make champion”) dacă vrea; sesiunea nu a schimbat nimic.
+
+Ce a ieșit din diagnostic (modelele rulate din nou pe toate pozele; nu sunt numere oficiale):
+
+- Cele 4 greșeli de test au același tipar: doar U-Net++ vede ceva, SegFormer tace, PatchCore
+  este în zona normală. Trei sunt în seria cu lumină variabilă.
+- Aproape tot câștigul de acuratețe vine din regula pragului; reparația SegFormer a adus harta
+  de Chipping.
+- Poze de antrenare de privit, posibil etichetate greșit: 25, 105, 230 (OK, dar ambele rețele
+  indică defect), 141, 215; măști de verificat: 385, 526, 576.
+- Placa a stat la 85 – 89 °C tot timpul, iar memoria ei a urcat de trei ori la 7.2 – 7.9 GB
+  din 8 GB.
+- Lipsesc, pentru o analiză completă: predicțiile out-of-fold pe poză, timpul pe etapă și
+  curbele de învățare (jobul de antrenare nu le păstrează).
 
 ## Pragul automat, retragerea feedback-ului și reparațiile de după prima antrenare reală (2026-12-13, după Pasul 8)
 

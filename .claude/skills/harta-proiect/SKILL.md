@@ -33,6 +33,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `docs/inspectie.md` | Inspecția și istoricul: deciziile pasului, fișierele pe disc, tabelul `Inspections` și procedurile din migrarea 007, ce face serviciul, paginile Inspection și History |
 | `docs/feedback.md` | Feedback-ul și re-antrenarea: deciziile pasului, fișierele pe disc, tabelele `FeedbackItems` și `Retrainings` și procedurile din migrarea 009, **retragerea unui feedback** (migrarea 011: cine, până când, ce se șterge), jobul `model_evaluation`, ce fac `IFeedbackService` și `IRetrainingService`, cardurile din paginile Inspection și Training, pornirea automată |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
+| `docs/analize/` | Date adunate după antrenări reale, câte un folder pe rulare (`<data>-<proiect>-…/note.md`: rezultate, diagnostic pe fiecare poză, telemetrie, întrebări pentru analiză; alături rapoartele, `meta.json`, CSV-urile și scripturile care le-au produs). Nu este cod al aplicației |
 | `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
 | `tools/test-sql.ps1` | Pregătește o instanță LocalDB pentru testele de integrare pe Windows |
 | `tools/check-mermaid/` | Verifică randarea diagramelor Mermaid dintr-un fișier Markdown |
