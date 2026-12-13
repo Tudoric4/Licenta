@@ -14,6 +14,9 @@ internal static class TrainingTestReports
     public static readonly string HexC = new('c', 64);
     public static readonly string HexD = new('d', 64);
 
+    /// <summary>The engine version of the reports built here unless a test asks for an older form.</summary>
+    public const string CurrentEngine = "0.10.0";
+
     /// <summary>The miss rates every trade-off table has (docs/api.md).</summary>
     private static readonly int[] StandardRates = [0, 5, 10, 20, 30, 50, 100];
 
@@ -92,20 +95,29 @@ internal static class TrainingTestReports
     /// <summary>
     /// The example as engine 0.10.0 sends it for a run with a miss rate: the 0.9.0 form plus
     /// <c>threshold_rule</c> ("max_miss_rate") and <c>balanced</c>, what the automatic rule
-    /// would have chosen on the same predictions (0.41, 1 missed, 3 rejected).
+    /// would have chosen on the same predictions (0.41, 1 missed, 1 rejected).
+    /// <para>
+    /// The numbers are those of one set of predictions, as the parser asks from 0.10.0 on: with
+    /// 240 OK and 64 defects the automatic rule weighs a threshold as missed × 240 + rejected × 64,
+    /// and 0.41 (the rows of 20 and 30: 1 × 240 + 1 × 64 = 304) is the lowest of the table, below
+    /// the run's own 0.37 (5 × 64 = 320), 0.55 (784) and 0.62 (1200).
+    /// </para>
     /// </summary>
     public static JsonObject ExampleNodeWithRule()
     {
         var root = ExampleNodeWithTradeoff();
         root["engine_version"] = "0.10.0";
-        root["validation"]!["threshold_rule"] = "max_miss_rate";
-        root["validation"]!["balanced"] = Balanced(0.41, 1, 3);
+        var validation = root["validation"]!;
+        validation["threshold_rule"] = "max_miss_rate";
+        validation["balanced"] = Balanced(0.41, 1, 1);
+        validation["tradeoff"]![3]!["false_rejects"] = 1;
+        validation["tradeoff"]![4]!["false_rejects"] = 1;
         return root;
     }
 
     /// <summary>
     /// The example as engine 0.10.0 sends it for a run with the automatic rule: no miss rate
-    /// (null), the validation numbers are those of <c>balanced</c> (0.41, 1 missed, 3 rejected),
+    /// (null), the validation numbers are those of <c>balanced</c> (0.41, 1 missed, 1 rejected),
     /// and the trade-off has the standard rates only.
     /// </summary>
     public static JsonObject ExampleNodeBalanced()
@@ -116,7 +128,7 @@ internal static class TrainingTestReports
         validation["max_miss_rate_permille"] = null;
         validation["threshold"] = 0.41;
         validation["missed"] = 1;
-        validation["false_rejects"] = 3;
+        validation["false_rejects"] = 1;
         return root;
     }
 
@@ -149,9 +161,9 @@ internal static class TrainingTestReports
     /// detected except <paramref name="falseNegatives"/>; <paramref name="falsePositives"/> OK
     /// images are rejected. The model files are those of <see cref="FileContent"/>.
     /// <paramref name="missRatePermille"/> null is a run with the automatic rule.
-    /// <paramref name="engineVersion"/>: by default 0.6.0 (the old form) for a run with a miss
-    /// rate and 0.10.0 for the automatic rule, which only that form can say; from 0.10.0 the
-    /// report carries the rule, the balanced values and the trade-off, as the contract asks.
+    /// <paramref name="engineVersion"/>: by default 0.10.0, the form a new job result must have
+    /// (the report carries the rule, the balanced values and the trade-off, as the contract
+    /// asks); an older one gives the form of a report stored by an earlier version.
     /// </summary>
     public static TrainingReport Report(
         int trainOk,
@@ -167,7 +179,7 @@ internal static class TrainingTestReports
         int epochs = 31,
         string? engineVersion = null)
     {
-        engineVersion ??= missRatePermille is null ? "0.10.0" : "0.6.0";
+        engineVersion ??= CurrentEngine;
         var truePositives = testDefect - falseNegatives;
         var trueNegatives = testOk - falsePositives;
         var metrics = TrainingMetrics.FromConfusion(truePositives, falseNegatives, falsePositives, trueNegatives);

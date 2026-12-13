@@ -14,6 +14,9 @@ public sealed class FeedbackServiceTests : IDisposable
 {
     private const int ProjectId = 4;
     private const long InspectionId = 300;
+
+    /// <summary>The feedback the fake database answers with, and the one the undo tests name.</summary>
+    private const long FeedbackId = 501;
     private static readonly AuthenticatedUser Operator = new(9, "Op.User", Role.Operator);
 
     private readonly List<string> _journal = [];
@@ -334,7 +337,6 @@ public sealed class FeedbackServiceTests : IDisposable
     [Theory]
     [InlineData((byte)FeedbackDbStatus.Unauthorized, FeedbackStatus.NotAuthorized)]
     [InlineData((byte)FeedbackDbStatus.InvalidInput, FeedbackStatus.InvalidInput)]
-    [InlineData((byte)FeedbackDbStatus.Duplicate, FeedbackStatus.AlreadyGiven)]
     [InlineData((byte)FeedbackDbStatus.NotFound, FeedbackStatus.NotFound)]
     [InlineData((byte)FeedbackDbStatus.Conflict, FeedbackStatus.DatasetFull)]
     [InlineData((byte)FeedbackDbStatus.Archived, FeedbackStatus.ProjectUnavailable)]
@@ -349,6 +351,56 @@ public sealed class FeedbackServiceTests : IDisposable
         Assert.Equal(3, WrittenFiles().Count);
         AssertNoFileLeft();
         Assert.True(_logs.Contains(7002));
+    }
+
+    [Fact]
+    public async Task A_recorded_feedback_is_named_by_the_id_the_database_gave_it()
+    {
+        _feedback.AddResult = new AddFeedbackRecord(FeedbackDbStatus.Done, 733, FeedbackDbOutcome.Added, 9001, 1, 50);
+
+        var result = await Submit();
+
+        // What an undo of this feedback has to name.
+        Assert.Equal(733, result.FeedbackId);
+    }
+
+    [Fact]
+    public async Task A_duplicate_names_the_feedback_the_inspection_already_has_and_deletes_the_files_written()
+    {
+        _feedback.AddResult = new AddFeedbackRecord(FeedbackDbStatus.Duplicate, 733);
+
+        var result = await Submit(FeedbackLabel.Defect, InspectionTestData.MapPng(30));
+
+        Assert.Equal(new FeedbackResult(FeedbackStatus.AlreadyGiven, FeedbackId: 733), result);
+        Assert.Equal(3, WrittenFiles().Count);
+        AssertNoFileLeft();
+        Assert.True(_logs.Contains(7002));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0L)]
+    [InlineData(-4L)]
+    public async Task A_duplicate_that_does_not_name_the_feedback_breaks_the_contract(long? feedbackId)
+    {
+        _feedback.AddResult = new AddFeedbackRecord(FeedbackDbStatus.Duplicate, feedbackId);
+
+        await Assert.ThrowsAsync<DataAccessException>(() => Submit());
+
+        // Nothing was written for a refusal: the files go.
+        AssertNoFileLeft();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0L)]
+    public async Task A_recorded_feedback_without_an_id_breaks_the_contract_and_keeps_the_files(long? feedbackId)
+    {
+        _feedback.AddResult = new AddFeedbackRecord(FeedbackDbStatus.Done, feedbackId, FeedbackDbOutcome.Added, 9001, 1, 50);
+
+        await Assert.ThrowsAsync<DataAccessException>(() => Submit());
+
+        Assert.All(WrittenFiles(), path => Assert.True(_store.Files.ContainsKey(path)));
     }
 
     [Fact]
@@ -447,10 +499,13 @@ public sealed class FeedbackServiceTests : IDisposable
         var storageKey = Guid.NewGuid();
         var (original, work, mask) = RemovedPicture(storageKey);
 
-        var result = await _service.UndoAsync(_result);
+        var result = await _service.UndoAsync(_result, FeedbackId);
 
         Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 4, 50), result);
         Assert.Equal([InspectionId], _feedback.UndoneInspections);
+
+        // The feedback is named: the database never takes back "whatever the inspection has now".
+        Assert.Equal([FeedbackId], _feedback.UndoneFeedback);
         Assert.Equal([original, work, mask], _store.Deleted);
         Assert.DoesNotContain(original, _store.Files.Keys);
         Assert.DoesNotContain(work, _store.Files.Keys);
@@ -474,7 +529,7 @@ public sealed class FeedbackServiceTests : IDisposable
     {
         var (original, work, mask) = RemovedPicture(_project.StorageKey, withMask: false, pending: 0, threshold: 0);
 
-        var result = await _service.UndoAsync(_result);
+        var result = await _service.UndoAsync(_result, FeedbackId);
 
         Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 0, 0), result);
         Assert.Equal([original, work], _store.Deleted);
@@ -486,7 +541,7 @@ public sealed class FeedbackServiceTests : IDisposable
     {
         _feedback.UndoResult = new UndoFeedbackRecord(FeedbackDbStatus.Done, PendingCount: 7, RetrainThreshold: 50);
 
-        var result = await _service.UndoAsync(_result);
+        var result = await _service.UndoAsync(_result, FeedbackId);
 
         Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, false, 7, 50), result);
         Assert.Equal([UndoCall], _journal);
@@ -507,7 +562,7 @@ public sealed class FeedbackServiceTests : IDisposable
         var files = _store.Files.Count;
         _feedback.UndoResult = new UndoFeedbackRecord((FeedbackDbStatus)status);
 
-        var result = await _service.UndoAsync(_result);
+        var result = await _service.UndoAsync(_result, FeedbackId);
 
         Assert.Equal(new FeedbackUndoResult(expected), result);
         Assert.Equal([UndoCall], _journal);
@@ -522,7 +577,7 @@ public sealed class FeedbackServiceTests : IDisposable
     {
         _feedback.UndoResult = new UndoFeedbackRecord(FeedbackDbStatus.Duplicate);
 
-        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result));
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result, FeedbackId));
 
         Assert.Equal([UndoCall], _journal);
     }
@@ -544,7 +599,7 @@ public sealed class FeedbackServiceTests : IDisposable
             _ => new UndoFeedbackRecord(FeedbackDbStatus.Done, storage, file, null, mask, 1, 50),
         };
 
-        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result));
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result, FeedbackId));
 
         Assert.Equal([UndoCall], _journal);
         Assert.Empty(_store.Deleted);
@@ -557,7 +612,7 @@ public sealed class FeedbackServiceTests : IDisposable
         RemovedPicture(_project.StorageKey);
         _feedback.Exception = new DataAccessException("down", new InvalidOperationException());
 
-        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result));
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result, FeedbackId));
 
         // Whether the row is gone is not known, and the files are named only by the answer.
         Assert.Equal([UndoCall], _journal);
@@ -572,7 +627,7 @@ public sealed class FeedbackServiceTests : IDisposable
         var (original, work, mask) = RemovedPicture(_project.StorageKey);
         _store.FailDeletes = true;
 
-        var result = await _service.UndoAsync(_result);
+        var result = await _service.UndoAsync(_result, FeedbackId);
 
         // The rows are gone whatever happens to the files: every file is still tried.
         Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 4, 50), result);
@@ -584,10 +639,37 @@ public sealed class FeedbackServiceTests : IDisposable
     [Fact]
     public async Task An_undo_of_a_result_that_is_not_recorded_is_refused()
     {
-        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { IsRecorded = false })).Status);
-        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { InspectionId = null })).Status);
-        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { InspectionId = 0 })).Status);
+        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { IsRecorded = false }, FeedbackId)).Status);
+        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { InspectionId = null }, FeedbackId)).Status);
+        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { InspectionId = 0 }, FeedbackId)).Status);
         Assert.Empty(_journal);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public async Task An_undo_that_names_no_feedback_is_refused_without_a_call(long feedbackId)
+    {
+        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result, feedbackId)).Status);
+        Assert.Empty(_journal);
+    }
+
+    [Fact]
+    public async Task An_undo_sent_again_names_the_same_feedback_and_deletes_the_files_the_second_answer_names()
+    {
+        // The first answer is lost: nothing is deleted, and the caller does not know.
+        var (original, work, mask) = RemovedPicture(_project.StorageKey);
+        _feedback.Exception = new DataAccessException("down", new InvalidOperationException());
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result, FeedbackId));
+        Assert.Empty(_store.Deleted);
+
+        // The database answers the repetition as the same success, with the same keys.
+        _feedback.Exception = null;
+        var result = await _service.UndoAsync(_result, FeedbackId);
+
+        Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 4, 50), result);
+        Assert.Equal([FeedbackId, FeedbackId], _feedback.UndoneFeedback);
+        Assert.Equal([original, work, mask], _store.Deleted);
     }
 
     [Fact]
@@ -595,7 +677,7 @@ public sealed class FeedbackServiceTests : IDisposable
     {
         SessionContext.Zero(_session.SignOut());
 
-        var result = await _service.UndoAsync(_result);
+        var result = await _service.UndoAsync(_result, FeedbackId);
 
         Assert.Equal(FeedbackUndoStatus.NotAuthorized, result.Status);
         Assert.Empty(_journal);
@@ -609,7 +691,7 @@ public sealed class FeedbackServiceTests : IDisposable
         var caller = Environment.CurrentManagedThreadId;
         DispatcherLikeContext.Run(async () =>
         {
-            var result = await _service.UndoAsync(_result);
+            var result = await _service.UndoAsync(_result, FeedbackId);
             Assert.Equal(FeedbackUndoStatus.Done, result.Status);
         });
 
@@ -624,7 +706,7 @@ public sealed class FeedbackServiceTests : IDisposable
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.UndoAsync(_result, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.UndoAsync(_result, FeedbackId, cts.Token));
 
         Assert.Empty(_journal);
     }
@@ -636,7 +718,7 @@ public sealed class FeedbackServiceTests : IDisposable
         using var cts = new CancellationTokenSource();
         _feedback.OnCall = _ => cts.Cancel();
 
-        var result = await _service.UndoAsync(_result, cts.Token);
+        var result = await _service.UndoAsync(_result, FeedbackId, cts.Token);
 
         // The rows are gone: the files go too, cancelled or not.
         Assert.Equal(FeedbackUndoStatus.Done, result.Status);
@@ -648,12 +730,34 @@ public sealed class FeedbackServiceTests : IDisposable
     {
         var token = _session.CopyToken()!;
         RemovedPicture(_project.StorageKey);
-        await _service.UndoAsync(_result);
+        await _service.UndoAsync(_result, FeedbackId);
         _feedback.UndoResult = new UndoFeedbackRecord(FeedbackDbStatus.NotOwner);
-        await _service.UndoAsync(_result);
+        await _service.UndoAsync(_result, FeedbackId);
 
         Assert.DoesNotContain(Convert.ToHexString(token), _logs.AllText, StringComparison.OrdinalIgnoreCase);
         SessionContext.Zero(token);
+    }
+
+    // ----- what the repository accepts from usp_Feedback_Add for a duplicate
+
+    [Fact]
+    public void A_duplicate_is_accepted_only_with_the_id_of_the_existing_feedback_and_nothing_else()
+    {
+        var valid = new AddFeedbackRecord(FeedbackDbStatus.Duplicate, 12);
+        Assert.Same(valid, SqlAuthRepository.CheckExistingFeedback(valid));
+
+        AddFeedbackRecord[] broken =
+        [
+            new(FeedbackDbStatus.Duplicate),
+            new(FeedbackDbStatus.Duplicate, 0),
+            new(FeedbackDbStatus.Duplicate, -3),
+            new(FeedbackDbStatus.Duplicate, 12, FeedbackDbOutcome.Added),
+            new(FeedbackDbStatus.Duplicate, 12, ImageId: 4),
+            new(FeedbackDbStatus.Duplicate, 12, PendingCount: 1),
+            new(FeedbackDbStatus.Duplicate, 12, RetrainThreshold: 50),
+            new(FeedbackDbStatus.NotFound, 12),
+        ];
+        Assert.All(broken, record => Assert.Throws<InvalidDataException>(() => SqlAuthRepository.CheckExistingFeedback(record)));
     }
 
     // ----- what the repository accepts from usp_Feedback_Undo
@@ -747,7 +851,7 @@ public sealed class FeedbackServiceTests : IDisposable
     public async Task Nothing_secret_is_logged()
     {
         var token = _session.CopyToken()!;
-        _feedback.AddResult = new AddFeedbackRecord(FeedbackDbStatus.Duplicate);
+        _feedback.AddResult = new AddFeedbackRecord(FeedbackDbStatus.Duplicate, FeedbackId);
 
         await Submit();
 

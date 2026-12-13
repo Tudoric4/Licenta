@@ -95,7 +95,17 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
             {
                 var status = await ReadFeedbackStatusAsync(reader, FeedbackAddStatuses, ct).ConfigureAwait(false);
                 AddFeedbackRecord record;
-                if (status != FeedbackDbStatus.Done)
+                if (status == FeedbackDbStatus.Duplicate)
+                {
+                    // The feedback the inspection already has is named, and nothing else.
+                    if (!AllNull(reader, "Outcome", "ImageId", "PendingCount", "RetrainThreshold"))
+                    {
+                        throw new InvalidDataException("A refused feedback came with values.");
+                    }
+
+                    record = CheckExistingFeedback(new AddFeedbackRecord(status, Required(reader, "FeedbackId", static (r, i) => r.GetInt64(i))));
+                }
+                else if (status != FeedbackDbStatus.Done)
                 {
                     if (!AllNull(reader, "FeedbackId", "Outcome", "ImageId", "PendingCount", "RetrainThreshold"))
                     {
@@ -122,18 +132,20 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
             cancellationToken);
     }
 
-    public Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, CancellationToken cancellationToken)
+    public Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, long feedbackId, CancellationToken cancellationToken)
     {
         var tokenParameter = Token(sessionToken);
 
         // A deadlock victim is run once more (RunReaderAsync). That is right: the victim's
-        // transaction was rolled back whole, so the second attempt finds the same feedback.
+        // transaction was rolled back whole, and the call names the feedback, so the second
+        // attempt can only meet the same one.
         return RunReaderAsync(
             FeedbackUndoProcedure,
             p =>
             {
                 p.Add(tokenParameter);
                 p.Add(BigInt("@InspectionId", inspectionId));
+                p.Add(BigInt("@FeedbackId", feedbackId));
             },
             static async (reader, ct) =>
             {
@@ -501,6 +513,23 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
             || (outcome == FeedbackDbOutcome.Added && pending < 1))   // the picture just added is pending
         {
             throw new InvalidDataException("A recorded feedback breaks the contract.");
+        }
+
+        return record;
+    }
+
+    /// <summary>A feedback refused as a duplicate: the id of the feedback the inspection already has, and nothing else.</summary>
+    internal static AddFeedbackRecord CheckExistingFeedback(AddFeedbackRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (record.Status != FeedbackDbStatus.Duplicate
+            || record.FeedbackId is not > 0
+            || record.Outcome.HasValue
+            || record.ImageId.HasValue
+            || record.PendingCount.HasValue
+            || record.RetrainThreshold.HasValue)
+        {
+            throw new InvalidDataException("A feedback refused as a duplicate breaks the contract.");
         }
 
         return record;

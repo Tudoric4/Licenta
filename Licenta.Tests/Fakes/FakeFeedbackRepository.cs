@@ -33,6 +33,9 @@ internal sealed class FakeFeedbackRepository : IFeedbackRepository
 
     public List<long> UndoneInspections { get; } = [];
 
+    /// <summary>The feedback each undo named, in the order of <see cref="UndoneInspections"/>.</summary>
+    public List<long> UndoneFeedback { get; } = [];
+
     // ----- queue and threshold
 
     public RetrainingQueueRecord QueueResult { get; set; } = new(FeedbackDbStatus.Done, []);
@@ -117,9 +120,10 @@ internal sealed class FakeFeedbackRepository : IFeedbackRepository
         return Run(nameof(AddFeedbackAsync), sessionToken, () => AddResult, new AddFeedbackRecord(FeedbackDbStatus.Unauthorized), cancellationToken);
     }
 
-    public Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, CancellationToken cancellationToken)
+    public Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, long feedbackId, CancellationToken cancellationToken)
     {
         UndoneInspections.Add(inspectionId);
+        UndoneFeedback.Add(feedbackId);
         return Run(nameof(UndoFeedbackAsync), sessionToken, () => UndoResult, new UndoFeedbackRecord(FeedbackDbStatus.Unauthorized), cancellationToken);
     }
 

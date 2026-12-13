@@ -606,10 +606,18 @@ internal sealed class TrainingService : ITrainingService
     /// the same seed, folds and threshold rule (the same miss rate, or none for the automatic
     /// rule), the same images and defect types. Also the text to
     /// store; null when either is not acceptable.
+    /// <para>
+    /// A result that has just come from the server is held to the current contract: it names its
+    /// threshold rule and carries what the automatic rule gives (engine 0.10.0 and later). The
+    /// older forms <see cref="TrainingReportJson"/> still reads are for reports stored by an
+    /// earlier version of the application, never for a new model.
+    /// </para>
     /// </summary>
     internal static (TrainingReport Report, string Text)? ReadReport(JsonElement? result, DatasetSnapshot snapshot, TrainingSettings settings)
     {
-        if (result is not { ValueKind: JsonValueKind.Object } element || TrainingReportJson.TryParse(element) is not { } report)
+        if (result is not { ValueKind: JsonValueKind.Object } element
+            || TrainingReportJson.TryParse(element) is not { } report
+            || !TrainingReportJson.CarriesThresholdRule(report.EngineVersion))
         {
             return null;
         }

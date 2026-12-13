@@ -21,7 +21,7 @@ from licenta_ml.training import artifacts  # noqa: E402
 from licenta_ml.training.artifacts import ModelLoaders, load_bundle  # noqa: E402
 from licenta_ml.training.params import TrainingParams  # noqa: E402
 from licenta_ml.training.pipeline import ModelFactories, default_factories, run_training  # noqa: E402
-from licenta_ml.training.segtrain import probability_features, segmentation_loss  # noqa: E402
+from licenta_ml.training.segtrain import SEGMENTATION_RECIPES, probability_features, segmentation_loss  # noqa: E402
 from training_synthetic import RecordingContext, picture, small_dataset  # noqa: E402
 
 CUDA = torch.cuda.is_available()
@@ -60,6 +60,85 @@ def test_real_network_trains_one_step_and_predicts(name: str) -> None:
     assert probabilities.shape == (2, 3, 64, 64)
     features = probability_features(torch, probabilities)
     assert features.shape == (2, 2 + 2 * 2) and np.isfinite(features).all()
+
+
+def _loss_case() -> tuple[Any, Any]:
+    """Two 8x8 pictures, three channels; class 1 on a patch of the first picture, class 2 on a
+    patch of the second, a few ignored pixels."""
+    torch.manual_seed(3)
+    logits = torch.randn(2, 3, 8, 8)
+    targets = torch.zeros(2, 8, 8, dtype=torch.long)
+    targets[0, 1:4, 1:4] = 1
+    targets[1, 4:7, 2:6] = 2
+    targets[1, 0, 0:3] = 255
+    return logits, targets
+
+
+def _dice_by_hand(logits: Any, targets: Any, channel: int) -> float:
+    valid = targets != 255
+    probability = torch.softmax(logits, dim=1)[:, channel][valid]
+    truth = (targets == channel)[valid].float()
+    return float((2.0 * (probability * truth).sum() + 1.0) / ((probability + truth).sum() + 1.0))
+
+
+def test_the_loss_is_cross_entropy_plus_the_mean_dice_of_the_defect_channels() -> None:
+    logits, targets = _loss_case()
+    cross_entropy = float(torch.nn.functional.cross_entropy(logits, targets, ignore_index=255))
+    mean_dice = (_dice_by_hand(logits, targets, 1) + _dice_by_hand(logits, targets, 2)) / 2
+    assert float(segmentation_loss(torch, logits, targets, 1.0)) == pytest.approx(cross_entropy + 1 - mean_dice, abs=1e-6)
+    # Every defect class is in the batch: leaving absent classes out changes nothing.
+    assert float(segmentation_loss(torch, logits, targets, 1.0, True)) == pytest.approx(
+        cross_entropy + 1 - mean_dice, abs=1e-6
+    )
+
+
+def test_a_class_absent_from_the_batch_is_left_out_of_the_dice_only_when_asked() -> None:
+    logits, targets = _loss_case()
+    targets[targets == 2] = 0  # no picture of the batch has class 2
+    cross_entropy = float(torch.nn.functional.cross_entropy(logits, targets, ignore_index=255))
+    dice_1 = _dice_by_hand(logits, targets, 1)
+    dice_2 = _dice_by_hand(logits, targets, 2)
+    assert dice_2 < 0.5  # the plain term pays for every bit of class-2 probability
+    plain = float(segmentation_loss(torch, logits, targets, 1.0))
+    present = float(segmentation_loss(torch, logits, targets, 1.0, True))
+    assert plain == pytest.approx(cross_entropy + 1 - (dice_1 + dice_2) / 2, abs=1e-6)
+    assert present == pytest.approx(cross_entropy + 1 - dice_1, abs=1e-6)
+
+    # The Dice part no longer pulls the absent class toward zero: its gradient on the class-2
+    # logits is exactly that of the cross-entropy.
+    def channel_2_gradient(present_only: bool, dice_weight: float) -> Any:
+        leaf = logits.clone().requires_grad_(True)
+        segmentation_loss(torch, leaf, targets, dice_weight, present_only).backward()
+        return leaf.grad[:, 2] - _class_1_dice_gradient(leaf.detach(), targets, dice_weight)
+
+    assert torch.allclose(channel_2_gradient(True, 1.0), channel_2_gradient(True, 0.0), atol=1e-7)
+    assert not torch.allclose(channel_2_gradient(False, 1.0), channel_2_gradient(False, 0.0), atol=1e-7)
+
+
+def _class_1_dice_gradient(logits: Any, targets: Any, dice_weight: float) -> Any:
+    """Gradient, on the class-2 logits, of ``dice_weight * (1 - Dice of class 1)`` alone."""
+    if dice_weight <= 0:
+        return torch.zeros_like(logits[:, 2])
+    leaf = logits.clone().requires_grad_(True)
+    valid = (targets != 255).float()
+    probability = torch.softmax(leaf, dim=1)[:, 1]
+    truth = (targets == 1).float()
+    dice = (2.0 * (probability * truth * valid).sum() + 1.0) / (((probability + truth) * valid).sum() + 1.0)
+    (dice_weight * (1.0 - dice)).backward()
+    return leaf.grad[:, 2]
+
+
+def test_a_batch_of_ok_pictures_has_only_cross_entropy_when_absent_classes_are_left_out() -> None:
+    logits, _ = _loss_case()
+    targets = torch.zeros(2, 8, 8, dtype=torch.long)
+    cross_entropy = float(torch.nn.functional.cross_entropy(logits, targets))
+    assert float(segmentation_loss(torch, logits, targets, 1.0, True)) == pytest.approx(cross_entropy, abs=1e-6)
+    assert float(segmentation_loss(torch, logits, targets, 1.0)) > cross_entropy + 0.5
+
+
+def test_only_segformer_leaves_absent_classes_out_of_the_dice() -> None:
+    assert SEGMENTATION_RECIPES["segformer"].dice_present_only is True
+    assert SEGMENTATION_RECIPES["unetpp"].dice_present_only is False
 
 
 @pytest.mark.skipif(not BACKBONE_PRESENT, reason="backbone weights missing")

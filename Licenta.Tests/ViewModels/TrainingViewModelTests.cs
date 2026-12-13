@@ -1143,9 +1143,18 @@ public sealed class TrainingViewModelTests : IDisposable
     public async Task With_the_automatic_rule_the_warning_does_not_advise_a_higher_rate(int falseRejects, bool warns)
     {
         // There is no rate to raise: the advice is about the data, and about choosing a limit.
+        // The table is that of models which separate badly at every threshold, so that the one in
+        // use is still the best by the automatic rule (1 missed of 64 and these rejects of 240).
         var root = TrainingTestReports.ExampleNodeBalanced();
-        root["validation"]!["false_rejects"] = falseRejects;
-        root["validation"]!["balanced"]!["false_rejects"] = falseRejects;
+        var validation = root["validation"]!;
+        validation["false_rejects"] = falseRejects;
+        validation["balanced"]!["false_rejects"] = falseRejects;
+        var tradeoff = validation["tradeoff"]!.AsArray();
+        for (var i = 0; i < tradeoff.Count; i++)
+        {
+            tradeoff[i]!["false_rejects"] = i switch { < 3 => falseRejects + 10, < 5 => falseRejects, 5 => falseRejects - 1, _ => falseRejects - 2 };
+        }
+
         ModelWithReport(root);
 
         await OpenAsync();
@@ -1234,7 +1243,7 @@ public sealed class TrainingViewModelTests : IDisposable
         var automatic = _vm.TradeoffRows[0];
         Assert.Null(automatic.Row);
         Assert.Equal(TextKeys.TrainingTradeoffCount + "|1|64", automatic.MissedText);
-        Assert.Equal(TextKeys.TrainingTradeoffCountPercent + "|3|240|1.25", automatic.FalseRejectsText);
+        Assert.Equal(TextKeys.TrainingTradeoffCountPercent + "|1|240|0.42", automatic.FalseRejectsText);
         Assert.Equal("0.4100", automatic.ThresholdText);
         Assert.Equal(
             TextKeys.TrainingTradeoffRowName + "|" + string.Join("|", automatic.RateText, automatic.MissedText, automatic.FalseRejectsText, automatic.ThresholdText),
@@ -1264,7 +1273,7 @@ public sealed class TrainingViewModelTests : IDisposable
             ],
             _vm.TradeoffRows.Select(r => r.RateText));
         Assert.Equal([true, false, false, false, false, false, false, false], _vm.TradeoffRows.Select(r => r.IsUsed));
-        Assert.Equal(TextKeys.TrainingValidationThresholdAutomatic + "|0.4100|1|3", _vm.ModelThresholdText);
+        Assert.Equal(TextKeys.TrainingValidationThresholdAutomatic + "|0.4100|1|1", _vm.ModelThresholdText);
         Assert.Null(_vm.FalseRejectWarningText);
     }
 

@@ -74,10 +74,10 @@ public sealed partial class InspectionViewModel
 
     /// <summary>
     /// True while the feedback of that result can be asked back: the result is marked as confirmed,
-    /// in this window or earlier. Whose feedback it is, and whether it can still be taken back,
-    /// is the database's decision.
+    /// in this window or earlier, and the database named that feedback. Whose feedback it is, and
+    /// whether it can still be taken back, is the database's decision.
     /// </summary>
-    public bool CanUndoFeedback => _feedbackTarget is { CanTakeFeedback: true, HasFeedback: true };
+    public bool CanUndoFeedback => _feedbackTarget is { CanTakeFeedback: true, HasFeedback: true, FeedbackId: > 0 };
 
     /// <summary>
     /// The name of the result the feedback is about (during a camera run, the chosen row, not the
@@ -192,12 +192,14 @@ public sealed partial class InspectionViewModel
 
     /// <summary>
     /// Takes back the feedback of the result the card names, after a confirmation. The result is
-    /// the one named when the user pressed, whatever the list does while the question is open.
+    /// the one named when the user pressed, whatever the list does while the question is open,
+    /// and the feedback is the one the card was showing then: the call carries its id, so it can
+    /// never take back a feedback somebody gave on the same result since.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanUndo))]
     public async Task FeedbackUndoAsync()
     {
-        if (!CanUndo() || _feedbackTarget is not { } item)
+        if (!CanUndo() || _feedbackTarget is not { FeedbackId: > 0 and var feedbackId } item)
         {
             return;
         }
@@ -214,18 +216,21 @@ public sealed partial class InspectionViewModel
                 Localizer[TextKeys.InspectionFeedbackUndoConfirm],
                 Localizer[TextKeys.CommonCancel],
                 ScopeToken);
-            if (!confirmed || !item.HasFeedback)
+            if (!confirmed || !item.HasFeedback || item.FeedbackId != feedbackId)
             {
                 return;
             }
 
-            var result = await _feedback.UndoAsync(item.Result, ScopeToken);
+            var result = await _feedback.UndoAsync(item.Result, feedbackId, ScopeToken);
             await ShowUndoResultAsync(item, result);
         }
         catch (DataAccessException ex)
         {
-            // Whether the feedback was taken back is not known: the mark stays, and a second
-            // attempt is answered by the database (nothing to take back, if the first one went through).
+            // Whether the feedback was taken back is not known: the mark stays, with the id of
+            // that feedback. A second attempt names the same feedback: if the first one went
+            // through, the database answers the same success again (and the files of the
+            // removed picture are deleted then); it writes nothing, and it cannot reach a
+            // feedback given on this result in the meantime.
             Logger.UiDatabaseError(nameof(FeedbackUndoAsync), ex);
             ErrorMessage = Localizer[TextKeys.ErrorDatabase];
         }
@@ -315,7 +320,7 @@ public sealed partial class InspectionViewModel
         switch (result.Status)
         {
             case FeedbackStatus.Done:
-                item.MarkFeedback(label);
+                item.MarkFeedback(label, result.FeedbackId);
                 InfoMessage = result.Outcome switch
                 {
                     FeedbackOutcome.SameContent => Localizer[TextKeys.InspectionFeedbackSameContent],
@@ -332,7 +337,8 @@ public sealed partial class InspectionViewModel
 
                 return true;
             case FeedbackStatus.AlreadyGiven:
-                item.MarkFeedback(null);
+                // The feedback the inspection already has, named by the database: Undo asks for that one.
+                item.MarkFeedback(null, result.FeedbackId);
                 InfoMessage = Localizer[TextKeys.InspectionFeedbackAlreadyGiven];
                 NotifyFeedbackTarget();
                 return true;
@@ -378,7 +384,8 @@ public sealed partial class InspectionViewModel
                 NotifyFeedbackTarget();
                 return;
             case FeedbackUndoStatus.NoFeedback:
-                // Taken back from elsewhere, or by a call whose answer was lost: the result is free again.
+                // The feedback the card showed is gone (taken back from elsewhere): the mark goes.
+                // If the result has another feedback by now, the next answer says so.
                 item.ClearFeedback();
                 InfoMessage = Localizer[TextKeys.InspectionFeedbackUndoneNothing];
                 NotifyFeedbackTarget();

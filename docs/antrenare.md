@@ -178,6 +178,17 @@ cod.
   fiecare (minimum 16), alese din nou la fiecare epocă. Augmentare: oglindiri, rotire ±10°,
   deplasare ±4%, scară ±5%, luminozitate ±0,08, contrast ±10%; masca urmează aceeași
   transformare, cu vecinul cel mai apropiat.
+- **Dice-ul la SegFormer sare peste tipurile absente din lot** (`dice_present_only`). Cu
+  termenul obișnuit, un lot fără niciun defect de un anumit tip este „câștigat” ducând
+  probabilitatea acelui tip la zero pe toți pixelii; pe un tip mic și cu contrast slab
+  SegFormer nu își mai revine. Măsurat pe primul dataset real (ciobituri de câțiva zeci de
+  pixeli), doar pe pozele de antrenare, cu o parte ținută deoparte: cu termenul obișnuit tipul
+  a rămas „mort” în 4 din 5 rulări (IoU 0,00–0,02), cu cel nou a fost învățat în 5 din 5
+  (IoU 0,28–0,46), iar celălalt tip a rămas la fel (0,81–0,85). Un lot fără niciun defect are
+  doar cross-entropy, care penalizează în continuare defectele false. U-Net++ păstrează
+  termenul obișnuit: învață același tip cu el și nu a fost măsurat cu cel nou pe toate cele
+  60 de epoci. Efectul asupra ansamblului întreg (meta-model, prag, test) nu a fost măsurat
+  separat.
 - **Oprirea timpurie** urmărește Dice-ul defectelor pe bucata de validare internă, cu răbdare
   de 10 epoci, nu înainte de epoca 10; se păstrează ponderile celei mai bune epoci. **Răbdarea
   nu curge cât pierderea de validare încă scade** (cu cel puțin 0,001 sub minimul de până
@@ -541,22 +552,30 @@ găsite sau șterse, rezultatul rămâne reușit, iar folderele sunt luate de cu
 pasul 3 al următoarei antrenări.
 
 **Alegerea regulii pragului (pagina Training).** Lângă seed, pagina are două opțiuni:
-„Automat (echilibrat)”, cea implicită la fiecare proiect deschis, și „Limitează defectele
+„Automat (echilibrat)”, cea implicită la fiecare proiect deschis, și „Limită de defecte
 ratate (%)”, cu câmpul ratei activ doar pentru a doua (`TrainingViewModel.IsAutomaticThreshold`,
 `IsMissRateLimited`, `CanEditMissRate`). Cu regula automată, ce a rămas scris în câmpul ratei
 nu este nici judecat, nici trimis: antrenarea pornește cu `TrainingSettings(seed, null)`.
-Istoricul rulărilor și detaliile modelului scriu „automat” în locul unei rate.
+Istoricul rulărilor și detaliile modelului scriu „automat” în locul unei rate. Textele paginii
+folosesc un singur nume pentru rată: „limita de defecte ratate” („limit on missed defects”),
+la opțiune, la numele câmpului pentru cititoarele de ecran, în avertismente, în istoricul
+rulărilor și în mesajul de eroare.
 
 **Avertismentul și tabelul pragului (pagina Training).** În raportul modelului ales, pagina
 afișează un avertisment când cel puțin 10% din pozele OK de validare au fost respinse la pragul
 ales (`TrainingRules.FalseRejectWarningPercent`; numerele există și în rapoartele vechi). Sfatul
-din avertisment depinde de regulă (`TrainingTexts.FalseRejectWarning`): la limita de ratări,
-o rată mai mare (sau, la rata maximă, poze cu defect mai clare sau mai multe); la regula
-automată, unde nu există o rată de mărit, poze mai multe sau mai clare, ori o antrenare cu o
-limită de ratări aleasă din tabelul de dedesubt. Dedesubt este tabelul regulilor: întâi
+din avertisment depinde de regulă (`TrainingTexts.FalseRejectWarning`): la limita de defecte
+ratate, o limită mai mare (sau, la limita maximă, poze cu defect mai clare sau mai multe) ori
+o antrenare cu regula automată, al cărei rezultat este deja în rândul „Automată” al tabelului;
+la regula automată, unde nu există o limită de mărit, poze mai multe sau mai clare, ori o
+antrenare cu o limită aleasă din tabelul de dedesubt. Textul regulii automate spune exact ce
+minimizează ea, **suma celor două rate** (rata defectelor ratate plus rata rebuturilor false),
+nu numărul de poze greșite: cu 240 de poze OK și 64 cu defect, un defect ratat cântărește cât
+3,75 piese bune respinse. De aceea nici nu afirmă că modelele „nu pot” deosebi piesele
+respinse, ci că nu le separă bine. Dedesubt este tabelul regulilor: întâi
 rândul **„Automată”** (`validation.balanced`: ce prag, câte defecte ratate și câte piese bune
 respinse dă regula automată), apoi rândurile `validation.tradeoff`, câte unul pentru fiecare
-rată de ratări permisă. Rândul regulii folosite de model este marcat: cel automat când rularea
+limită de defecte ratate. Rândul regulii folosite de model este marcat: cel automat când rularea
 nu a avut rată, altfel cel al ratei ei. Pragul unui model nu se schimbă după antrenare: tabelul
 spune cu ce regulă merită antrenat din nou.
 
@@ -569,11 +588,30 @@ raportul:
   cu `threshold` (0–1), `missed` (cel mult numărul de defecte din validare) și `false_rejects`
   (cel mult numărul de poze OK), iar la regula `balanced` cele trei sunt egale cu `threshold`,
   `missed` și `false_rejects` din `validation`. Orice abatere respinge raportul.
+- **Tot de la 0.10.0, `balanced` trebuie să fie cel mai bun prag pe care îl numește raportul
+  însuși.** Măsura este cea a regulii automate, calculată exact, pe întregi (`long`):
+  `missed × ok + false_rejects × defect`, cu `ok` și `defect` din partea de antrenare a
+  secțiunii `dataset` (aceleași cu cele din `validation`). Pragul folosit și fiecare rând din
+  `tradeoff` trebuie să aibă măsura cel puțin egală cu a lui `balanced`; la măsuri egale,
+  `balanced` este cel cu mai puține defecte ratate (departajarea serverului), deci un rând cu
+  aceeași măsură și **mai puține** ratări respinge și el raportul, iar unul cu aceeași măsură
+  și mai multe ratări este acceptat. Un raport al serverului trece mereu: fiecare prag pe care
+  îl numește este unul dintre candidații regulii automate (o probabilitate a unei poze cu
+  defect), cu aceleași numărători. Verificarea nu dovedește că `balanced` este optim peste
+  toți candidații (raportul nu îi conține), doar că nu este contrazis de propriile numere.
+- **Tot de la 0.10.0, ratele din `tradeoff` sunt exact cele din contract:** 0, 5, 10, 20, 30,
+  50 și 100 ‰, la care se adaugă rata rulării doar la regula `max_miss_rate` (deci 7 rânduri,
+  sau 8 când rata rulării nu este una dintre ele). O rată lipsă, una în plus sau, la regula
+  automată, orice al optulea rând respinge raportul.
 - **De la 0.9.0** (`CarriesTradeoff`): `validation.tradeoff` este obligatoriu: rânduri
   crescătoare după rată, prag și ratări nedescrescătoare, ratări cel mult
   `floor(rată × defecte / 1000)`, rebuturi false necrescătoare. La regula `max_miss_rate`,
-  rândul ratei rulării trebuie să existe și să fie egal cu valorile din `validation`; la
-  regula automată rularea nu are o rată a ei, deci nu se cere niciun rând anume.
+  rândul ratei rulării trebuie să existe și să fie egal cu valorile din `validation`. Un
+  raport 0.9.0 nu promitea ce rate are tabelul: se citește cu oricare (cel mult 16 rânduri).
+- **Rezultatul unui job abia terminat trebuie să fie în forma curentă**
+  (`TrainingService.ReadReport`): un raport fără regula pragului (versiune mai veche de
+  0.10.0) este respins ca orice rezultat care nu este al jobului cerut (`ResultRejected`,
+  folder șters). Formele vechi de mai jos sunt doar pentru rapoartele citite înapoi din bază.
 - **Rapoartele păstrate de versiuni mai vechi se citesc exact ca înainte:** 0.9.0 fără regulă
   și fără `balanced` (rata este un număr; `null` este refuzat), mai vechi de 0.9.0 și fără
   tabel. Un câmp cu unul dintre numele noi într-un asemenea raport este ignorat, ca orice câmp
@@ -654,5 +692,14 @@ nou (pasul 6 de mai sus), iar baza recunoaște repetarea. Ce este garantat și c
 - După o încercare fără răspuns, un 5 la reînnoirea lease-ului nu mai înseamnă neapărat rulare
   abandonată (o rulare `succeeded` nu mai are lease): serviciul doar oprește reînnoirea și lasă
   `_Complete` repetat să spună ce s-a întâmplat.
-- Folderele modelelor șterse de regula celor 3 arhivate, întoarse doar de răspunsul pierdut,
-  rămân până la curățenia următoarei antrenări a proiectului.
+- **Un `_Complete` repetat nu mai întoarce cheile folderelor șterse de primul apel.** Al doilea
+  set de rezultate al repetării este gol, deci folderele modelelor șterse de regula celor 3
+  arhivate, numite doar de răspunsul pierdut, rămân pe disc până la curățenia de la pasul 3 al
+  următoarei porniri a unei antrenări pe proiect, care șterge orice folder ce nu este al
+  niciunui model.
+- **Clasificarea „eroare trecătoare” este intenționat largă**
+  (`SqlAuthRepository.IsTransientFailure`): orice eșec care nu este sigur al instrucțiunii
+  (severitate SQL de la 17 în sus, timp expirat, deadlock, bază care nu se deschide, dar și
+  orice excepție care nu vine de la SQL Server) se repetă. O repetare inutilă costă doar
+  așteptări, mărginite la cele 10 de mai sus, cu fișierele păstrate; un eșec trecător luat drept
+  definitiv ar costa modelul.

@@ -119,13 +119,24 @@ public sealed class InspectionResultItemViewModel : ObservableObject
             _ => TextKeys.InspectionFeedbackConfirmedEarlier,
         }];
 
-    /// <summary>Records that the feedback is given; <paramref name="label"/> is null when it was given before, elsewhere.</summary>
-    public void MarkFeedback(FeedbackLabel? label)
+    /// <summary>
+    /// The feedback this result is marked with, as the database named it; null while there is
+    /// none. Taking it back names this one, never "the feedback of the inspection".
+    /// </summary>
+    public long? FeedbackId { get; private set; }
+
+    /// <summary>
+    /// Records that the feedback is given; <paramref name="label"/> is null when it was given
+    /// before, elsewhere. <paramref name="feedbackId"/> is the id the database answered with.
+    /// </summary>
+    public void MarkFeedback(FeedbackLabel? label, long? feedbackId)
     {
         HasFeedback = true;
         ConfirmedLabel = label;
+        FeedbackId = feedbackId is > 0 ? feedbackId : null;
         OnPropertyChanged(nameof(HasFeedback));
         OnPropertyChanged(nameof(ConfirmedLabel));
+        OnPropertyChanged(nameof(FeedbackId));
         OnPropertyChanged(nameof(FeedbackText));
     }
 
@@ -134,8 +145,10 @@ public sealed class InspectionResultItemViewModel : ObservableObject
     {
         HasFeedback = false;
         ConfirmedLabel = null;
+        FeedbackId = null;
         OnPropertyChanged(nameof(HasFeedback));
         OnPropertyChanged(nameof(ConfirmedLabel));
+        OnPropertyChanged(nameof(FeedbackId));
         OnPropertyChanged(nameof(FeedbackText));
     }
 

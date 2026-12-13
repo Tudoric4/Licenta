@@ -289,11 +289,12 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     [Fact]
     public async Task A_result_already_confirmed_elsewhere_is_marked_and_said()
     {
-        _feedback.Result = new FeedbackResult(FeedbackStatus.AlreadyGiven);
+        _feedback.Result = new FeedbackResult(FeedbackStatus.AlreadyGiven, FeedbackId: 733);
         await InspectAsync(Recorded());
 
         await _vm.FeedbackOkCommand.ExecuteAsync(null);
 
+        Assert.Equal(733, _vm.Results.Single().FeedbackId);
         Assert.Equal(TextKeys.InspectionFeedbackAlreadyGiven, _vm.InfoMessage);
         Assert.Null(_vm.ErrorMessage);
         Assert.Equal(TextKeys.InspectionFeedbackConfirmedEarlier, _vm.Results.Single().FeedbackText);
@@ -581,7 +582,11 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
 
         Assert.Single(_dialogs.Calls);
         Assert.Equal(7L, Assert.Single(_feedback.Undone).InspectionId);
+
+        // The feedback the database named when it was recorded, and no other.
+        Assert.Equal([501L], _feedback.UndoneFeedback);
         Assert.False(row.HasFeedback);
+        Assert.Null(row.FeedbackId);
         Assert.Null(row.ConfirmedLabel);
         Assert.Null(row.FeedbackText);
         Assert.Equal(string.Empty, _vm.FeedbackStateText);
@@ -637,7 +642,7 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     [Fact]
     public async Task A_result_confirmed_earlier_elsewhere_can_be_asked_back_too()
     {
-        _feedback.Result = new FeedbackResult(FeedbackStatus.AlreadyGiven);
+        _feedback.Result = new FeedbackResult(FeedbackStatus.AlreadyGiven, FeedbackId: 733);
         await InspectAsync(Recorded());
         await _vm.FeedbackOkCommand.ExecuteAsync(null);
         Assert.Equal(TextKeys.InspectionFeedbackConfirmedEarlier, _vm.FeedbackStateText);
@@ -647,8 +652,52 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
         _feedback.UndoResult = new FeedbackUndoResult(FeedbackUndoStatus.NotOwner);
         await _vm.FeedbackUndoCommand.ExecuteAsync(null);
 
+        // The call names the feedback the database said the inspection has.
+        Assert.Equal([733L], _feedback.UndoneFeedback);
         Assert.Equal(TextKeys.InspectionFeedbackUndoErrorNotOwner, _vm.ErrorMessage);
         Assert.True(_vm.Results.Single().HasFeedback);
+    }
+
+    [Fact]
+    public async Task Undo_is_not_offered_for_a_feedback_the_database_did_not_name()
+    {
+        // Without an id nothing could say which feedback is meant: the mark is shown, Undo is not.
+        _feedback.Result = new FeedbackResult(FeedbackStatus.AlreadyGiven);
+        await InspectAsync(Recorded());
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+
+        Assert.True(_vm.Results.Single().HasFeedback);
+        Assert.False(_vm.CanUndoFeedback);
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Empty(_dialogs.Calls);
+        Assert.Empty(_feedback.Undone);
+    }
+
+    [Fact]
+    public async Task An_undo_tried_again_after_a_lost_answer_names_the_same_feedback_never_a_newer_one()
+    {
+        var row = await ConfirmedAsync();
+        _feedback.UndoException = new DataAccessException("Database call failed.", new InvalidOperationException());
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.True(row.HasFeedback);
+        Assert.Equal(501, row.FeedbackId);
+
+        // Meanwhile the inspection may have received another feedback (another id): the second
+        // attempt still names the one this card showed.
+        _feedback.UndoException = null;
+        _feedback.Result = new FeedbackResult(FeedbackStatus.AlreadyGiven, FeedbackId: 902);
+        _feedback.UndoResult = new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 0, 0);
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.Equal([501L, 501L], _feedback.UndoneFeedback);
+        Assert.False(row.HasFeedback);
+
+        // The result is free in this window; the next answer learns about the newer feedback and names it.
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        Assert.Equal(902, row.FeedbackId);
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Equal([501L, 501L, 902L], _feedback.UndoneFeedback);
     }
 
     [Theory]

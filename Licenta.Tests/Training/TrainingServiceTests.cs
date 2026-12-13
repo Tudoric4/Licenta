@@ -318,7 +318,7 @@ public sealed class TrainingServiceTests : IDisposable
         var patchcore = TrainingTestReports.FileInfo(ProjectPaths.PatchcoreFile);
         Assert.Equal(Convert.FromHexString(patchcore.Sha256), completed.Patchcore.Sha256);
         Assert.Equal(patchcore.Size, completed.Patchcore.Size);
-        Assert.Equal("0.6.0", completed.EngineVersion);
+        Assert.Equal(TrainingTestReports.CurrentEngine, completed.EngineVersion);
         Assert.NotNull(TrainingReportJson.TryParse(completed.Report));
         Assert.Empty(_training.Finished);
 
@@ -411,6 +411,39 @@ public sealed class TrainingServiceTests : IDisposable
         _ml.JobStates.Add(Succeeded(TrainingTestReports.Report(3, 2, 2, 2, 2, [1], missRatePermille: reported, engineVersion: "0.10.0")));
 
         var result = await _service.TrainAsync(ProjectId, new TrainingSettings(1, asked));
+
+        Assert.Equal(TrainingStatus.ResultRejected, result.Status);
+        Assert.Empty(_training.Completed);
+        AssertClosed(TrainingRunDbState.Failed, TrainingErrorCodes.ResultRejected);
+    }
+
+    /// <summary>
+    /// The forms of the engines before 0.10.0 are still read for reports stored long ago, but a
+    /// result that has just come from the server must name its threshold rule.
+    /// </summary>
+    [Theory]
+    [InlineData("0.6.0")]
+    [InlineData("0.8.0")]
+    [InlineData("0.9.0")]
+    [InlineData("0.9.9+cu132")]
+    public async Task A_new_result_in_the_form_of_an_older_engine_is_rejected(string engineVersion)
+    {
+        FilesAppearWithTheJob();
+        var report = TrainingTestReports.Report(3, 2, 2, 2, 2, [1], engineVersion: engineVersion);
+        if (TrainingReportJson.CarriesTradeoff(engineVersion))
+        {
+            // The table 0.9.0 sent, with the row of the run's own rate.
+            report = report with { Validation = report.Validation with { Tradeoff = [new ValidationTradeoffRow(10, 0.42, 0, 0)] } };
+        }
+
+        // In every other way it is the job that was asked for, and a report that is read when stored.
+        var text = TrainingReportJson.Serialize(report);
+        Assert.NotNull(TrainingReportJson.TryParse(text));
+        Assert.DoesNotContain("threshold_rule", text, StringComparison.Ordinal);
+        _ml.JobStates.Clear();
+        _ml.JobStates.Add(Succeeded(report));
+
+        var result = await _service.TrainAsync(ProjectId, Settings);
 
         Assert.Equal(TrainingStatus.ResultRejected, result.Status);
         Assert.Empty(_training.Completed);

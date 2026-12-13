@@ -1801,11 +1801,23 @@ internal sealed class TrainingTestKit
     /// Starts a run with the current stamp; it must be accepted, so the project must have no
     /// live run (see <see cref="SupersedeAsync"/>). A test that will renew the lease passes its
     /// own <paramref name="lease"/> and keeps it; otherwise the run gets a token nobody knows.
+    /// <para>
+    /// It returns only when the server's clock has moved past the run's <c>StartedAt</c>: the
+    /// clock can stand still for several milliseconds, and what a test does next must be later
+    /// than the start for the rules that compare the two times (the undo of a feedback, 011: a
+    /// picture given at the very instant of a start counts as read by that run).
+    /// </para>
     /// </summary>
     internal async Task<StartTrainingRecord> StartAsync(byte[] token, int projectId, byte[]? lease = null)
     {
         var started = await Repository.StartTrainingRunAsync(token, Run(projectId, await StampAsync(token, projectId)), lease ?? NewLease(), CancellationToken.None);
         Assert.Equal(DatasetDbStatus.Done, started.Status);
+        await Dataset.ExecuteAsAdminAsync(
+            """
+            DECLARE @Started datetime2(3) = (SELECT StartedAt FROM dbo.TrainingRuns WHERE TrainingRunId = @Id);
+            WHILE CAST(SYSUTCDATETIME() AS datetime2(3)) <= @Started WAITFOR DELAY '00:00:00.002';
+            """,
+            DatasetTestKit.BigInt("@Id", started.TrainingRunId!.Value));
         return started;
     }
 

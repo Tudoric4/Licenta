@@ -58,12 +58,12 @@ internal sealed class FeedbackService : IFeedbackService
     /// <inheritdoc/>
     /// <exception cref="OperationCanceledException">Cancelled before the database call was sent; nothing was changed.</exception>
     /// <exception cref="DataAccessException">The database call failed; the feedback may have been taken back. No file was deleted.</exception>
-    public Task<FeedbackUndoResult> UndoAsync(InspectionResult result, CancellationToken cancellationToken = default)
+    public Task<FeedbackUndoResult> UndoAsync(InspectionResult result, long feedbackId, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(result);
 
         // The caller is the interface thread: the database call and the file deletions run on the thread pool.
-        return Task.Run(() => UndoCoreAsync(result, cancellationToken), cancellationToken);
+        return Task.Run(() => UndoCoreAsync(result, feedbackId, cancellationToken), cancellationToken);
     }
 
     private static FeedbackResult Refused(FeedbackStatus status) => new(status);
@@ -232,9 +232,9 @@ internal sealed class FeedbackService : IFeedbackService
         return Interpret(record, project.ProjectId, inspectionId, label, current.User.UserId, written);
     }
 
-    private async Task<FeedbackUndoResult> UndoCoreAsync(InspectionResult result, CancellationToken cancellationToken)
+    private async Task<FeedbackUndoResult> UndoCoreAsync(InspectionResult result, long feedbackId, CancellationToken cancellationToken)
     {
-        if (result is not { IsRecorded: true, InspectionId: > 0 })
+        if (result is not { IsRecorded: true, InspectionId: > 0 } || feedbackId <= 0)
         {
             return new FeedbackUndoResult(FeedbackUndoStatus.InvalidInput);
         }
@@ -251,8 +251,10 @@ internal sealed class FeedbackService : IFeedbackService
         try
         {
             // The row first. Not cancelled once sent; when the call fails nothing is deleted
-            // here: the files are named only by the answer, and the row may still exist.
-            record = await _feedback.UndoFeedbackAsync(current.Token, inspectionId, CancellationToken.None).ConfigureAwait(false);
+            // here: the files are named only by the answer, and the row may still exist. The
+            // call names the feedback, so sending it again can only take back the same one, and
+            // an undo already applied answers Done again with the same keys.
+            record = await _feedback.UndoFeedbackAsync(current.Token, inspectionId, feedbackId, CancellationToken.None).ConfigureAwait(false);
         }
         catch (DataAccessException ex)
         {
@@ -275,6 +277,8 @@ internal sealed class FeedbackService : IFeedbackService
 
                 // The keys come from the database, which is what decided the rows are gone. A
                 // file that stays behind only takes up space: nothing looks for pictures on disk.
+                // For an undo answered a second time the files may be gone already; a delete that
+                // fails is only logged.
                 var removed = false;
                 if (record is { StorageKey: { } storageKey, FileKey: { } fileKey, Format: { } format })
                 {
@@ -330,11 +334,11 @@ internal sealed class FeedbackService : IFeedbackService
         switch (record.Status)
         {
             case FeedbackDbStatus.Done:
-                if (record is not { Outcome: { } dbOutcome, PendingCount: >= 0 and var pending, RetrainThreshold: >= 0 and var threshold }
+                if (record is not { FeedbackId: > 0 and var feedbackId, Outcome: { } dbOutcome, PendingCount: >= 0 and var pending, RetrainThreshold: >= 0 and var threshold }
                     || (dbOutcome == FeedbackDbOutcome.Added) != record.ImageId.HasValue)
                 {
                     // What the row is cannot be known: the files are kept, as for a failed call.
-                    throw ContractViolation("The outcome or the queue is missing.");
+                    throw ContractViolation("The feedback id, the outcome or the queue is missing.");
                 }
 
                 var outcome = ToOutcome(dbOutcome);
@@ -345,7 +349,7 @@ internal sealed class FeedbackService : IFeedbackService
                 }
 
                 _logger.FeedbackRecorded(inspectionId, projectId, label, outcome, userId);
-                return new FeedbackResult(FeedbackStatus.Done, outcome, pending, threshold);
+                return new FeedbackResult(FeedbackStatus.Done, outcome, pending, threshold, feedbackId);
 
             case FeedbackDbStatus.Unauthorized:
                 status = FeedbackStatus.NotAuthorized;
@@ -354,8 +358,16 @@ internal sealed class FeedbackService : IFeedbackService
                 status = FeedbackStatus.InvalidInput;
                 break;
             case FeedbackDbStatus.Duplicate:
-                status = FeedbackStatus.AlreadyGiven;
-                break;
+                // Nothing was written for it. The feedback the inspection already has is named,
+                // so that the page can ask for exactly that one back.
+                CleanUp(written);
+                if (record.FeedbackId is not > 0)
+                {
+                    throw ContractViolation("The feedback the inspection already has is not named.");
+                }
+
+                _logger.FeedbackNotRecorded(inspectionId, nameof(FeedbackStatus.AlreadyGiven));
+                return new FeedbackResult(FeedbackStatus.AlreadyGiven, FeedbackId: record.FeedbackId);
             case FeedbackDbStatus.NotFound:
                 status = FeedbackStatus.NotFound;
                 break;

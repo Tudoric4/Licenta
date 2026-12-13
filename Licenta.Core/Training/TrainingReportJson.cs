@@ -125,6 +125,12 @@ public static class TrainingReportJson
     private const string RuleBalanced = "balanced";
     private const string RuleMaxMissRate = "max_miss_rate";
 
+    /// <summary>
+    /// The rates of <c>validation.tradeoff</c> from engine 0.10.0 on (docs/api.md), ascending; the
+    /// run's own rate is added only when its threshold came from the limit rule.
+    /// </summary>
+    private static readonly int[] TradeoffRatesPermille = [0, 5, 10, 20, 30, 50, 100];
+
     /// <summary>The first engine version that sends <c>validation.tradeoff</c>.</summary>
     private static readonly (int Major, int Minor) TradeoffSince = (0, 9);
 
@@ -415,11 +421,11 @@ public static class TrainingReportJson
 
         var dataset = ParseDataset(root.GetProperty("dataset"));
         var models = ParseModels(root.GetProperty("models"));
-        var validation = ParseValidation(root.GetProperty("validation"), engineVersion!);
+        var validation = ParseValidation(root.GetProperty("validation"), engineVersion!, dataset);
         var test = ParseTest(root.GetProperty("test"));
 
-        // The parts of one report describe the same dataset.
-        Require(validation.Ok == dataset.TrainOk && validation.Defect == dataset.TrainDefect);
+        // The parts of one report describe the same dataset (the validation part is checked
+        // against the training part in ParseValidation).
         Require(test.Ok == dataset.TestOk && test.Defect == dataset.TestDefect);
         Require(test.DefectTypes.Select(t => t.ClassIndex).SequenceEqual(dataset.DefectTypes.Select(t => t.ClassIndex)));
 
@@ -479,12 +485,15 @@ public static class TrainingReportJson
         return new ModelFileInfo(expectedName, sha!, size);
     }
 
-    private static TrainingValidation ParseValidation(JsonElement element, string engineVersion)
+    private static TrainingValidation ParseValidation(JsonElement element, string engineVersion, TrainingDatasetSummary dataset)
     {
         var ok = Int(element.GetProperty("ok"), 0, MaxCount);
         var defect = Int(element.GetProperty("defect"), 0, MaxCount);
         var images = Int(element.GetProperty("images"), 0, MaxCount);
         Require(images == ok + defect);
+
+        // The validation predictions are the training part of the dataset of the same report.
+        Require(ok == dataset.TrainOk && defect == dataset.TrainDefect);
 
         // From 0.10.0 the report names the threshold rule, and the miss rate is null exactly for
         // the automatic one. An older report has neither rule nor null: its rate is a number, as
@@ -528,17 +537,78 @@ public static class TrainingReportJson
                 Int(balancedElement.GetProperty("false_rejects"), 0, ok));
             Require(missRate is not null
                 || (balanced.Threshold == validation.Threshold && balanced.Missed == validation.Missed && balanced.FalseRejects == validation.FalseRejects));
+
+            // And it really is the best the report itself knows of: the threshold in use never
+            // does better by the automatic rule's own measure.
+            Require(!BeatsBalanced(validation.Missed, validation.FalseRejects, balanced, dataset));
             validation = validation with { Balanced = balanced };
         }
 
         if (element.TryGetProperty("tradeoff", out var tradeoff))
         {
-            return validation with { Tradeoff = ParseTradeoff(tradeoff, validation) };
+            var rows = ParseTradeoff(tradeoff, validation);
+            if (validation.Balanced is { } best)
+            {
+                // From 0.10.0: exactly the rates of the contract, and no row beats the automatic rule.
+                Require(HasContractRates(rows, validation.MaxMissRatePermille));
+                foreach (var row in rows)
+                {
+                    Require(!BeatsBalanced(row.Missed, row.FalseRejects, best, dataset));
+                }
+            }
+
+            return validation with { Tradeoff = rows };
         }
 
         // Only a report of an engine older than the field (one stored before it) may lack it.
         Require(!CarriesTradeoff(engineVersion));
         return validation;
+    }
+
+    /// <summary>
+    /// What the automatic rule minimises, as the server compares it (docs/api.md): the missed-defect
+    /// rate plus the false-reject rate, <c>missed / defect + false_rejects / ok</c>, multiplied by
+    /// <c>defect × ok</c> so that it is an exact integer. The counts are those of the training
+    /// part of the report's own dataset; at most 20 000 × 20 000 each, far inside a long.
+    /// </summary>
+    private static long BalancedCost(int missed, int falseRejects, TrainingDatasetSummary dataset) =>
+        ((long)missed * dataset.TrainOk) + ((long)falseRejects * dataset.TrainDefect);
+
+    /// <summary>
+    /// True when a threshold with these numbers would have been chosen by the automatic rule
+    /// instead of <paramref name="balanced"/>: a lower sum of the two rates, or the same sum with
+    /// fewer missed defects (the rule's tie-break). Every threshold a report names is one of the
+    /// candidates of that rule, so a report of the server never has one; equal sums with at least
+    /// as many missed defects (a tie the rule resolved) are accepted.
+    /// </summary>
+    private static bool BeatsBalanced(int missed, int falseRejects, BalancedThreshold balanced, TrainingDatasetSummary dataset)
+    {
+        var cost = BalancedCost(missed, falseRejects, dataset);
+        var best = BalancedCost(balanced.Missed, balanced.FalseRejects, dataset);
+        return cost < best || (cost == best && missed < balanced.Missed);
+    }
+
+    /// <summary>
+    /// Whether the rows (ascending by rate, each rate once: <see cref="ParseTradeoff"/>) are
+    /// exactly the rates of the contract, plus the run's own rate when it has one.
+    /// </summary>
+    private static bool HasContractRates(List<ValidationTradeoffRow> rows, int? ownRate)
+    {
+        var expected = TradeoffRatesPermille.Length + (ownRate is { } own && Array.IndexOf(TradeoffRatesPermille, own) < 0 ? 1 : 0);
+        if (rows.Count != expected)
+        {
+            return false;
+        }
+
+        foreach (var row in rows)
+        {
+            if (row.MaxMissRatePermille != ownRate && Array.IndexOf(TradeoffRatesPermille, row.MaxMissRatePermille) < 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -578,7 +648,9 @@ public static class TrainingReportJson
     /// The rows of <c>validation.tradeoff</c>: ascending by rate, each within what its rate allows,
     /// moving the way a threshold can (up the rates: threshold and misses never lower, false
     /// rejects never higher), and the row of the run's own rate equal to the run's numbers. A run
-    /// that used the automatic rule has no rate of its own, so no row is asked for.
+    /// that used the automatic rule has no rate of its own, so no row is asked for. Which rates
+    /// the rows must be, and how they stand to the automatic rule, is checked by the caller for
+    /// the engines that promise it (0.10.0 and later).
     /// </summary>
     private static List<ValidationTradeoffRow> ParseTradeoff(JsonElement element, TrainingValidation validation)
     {

@@ -1216,7 +1216,7 @@
     <value>Același seed și aceleași date dau aceleași părți și aceeași ordine a datelor.</value>
   </data>
   <data name="Training_MissRate" xml:space="preserve">
-    <value>Defecte ratate acceptate (%)</value>
+    <value>Limită de defecte ratate (%)</value>
   </data>
   <data name="Training_MissRate_Help" xml:space="preserve">
     <value>Pragul de decizie se alege astfel încât cel mult această parte din defecte să fie ratată pe predicțiile de validare.</value>
@@ -1228,10 +1228,10 @@
     <value>Automat (echilibrat)</value>
   </data>
   <data name="Training_Threshold_Automatic_Help" xml:space="preserve">
-    <value>Pragul de decizie se alege acolo unde rata defectelor ratate și rata rebuturilor false, adunate, sunt cele mai mici pe predicțiile de validare.</value>
+    <value>Pragul de decizie se alege acolo unde suma dintre rata defectelor ratate și rata rebuturilor false este cea mai mică pe predicțiile de validare.</value>
   </data>
   <data name="Training_Threshold_Limit" xml:space="preserve">
-    <value>Limitează defectele ratate (%)</value>
+    <value>Limită de defecte ratate (%)</value>
   </data>
   <data name="Training_Start" xml:space="preserve">
     <value>Pornește antrenarea</value>
@@ -1366,7 +1366,7 @@
     <value>Datasetul s-a schimbat în timp ce pornea antrenarea. Încearcă din nou.</value>
   </data>
   <data name="Training_Err_InvalidSettings" xml:space="preserve">
-    <value>Seed-ul trebuie să fie un număr întreg de la {0} la {1}, iar defectele ratate acceptate un procent de la {2} la {3}, cu cel mult o zecimală.</value>
+    <value>Seed-ul trebuie să fie un număr întreg de la {0} la {1}, iar limita de defecte ratate un procent de la {2} la {3}, cu cel mult o zecimală.</value>
   </data>
   <data name="Training_Err_InvalidSeed" xml:space="preserve">
     <value>Seed-ul trebuie să fie un număr întreg de la {0} la {1}.</value>
@@ -1456,16 +1456,16 @@
     <value>AUROC: {0} (PatchCore: {1}, SegFormer: {2}, U-Net++: {3})</value>
   </data>
   <data name="Training_Validation_Threshold" xml:space="preserve">
-    <value>Pragul de decizie: {0}, ales pentru cel mult {1}% defecte ratate. La acest prag: defecte ratate: {2}, rebuturi false: {3}.</value>
+    <value>Pragul de decizie: {0}, ales cu o limită de defecte ratate de {1}%. La acest prag: defecte ratate: {2}, rebuturi false: {3}.</value>
   </data>
   <data name="Training_Validation_ThresholdAutomatic" xml:space="preserve">
-    <value>Pragul de decizie: {0}, ales automat (suma cea mai mică dintre rata defectelor ratate și rata rebuturilor false). La acest prag: defecte ratate: {1}, rebuturi false: {2}.</value>
+    <value>Pragul de decizie: {0}, ales automat (cea mai mică sumă a ratei defectelor ratate și a ratei rebuturilor false). La acest prag: defecte ratate: {1}, rebuturi false: {2}.</value>
   </data>
   <data name="Training_FalseRejectWarning_Automatic" xml:space="preserve">
-    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Regula automată a ales deja pragul cu cele mai puține greșeli în total, deci modelele nu pot deosebi aceste piese bune de defecte: datasetul are nevoie de poze mai multe sau mai clare, cu etichetele și măștile verificate. Ca să fie respinse mai puține piese bune cu prețul mai multor defecte ratate, antrenează din nou cu o limită pentru defectele ratate; tabelul de mai jos arată cât ar costa fiecare limită.</value>
+    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Regula automată a ales deja pragul cu cea mai mică sumă a ratei defectelor ratate și a ratei rebuturilor false, deci modelele nu separă bine aceste piese bune de defecte: datasetul are nevoie de poze mai multe sau mai clare, cu etichetele și măștile verificate. Ca să fie respinse mai puține piese bune cu prețul mai multor defecte ratate, antrenează din nou cu o limită de defecte ratate; tabelul de mai jos arată cât ar costa fiecare limită.</value>
   </data>
   <data name="Training_FalseRejectWarning" xml:space="preserve">
-    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Antrenează din nou cu o rată de ratări permisă mai mare ca să fie respinse mai puține piese bune.</value>
+    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Ca să fie respinse mai puține piese bune, antrenează din nou cu o limită de defecte ratate mai mare sau cu regula automată; rândul „Automată” din tabelul de mai jos arată ce ar da această regulă.</value>
   </data>
   <data name="Training_Tradeoff_Title" xml:space="preserve">
     <value>Ce ar costa fiecare regulă a pragului (validare)</value>
@@ -1507,7 +1507,7 @@
     <value>{0}: defecte ratate {1}, piese bune respinse {2}, prag {3}</value>
   </data>
   <data name="Training_FalseRejectWarning_AtMaximum" xml:space="preserve">
-    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Rata de ratări permisă este deja la maximum: datasetul are nevoie de poze cu defect mai clare sau mai multe.</value>
+    <value>Cu acest prag, {0} din {1} piese bune au fost respinse în validare ({2}%). Câteva defecte pe care modelele nu le pot deosebi de o piesă bună trag pragul în jos. Limita de defecte ratate este deja la maximum: datasetul are nevoie de poze cu defect mai clare sau mai multe. Poți antrena din nou și cu regula automată; rândul „Automată” din tabelul de mai jos arată ce ar da această regulă.</value>
   </data>
   <data name="Training_ChampionConfirm_Title" xml:space="preserve">
     <value>Faci acest model champion?</value>
@@ -1546,7 +1546,7 @@
     <value>Model: versiunea {0}</value>
   </data>
   <data name="Training_Run_Settings" xml:space="preserve">
-    <value>Seed: {0}; defecte ratate acceptate: {1}%; imagini de test: {2}</value>
+    <value>Seed: {0}; limită de defecte ratate: {1}%; imagini de test: {2}</value>
   </data>
   <data name="Training_Run_SettingsAutomatic" xml:space="preserve">
     <value>Seed: {0}; prag: automat; imagini de test: {1}</value>
@@ -1846,7 +1846,7 @@
     <value>Acest feedback a fost dat de alt utilizator. Doar el sau un administrator îl poate retrage.</value>
   </data>
   <data name="Inspection_Feedback_Undo_Err_Used" xml:space="preserve">
-    <value>Imaginea a fost deja folosită la o re-antrenare, deci feedback-ul nu mai poate fi retras de aici. Cere unui administrator să corecteze sau să șteargă imaginea din pagina Dataset.</value>
+    <value>Imaginea a fost deja folosită la o antrenare sau la o re-antrenare, deci feedback-ul nu mai poate fi retras de aici. Cere unui administrator să corecteze sau să șteargă imaginea din pagina Dataset.</value>
   </data>
   <data name="Inspection_Feedback_Undo_Err_Running" xml:space="preserve">
     <value>O antrenare sau o re-antrenare a acestui proiect este în curs. Încearcă din nou după ce se termină.</value>

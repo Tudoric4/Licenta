@@ -1216,7 +1216,7 @@
     <value>The same seed and the same data give the same folds and the same order of the data.</value>
   </data>
   <data name="Training_MissRate" xml:space="preserve">
-    <value>Missed defects allowed (%)</value>
+    <value>Limit on missed defects (%)</value>
   </data>
   <data name="Training_MissRate_Help" xml:space="preserve">
     <value>The decision threshold is chosen so that at most this share of the defects is missed on the validation predictions.</value>
@@ -1231,7 +1231,7 @@
     <value>The decision threshold is chosen where the missed-defect rate and the false-reject rate, added together, are smallest on the validation predictions.</value>
   </data>
   <data name="Training_Threshold_Limit" xml:space="preserve">
-    <value>Limit missed defects (%)</value>
+    <value>Limit on missed defects (%)</value>
   </data>
   <data name="Training_Start" xml:space="preserve">
     <value>Start training</value>
@@ -1366,7 +1366,7 @@
     <value>The dataset changed while the training was starting. Try again.</value>
   </data>
   <data name="Training_Err_InvalidSettings" xml:space="preserve">
-    <value>The seed must be a whole number from {0} to {1}, and the missed defects allowed a percentage from {2} to {3}, with at most one decimal.</value>
+    <value>The seed must be a whole number from {0} to {1}, and the limit on missed defects a percentage from {2} to {3}, with at most one decimal.</value>
   </data>
   <data name="Training_Err_InvalidSeed" xml:space="preserve">
     <value>The seed must be a whole number from {0} to {1}.</value>
@@ -1456,16 +1456,16 @@
     <value>AUROC: {0} (PatchCore: {1}, SegFormer: {2}, U-Net++: {3})</value>
   </data>
   <data name="Training_Validation_Threshold" xml:space="preserve">
-    <value>Decision threshold: {0}, chosen for missed defects of at most {1}%. At this threshold: missed defects: {2}, false rejects: {3}.</value>
+    <value>Decision threshold: {0}, chosen with a limit on missed defects of {1}%. At this threshold: missed defects: {2}, false rejects: {3}.</value>
   </data>
   <data name="Training_Validation_ThresholdAutomatic" xml:space="preserve">
     <value>Decision threshold: {0}, chosen automatically (the smallest sum of the missed-defect rate and the false-reject rate). At this threshold: missed defects: {1}, false rejects: {2}.</value>
   </data>
   <data name="Training_FalseRejectWarning_Automatic" xml:space="preserve">
-    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). The automatic rule already chose the threshold with the fewest mistakes overall, so the models cannot tell these good parts from defects: the dataset needs more or clearer pictures, with labels and masks checked. To reject fewer good parts at the price of more missed defects, train again with a limit on missed defects; the table below shows what each limit would cost.</value>
+    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). The automatic rule already chose the threshold with the smallest sum of the missed-defect rate and the false-reject rate, so the models do not separate these good parts from defects well: the dataset needs more or clearer pictures, with labels and masks checked. To reject fewer good parts at the price of more missed defects, train again with a limit on missed defects; the table below shows what each limit would cost.</value>
   </data>
   <data name="Training_FalseRejectWarning" xml:space="preserve">
-    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. Train again with a higher allowed miss rate to reject fewer good parts.</value>
+    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. To reject fewer good parts, train again with a higher limit on missed defects or with the automatic rule; the "Automatic" row of the table below shows what that rule would give.</value>
   </data>
   <data name="Training_Tradeoff_Title" xml:space="preserve">
     <value>What each threshold rule would cost (validation)</value>
@@ -1507,7 +1507,7 @@
     <value>{0}: defects missed {1}, good parts rejected {2}, threshold {3}</value>
   </data>
   <data name="Training_FalseRejectWarning_AtMaximum" xml:space="preserve">
-    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. The allowed miss rate is already at its maximum: the dataset needs clearer or more defect pictures.</value>
+    <value>With this threshold, {0} of {1} good parts were rejected in validation ({2}%). A few defects that the models cannot tell from a good part pull the threshold down. The limit on missed defects is already at its maximum: the dataset needs clearer or more defect pictures. You can also train again with the automatic rule; the "Automatic" row of the table below shows what that rule would give.</value>
   </data>
   <data name="Training_ChampionConfirm_Title" xml:space="preserve">
     <value>Make this model the champion?</value>
@@ -1546,7 +1546,7 @@
     <value>Model: version {0}</value>
   </data>
   <data name="Training_Run_Settings" xml:space="preserve">
-    <value>Seed: {0}; missed defects allowed: {1}%; test images: {2}</value>
+    <value>Seed: {0}; limit on missed defects: {1}%; test images: {2}</value>
   </data>
   <data name="Training_Run_SettingsAutomatic" xml:space="preserve">
     <value>Seed: {0}; threshold: automatic; test images: {1}</value>
@@ -1846,7 +1846,7 @@
     <value>This feedback was given by another user. Only that user or an administrator can take it back.</value>
   </data>
   <data name="Inspection_Feedback_Undo_Err_Used" xml:space="preserve">
-    <value>The picture was already used by a re-training, so the feedback can no longer be taken back here. Ask an administrator to correct or delete the picture on the Dataset page.</value>
+    <value>The picture was already used by a training or a re-training, so the feedback can no longer be taken back here. Ask an administrator to correct or delete the picture on the Dataset page.</value>
   </data>
   <data name="Inspection_Feedback_Undo_Err_Running" xml:space="preserve">
     <value>A training or a re-training of this project is in progress. Try again after it has finished.</value>

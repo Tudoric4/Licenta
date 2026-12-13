@@ -54,6 +54,14 @@ class SegmentationRecipe:
     dice_weight: float = 1.0
     """Loss = cross-entropy + Dice of the defect channels. Cross-entropy alone is dominated by
     the background on tiny defects; Dice is insensitive to that imbalance."""
+    dice_present_only: bool = False
+    """Leave a defect class out of the batch Dice mean when no picture of the batch has it.
+    For an absent class the Dice term is minimised by driving its probability to zero on
+    every pixel; on a small, low-contrast class SegFormer then never recovers (measured on a
+    real dataset: the class stayed dead in 4 of 5 runs without this, alive in 5 of 5 with it,
+    the other class unchanged). Cross-entropy still penalises false defects on such batches.
+    Off for U-Net++, which learns the same class with the plain term and was not measured
+    with the other one at the full schedule."""
     patience: int = 10
     """Epochs without improvement of the validation Dice before stopping."""
     min_epochs: int = 10
@@ -68,7 +76,7 @@ class SegmentationRecipe:
 
 
 SEGMENTATION_RECIPES: Final[Mapping[str, SegmentationRecipe]] = {
-    "segformer": SegmentationRecipe(batch_size=8, learning_rate=2e-4),
+    "segformer": SegmentationRecipe(batch_size=8, learning_rate=2e-4, dice_present_only=True),
     "unetpp": SegmentationRecipe(batch_size=8, learning_rate=3e-4),
 }
 DEFAULT_RECIPE: Final = SegmentationRecipe()
@@ -186,7 +194,9 @@ def train_network(
                     optimizer.zero_grad(set_to_none=True)
                     with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=use_amp):
                         logits = network(x)
-                    loss = segmentation_loss(torch, logits.float(), y, recipe.dice_weight)
+                    loss = segmentation_loss(
+                        torch, logits.float(), y, recipe.dice_weight, recipe.dice_present_only
+                    )
                     scaler.scale(loss).backward()
                     scaler.unscale_(optimizer)
                     torch.nn.utils.clip_grad_norm_(network.parameters(), recipe.gradient_clip)
@@ -236,9 +246,15 @@ def _better(score: tuple[float, float], best: tuple[float, float]) -> bool:
     return abs(score[0] - best[0]) <= _IMPROVEMENT and score[1] > best[1]
 
 
-def segmentation_loss(torch: Any, logits: Any, targets: Any, dice_weight: float) -> Any:
+def segmentation_loss(
+    torch: Any, logits: Any, targets: Any, dice_weight: float, present_only: bool = False
+) -> Any:
     """Cross-entropy (ignoring IGNORE_INDEX) + (1 - mean Dice of the defect channels), Dice
-    summed over the whole batch so a batch of OK pictures still penalises false defects."""
+    summed over the whole batch so a batch of OK pictures still penalises false defects.
+
+    With ``present_only`` the mean runs over the defect classes that occur in the batch's
+    targets; a batch with none of them has only the cross-entropy term (see
+    ``SegmentationRecipe.dice_present_only``)."""
     functional = torch.nn.functional
     cross_entropy = functional.cross_entropy(logits, targets, ignore_index=IGNORE_INDEX)
     channels = logits.shape[1]
@@ -252,6 +268,11 @@ def segmentation_loss(torch: Any, logits: Any, targets: Any, dice_weight: float)
     intersection = (probabilities * one_hot * valid).sum(dim=dims)[1:]
     denominator = ((probabilities + one_hot) * valid).sum(dim=dims)[1:]
     dice = (2.0 * intersection + 1.0) / (denominator + 1.0)
+    if present_only:
+        present = (one_hot * valid).sum(dim=dims)[1:] > 0
+        if not bool(present.any()):
+            return cross_entropy
+        dice = dice[present]
     return cross_entropy + dice_weight * (1.0 - dice.mean())
 
 
@@ -276,7 +297,8 @@ def _validate(
             images = store.images(batch_ids, PURPOSE_SEGMENTATION_VALIDATION, name, fold)
             targets = torch.from_numpy(store.targets(batch_ids, PURPOSE_SEGMENTATION_VALIDATION, name, fold)).to(device).long()
             logits = _forward(torch, network, to_input(torch, images, device, IMAGENET_MEAN, IMAGENET_STD), device)
-            losses.append(float(segmentation_loss(torch, logits, targets, recipe.dice_weight)) * len(batch_ids))
+            loss = segmentation_loss(torch, logits, targets, recipe.dice_weight, recipe.dice_present_only)
+            losses.append(float(loss) * len(batch_ids))
             predicted = logits.max(dim=1).indices != 0
             truth = (targets != 0) & (targets != IGNORE_INDEX)
             known = targets != IGNORE_INDEX

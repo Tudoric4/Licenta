@@ -22,7 +22,7 @@ internal enum FeedbackDbStatus : byte
     Conflict = 5,
     Archived = 6,
 
-    /// <summary>The project has a live training run (for an undo, also a running re-training).</summary>
+    /// <summary>The project has a live training run (for an undo, also a running re-training or a run that may still learn from the picture).</summary>
     InUse = 7,
 
     /// <summary>Only <c>usp_Feedback_Undo</c>: the feedback is another user's and the session is not an Admin's.</summary>
@@ -109,7 +109,11 @@ internal sealed record NewFeedback(
     byte[]? MaskSha256,
     int? DefectPixels);
 
-/// <summary>Result of <c>usp_Feedback_Add</c>; everything but Status is set only when Status is Done.</summary>
+/// <summary>
+/// Result of <c>usp_Feedback_Add</c>; everything but Status is set only when Status is Done,
+/// except <see cref="FeedbackId"/>, which is also set when Status is Duplicate: the feedback the
+/// inspection already has.
+/// </summary>
 internal sealed record AddFeedbackRecord(
     FeedbackDbStatus Status,
     long? FeedbackId = null,
@@ -122,7 +126,9 @@ internal sealed record AddFeedbackRecord(
 /// Result of <c>usp_Feedback_Undo</c>; everything but Status is set only when Status is Done.
 /// <see cref="StorageKey"/>, <see cref="FileKey"/> and <see cref="Format"/> are set exactly when a
 /// picture was removed from the dataset (its files are then deleted by the caller);
-/// <see cref="MaskKey"/> only if that picture had a mask.
+/// <see cref="MaskKey"/> only if that picture had a mask. The same undo sent again is answered
+/// Done with the same keys (nothing is written), so files whose first answer was lost can still
+/// be deleted.
 /// </summary>
 internal sealed record UndoFeedbackRecord(
     FeedbackDbStatus Status,
@@ -210,18 +216,22 @@ internal interface IFeedbackRepository
 {
     /// <summary>
     /// Any active user. InvalidInput: a value breaks a rule; NotFound: no such inspection;
-    /// Archived; Duplicate: the inspection already has a feedback; Conflict: the project has
-    /// reached the image limit of a training run.
+    /// Archived; Duplicate: the inspection already has a feedback (its id comes with the answer);
+    /// Conflict: the project has reached the image limit of a training run.
     /// </summary>
     Task<AddFeedbackRecord> AddFeedbackAsync(byte[] sessionToken, NewFeedback feedback, CancellationToken cancellationToken);
 
     /// <summary>
     /// Any active user; the database decides whether the feedback is theirs to take back (the
-    /// user who gave it, or an Admin). InvalidInput; NotFound: the inspection has no feedback;
-    /// NotOwner; Archived; Conflict: the picture was used by a re-training; InUse: a re-training
-    /// of the project is running or a training run is live.
+    /// user who gave it, or an Admin). The call names one feedback, by its id and its inspection:
+    /// a feedback given later on the same inspection is never touched. InvalidInput; NotFound:
+    /// that feedback does not exist (any more); NotOwner; Archived; Conflict: a model may have
+    /// learned from the picture (a re-training took it, or a training run that succeeded started
+    /// after the feedback was given); InUse: a re-training of the project is running, a training
+    /// run is live, or a run that started after the feedback is still running. Done is also the
+    /// answer to the repetition of an undo already applied, by the same user or an Admin.
     /// </summary>
-    Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, CancellationToken cancellationToken);
+    Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, long feedbackId, CancellationToken cancellationToken);
 
     /// <summary>Any active user.</summary>
     Task<RetrainingQueueRecord> ListRetrainingQueueAsync(byte[] sessionToken, CancellationToken cancellationToken);

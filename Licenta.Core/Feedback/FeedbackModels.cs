@@ -57,13 +57,16 @@ public enum FeedbackOutcome
 /// <summary>
 /// Result of a feedback. <see cref="Outcome"/>, <see cref="PendingCount"/> and
 /// <see cref="RetrainThreshold"/> are set only when Status is Done. The re-training is due when
-/// the threshold is above 0 and the pending count has reached it.
+/// the threshold is above 0 and the pending count has reached it. <see cref="FeedbackId"/> names
+/// the feedback the inspection now has: the one just recorded (Done) or the one it already had
+/// (AlreadyGiven); it is what <see cref="IFeedbackService.UndoAsync"/> takes back.
 /// </summary>
 public sealed record FeedbackResult(
     FeedbackStatus Status,
     FeedbackOutcome? Outcome = null,
     int? PendingCount = null,
-    int? RetrainThreshold = null)
+    int? RetrainThreshold = null,
+    long? FeedbackId = null)
 {
     public bool RetrainingDue => RetrainThreshold is > 0 && PendingCount >= RetrainThreshold;
 }
@@ -76,10 +79,10 @@ public enum FeedbackUndoStatus
 
     NotAuthorized,
 
-    /// <summary>The result is not a recorded inspection.</summary>
+    /// <summary>The result is not a recorded inspection, or no feedback was named.</summary>
     InvalidInput,
 
-    /// <summary>The inspection has no feedback (any more): there is nothing to take back.</summary>
+    /// <summary>The feedback named does not exist (any more): there is nothing to take back.</summary>
     NoFeedback,
 
     /// <summary>The feedback was given by another user; only that user or an administrator may take it back.</summary>
@@ -88,7 +91,7 @@ public enum FeedbackUndoStatus
     /// <summary>The project is archived.</summary>
     ProjectUnavailable,
 
-    /// <summary>The confirmed picture was already used by a re-training; an administrator corrects it on the Dataset page.</summary>
+    /// <summary>A model may already have learned from the confirmed picture (a training or a re-training used it); an administrator corrects it on the Dataset page.</summary>
     AlreadyUsed,
 
     /// <summary>A training or a re-training of the project is in progress; try again when it has ended.</summary>
@@ -119,11 +122,14 @@ public interface IFeedbackService
     Task<FeedbackResult> SubmitAsync(InspectionProject project, InspectionResult result, FeedbackLabel label, byte[]? maskPng = null, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Takes back the feedback of a recorded inspection (docs/feedback.md, "IFeedbackService"). The
-    /// database decides who may (the user who gave it, or an administrator) and until when (not
-    /// after a re-training used the picture, not while one is in progress). The row goes first;
-    /// the files of the removed picture are deleted only after the database said so. Runs on a
-    /// background thread; once sent, the database call is not cancelled.
+    /// Takes back one feedback of a recorded inspection (docs/feedback.md, "IFeedbackService"):
+    /// the one named by <paramref name="feedbackId"/> (<see cref="FeedbackResult.FeedbackId"/>),
+    /// never a feedback given on the same inspection since. The database decides who may (the
+    /// user who gave it, or an administrator) and until when (not after a training or a
+    /// re-training used the picture, not while one is in progress). The row goes first; the files
+    /// of the removed picture are deleted only after the database said so. A call whose answer
+    /// was lost can be sent again: it is answered as the same success and deletes the files.
+    /// Runs on a background thread; once sent, the database call is not cancelled.
     /// </summary>
-    Task<FeedbackUndoResult> UndoAsync(InspectionResult result, CancellationToken cancellationToken = default);
+    Task<FeedbackUndoResult> UndoAsync(InspectionResult result, long feedbackId, CancellationToken cancellationToken = default);
 }
