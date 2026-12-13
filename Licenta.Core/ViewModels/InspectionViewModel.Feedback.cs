@@ -16,7 +16,8 @@ namespace Licenta.Core.ViewModels;
 /// The feedback part of the Inspection page (docs/feedback.md, "Paginile"): for a recorded result,
 /// the user says whether it is really OK or NOK; NOK opens a quick Brush with the predicted map
 /// already drawn. Feedback can be given while an inspection runs and after it stopped, on any
-/// result of the list.
+/// result of the list, and taken back ("Undo") after a confirmation; the database decides whether
+/// it still can be.
 /// </summary>
 public sealed partial class InspectionViewModel
 {
@@ -48,7 +49,7 @@ public sealed partial class InspectionViewModel
     /// <summary>True while the quick Brush of a NOK answer is open in place of the picture.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanBrushPaint), nameof(BrushHint))]
-    [NotifyCanExecuteChangedFor(nameof(FeedbackOkCommand), nameof(FeedbackNokCommand), nameof(FeedbackSaveCommand), nameof(FeedbackCancelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FeedbackOkCommand), nameof(FeedbackNokCommand), nameof(FeedbackSaveCommand), nameof(FeedbackCancelCommand), nameof(FeedbackUndoCommand))]
     public partial bool IsBrushOpen { get; private set; }
 
     /// <summary>The picture the quick Brush draws on, as PNG.</summary>
@@ -70,6 +71,13 @@ public sealed partial class InspectionViewModel
 
     /// <summary>True while OK and NOK can be answered for that result (not answered yet in this window).</summary>
     public bool CanGiveFeedback => _feedbackTarget is { CanTakeFeedback: true, HasFeedback: false };
+
+    /// <summary>
+    /// True while the feedback of that result can be asked back: the result is marked as confirmed,
+    /// in this window or earlier. Whose feedback it is, and whether it can still be taken back,
+    /// is the database's decision.
+    /// </summary>
+    public bool CanUndoFeedback => _feedbackTarget is { CanTakeFeedback: true, HasFeedback: true };
 
     /// <summary>
     /// The name of the result the feedback is about (during a camera run, the chosen row, not the
@@ -182,7 +190,58 @@ public sealed partial class InspectionViewModel
     [RelayCommand(CanExecute = nameof(CanCancelBrush))]
     public void FeedbackCancel() => CloseBrush();
 
+    /// <summary>
+    /// Takes back the feedback of the result the card names, after a confirmation. The result is
+    /// the one named when the user pressed, whatever the list does while the question is open.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanUndo))]
+    public async Task FeedbackUndoAsync()
+    {
+        if (!CanUndo() || _feedbackTarget is not { } item)
+        {
+            return;
+        }
+
+        ClearMessages();
+
+        // Nothing else is answered or sent while the question is open or the call is on its way.
+        SetSending(true);
+        try
+        {
+            var confirmed = await _dialogs.ConfirmAsync(
+                Localizer[TextKeys.InspectionFeedbackUndoTitle],
+                Localizer.Format(TextKeys.InspectionFeedbackUndoMessage, item.Title),
+                Localizer[TextKeys.InspectionFeedbackUndoConfirm],
+                Localizer[TextKeys.CommonCancel],
+                ScopeToken);
+            if (!confirmed || !item.HasFeedback)
+            {
+                return;
+            }
+
+            var result = await _feedback.UndoAsync(item.Result, ScopeToken);
+            await ShowUndoResultAsync(item, result);
+        }
+        catch (DataAccessException ex)
+        {
+            // Whether the feedback was taken back is not known: the mark stays, and a second
+            // attempt is answered by the database (nothing to take back, if the first one went through).
+            Logger.UiDatabaseError(nameof(FeedbackUndoAsync), ex);
+            ErrorMessage = Localizer[TextKeys.ErrorDatabase];
+        }
+        catch (OperationCanceledException)
+        {
+            // The window was closed.
+        }
+        finally
+        {
+            SetSending(false);
+        }
+    }
+
     private bool CanAnswer() => CanGiveFeedback && !_isSendingFeedback && !IsBrushOpen;
+
+    private bool CanUndo() => CanUndoFeedback && !_isSendingFeedback && !IsBrushOpen;
 
     private bool CanSaveBrush() => IsBrushOpen && !_isSendingFeedback && _brushItem is { HasFeedback: false };
 
@@ -305,6 +364,47 @@ public sealed partial class InspectionViewModel
         }
     }
 
+    private async Task ShowUndoResultAsync(InspectionResultItemViewModel item, FeedbackUndoResult result)
+    {
+        switch (result.Status)
+        {
+            case FeedbackUndoStatus.Done:
+                item.ClearFeedback();
+                InfoMessage = !result.PictureRemoved
+                    ? Localizer[TextKeys.InspectionFeedbackUndone]
+                    : result.RetrainThreshold is { } threshold && threshold > 0 && result.PendingCount is { } pending
+                        ? Localizer.Format(TextKeys.InspectionFeedbackUndoneQueue, pending, threshold)
+                        : Localizer[TextKeys.InspectionFeedbackUndonePicture];
+                NotifyFeedbackTarget();
+                return;
+            case FeedbackUndoStatus.NoFeedback:
+                // Taken back from elsewhere, or by a call whose answer was lost: the result is free again.
+                item.ClearFeedback();
+                InfoMessage = Localizer[TextKeys.InspectionFeedbackUndoneNothing];
+                NotifyFeedbackTarget();
+                return;
+            case FeedbackUndoStatus.NotOwner:
+                ErrorMessage = Localizer[TextKeys.InspectionFeedbackUndoErrorNotOwner];
+                return;
+            case FeedbackUndoStatus.AlreadyUsed:
+                ErrorMessage = Localizer[TextKeys.InspectionFeedbackUndoErrorUsed];
+                return;
+            case FeedbackUndoStatus.TrainingRunning:
+                ErrorMessage = Localizer[TextKeys.InspectionFeedbackUndoErrorRunning];
+                return;
+            case FeedbackUndoStatus.NotAuthorized:
+                await ShowCommonFailureAsync(DatasetStatus.NotAuthorized, ScopeToken);
+                return;
+            case FeedbackUndoStatus.ProjectUnavailable:
+                await ShowCommonFailureAsync(DatasetStatus.NotFound, ScopeToken);
+                return;
+            default:
+                Logger.UiUnexpectedStatus(nameof(FeedbackUndoAsync), result.Status.ToString());
+                ErrorMessage = Localizer[TextKeys.ErrorGeneric];
+                return;
+        }
+    }
+
     private void CloseBrush()
     {
         _brushItem = null;
@@ -329,6 +429,7 @@ public sealed partial class InspectionViewModel
         FeedbackNokCommand.NotifyCanExecuteChanged();
         FeedbackSaveCommand.NotifyCanExecuteChanged();
         FeedbackCancelCommand.NotifyCanExecuteChanged();
+        FeedbackUndoCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>
@@ -374,6 +475,7 @@ public sealed partial class InspectionViewModel
     {
         OnPropertyChanged(nameof(ShowFeedback));
         OnPropertyChanged(nameof(CanGiveFeedback));
+        OnPropertyChanged(nameof(CanUndoFeedback));
         OnPropertyChanged(nameof(FeedbackTargetTitle));
         OnPropertyChanged(nameof(FeedbackTargetDetail));
         OnPropertyChanged(nameof(FeedbackStateText));

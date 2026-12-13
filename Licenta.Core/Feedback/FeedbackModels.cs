@@ -68,6 +68,44 @@ public sealed record FeedbackResult(
     public bool RetrainingDue => RetrainThreshold is > 0 && PendingCount >= RetrainThreshold;
 }
 
+/// <summary>How taking back a feedback ended (docs/feedback.md, migration 011).</summary>
+public enum FeedbackUndoStatus
+{
+    /// <summary>The feedback is gone; the inspection can receive a feedback again.</summary>
+    Done,
+
+    NotAuthorized,
+
+    /// <summary>The result is not a recorded inspection.</summary>
+    InvalidInput,
+
+    /// <summary>The inspection has no feedback (any more): there is nothing to take back.</summary>
+    NoFeedback,
+
+    /// <summary>The feedback was given by another user; only that user or an administrator may take it back.</summary>
+    NotOwner,
+
+    /// <summary>The project is archived.</summary>
+    ProjectUnavailable,
+
+    /// <summary>The confirmed picture was already used by a re-training; an administrator corrects it on the Dataset page.</summary>
+    AlreadyUsed,
+
+    /// <summary>A training or a re-training of the project is in progress; try again when it has ended.</summary>
+    TrainingRunning,
+}
+
+/// <summary>
+/// Result of taking back a feedback. <see cref="PictureRemoved"/>, <see cref="PendingCount"/> and
+/// <see cref="RetrainThreshold"/> are set only when Status is Done; <see cref="PictureRemoved"/>
+/// says whether a picture left the dataset (the feedback had added one and it was still there).
+/// </summary>
+public sealed record FeedbackUndoResult(
+    FeedbackUndoStatus Status,
+    bool PictureRemoved = false,
+    int? PendingCount = null,
+    int? RetrainThreshold = null);
+
 /// <summary>Feedback on recorded inspections. Any signed-in user may give it; the database decides for every call.</summary>
 public interface IFeedbackService
 {
@@ -79,4 +117,13 @@ public interface IFeedbackService
     /// Runs on a background thread; once sent, the database call is not cancelled.
     /// </summary>
     Task<FeedbackResult> SubmitAsync(InspectionProject project, InspectionResult result, FeedbackLabel label, byte[]? maskPng = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Takes back the feedback of a recorded inspection (docs/feedback.md, "IFeedbackService"). The
+    /// database decides who may (the user who gave it, or an administrator) and until when (not
+    /// after a re-training used the picture, not while one is in progress). The row goes first;
+    /// the files of the removed picture are deleted only after the database said so. Runs on a
+    /// background thread; once sent, the database call is not cancelled.
+    /// </summary>
+    Task<FeedbackUndoResult> UndoAsync(InspectionResult result, CancellationToken cancellationToken = default);
 }

@@ -10,8 +10,8 @@ using Xunit.Abstractions;
 namespace Licenta.Tests.Integration;
 
 /// <summary>
-/// Attacks on migration 009: privileges, an interrupted promotion, races between feedback,
-/// re-trainings and training runs, and secrets in plans. Races call the procedures directly, as
+/// Attacks on migrations 009 and 011: privileges, an interrupted promotion, an interrupted undo,
+/// races between feedback, undos, re-trainings and training runs, and secrets in plans. Races call the procedures directly, as
 /// the low-privilege login: the repository retries a deadlock once, which would hide exactly what
 /// these tests look for.
 /// </summary>
@@ -46,6 +46,16 @@ public sealed class FeedbackHardeningIntegrationTests(SharedDatabaseFixture fixt
             "UPDATE dbo.Projects SET RetrainThreshold = 1;",
             "SELECT internal.ufn_HammingDistance(1, 2);",
             "SELECT internal.ufn_TestSetStamp(1);",
+
+            // Migration 011.
+            "SELECT TOP (1) * FROM dbo.FeedbackUndos;",
+            "SELECT COUNT(*) FROM dbo.FeedbackUndos;",
+            "DELETE FROM dbo.FeedbackUndos;",
+            "UPDATE dbo.FeedbackUndos SET UndoneByUserId = 1;",
+            "INSERT INTO dbo.FeedbackUndos (ProjectId, FeedbackId, InspectionId, Label, Outcome, GivenByUserId, GivenAt, UndoneByUserId, UndoneAt) VALUES (1, 1, 1, 'ok', 2, 1, SYSUTCDATETIME(), 1, SYSUTCDATETIME());",
+            "UPDATE dbo.FeedbackItems SET ImageId = 1;",
+            "UPDATE dbo.FeedbackItems SET UserId = 1;",
+            "TRUNCATE TABLE dbo.FeedbackUndos;",
         ];
 
         var failures = new List<string>();
@@ -61,9 +71,9 @@ public sealed class FeedbackHardeningIntegrationTests(SharedDatabaseFixture fixt
                     await command.ExecuteNonQueryAsync();
                     failures.Add($"allowed: {sql}");
                 }
-                catch (SqlException ex) when (ex.Number == 229)
+                catch (SqlException ex) when (ex.Number == 229 || (ex.Number == 1088 && sql.StartsWith("TRUNCATE", StringComparison.Ordinal)))
                 {
-                    // The permission was denied: expected.
+                    // The permission was denied: expected (a TRUNCATE without ALTER on the table says 1088).
                 }
                 catch (SqlException ex)
                 {
@@ -129,6 +139,56 @@ public sealed class FeedbackHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.Equal(("done", "promoted"), ((string)(await Kit.RetrainingRowAsync(retraining))["State"]!, (string)(await Kit.RetrainingRowAsync(retraining))["Decision"]!));
     }
 
+    // ----- An interrupted undo -----
+
+    /// <summary>
+    /// An undo fails after the annotation, the feedback row and the image were deleted (a
+    /// test-only trigger refuses the audit row). The whole transaction is rolled back: the
+    /// feedback, its picture and its mask are as they were, no key was returned, so no file is
+    /// deleted; once the fault is gone the same call succeeds.
+    /// </summary>
+    [SqlFact]
+    public async Task An_interrupted_undo_leaves_the_feedback_its_picture_and_its_mask_as_they_were()
+    {
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var given = await Kit.ConfirmedAsync(admin, project, withMask: true);
+        var imageId = given.Added.ImageId!.Value;
+
+        try
+        {
+            await Kit.Dataset.ExecuteAsAdminAsync("CREATE TABLE dbo.TestFaultyUndo (ProjectId int NOT NULL PRIMARY KEY);");
+            await Kit.Dataset.ExecuteAsAdminAsync("INSERT INTO dbo.TestFaultyUndo (ProjectId) VALUES (@Id);", DatasetTestKit.Int("@Id", project.ProjectId));
+            await Kit.Dataset.ExecuteAsAdminAsync(
+                """
+                CREATE TRIGGER dbo.TR_TestFaultyUndo ON dbo.FeedbackUndos AFTER INSERT AS
+                BEGIN
+                    SET NOCOUNT ON;
+                    IF EXISTS (SELECT 1 FROM inserted AS i JOIN dbo.TestFaultyUndo AS f ON f.ProjectId = i.ProjectId)
+                        THROW 50998, N'Test fault during an undo.', 1;
+                END;
+                """);
+
+            var before = await Kit.SnapshotAsync();
+            var ex = await Assert.ThrowsAsync<SqlException>(() => Kit.Dataset.StatusAsync(FeedbackTestKit.Undo, FeedbackTestKit.WellFormedParameters(FeedbackTestKit.Undo, admin, id: given.Inspection)));
+            Assert.Equal(50998, ex.Number);
+            Assert.Equal(before, await Kit.SnapshotAsync());
+
+            // Through the repository: a generic failure, nothing written.
+            await Assert.ThrowsAsync<DataAccessException>(() => Repo.UndoFeedbackAsync(admin, given.Inspection, None));
+            Assert.Equal(before, await Kit.SnapshotAsync());
+            Assert.Equal((1, 1, 1), (await Kit.CountImageAsync(imageId), await Kit.Dataset.CountAnnotationsAsync(imageId), await Kit.CountFeedbackOfAsync(given.Inspection)));
+        }
+        finally
+        {
+            await Kit.Dataset.ExecuteAsAdminAsync("DROP TRIGGER IF EXISTS dbo.TR_TestFaultyUndo; DROP TABLE IF EXISTS dbo.TestFaultyUndo;");
+        }
+
+        var undone = await Repo.UndoFeedbackAsync(admin, given.Inspection, None);
+        Assert.Equal((FeedbackDbStatus.Done, given.Sent.FileKey, given.Sent.MaskKey), (undone.Status, undone.FileKey!.Value, undone.MaskKey));
+        Assert.Equal((0, 0, 0), (await Kit.CountImageAsync(imageId), await Kit.Dataset.CountAnnotationsAsync(imageId), await Kit.CountFeedbackOfAsync(given.Inspection)));
+    }
+
     // ----- Races -----
 
     /// <summary>
@@ -170,6 +230,201 @@ public sealed class FeedbackHardeningIntegrationTests(SharedDatabaseFixture fixt
 
         Assert.Equal(rounds / 2, await Kit.Dataset.ScalarAsAdminAsync<int>(
             "SELECT COUNT(*) FROM dbo.Images WHERE ProjectId = @Id AND Source = 'feedback';", DatasetTestKit.Int("@Id", project.ProjectId)));
+        Report(failures);
+        Assert.Empty(failures);
+        SessionContext.Zero(op);
+    }
+
+    /// <summary>
+    /// A confirmed inspection; then, at the same moment, two undos of it (by its giver and by an
+    /// Admin) and, on odd rounds, a new feedback for the same inspection. No call may fail (a
+    /// deadlock included). Without the feedback exactly one undo succeeds (0) and the other finds
+    /// nothing (4); with it, a feedback that was let in (0) may be taken back by the second undo
+    /// as well. After each round: one feedback row at most, every feedback picture of the project
+    /// belongs to a feedback row and every row with a picture has it, and one audit row for each
+    /// undo that succeeded.
+    /// </summary>
+    [SqlFact]
+    public async Task Concurrent_undos_and_feedback_for_one_inspection_leave_no_orphan_and_one_audit_row_per_undo()
+    {
+        const int rounds = 16;
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var failures = new ConcurrentBag<string>();
+        var counts = new ConcurrentDictionary<string, int>();
+        var succeeded = 0;
+
+        for (var round = 0; round < rounds; round++)
+        {
+            var inspection = (await Kit.ConfirmedAsync(op, project, withMask: round % 4 < 2)).Inspection;
+            var statuses = new ConcurrentBag<(string Call, byte Status)>();
+            var racers = new List<(string, Func<Task>)>
+            {
+                ("undo by the giver", async () => statuses.Add(("undo", await Kit.Dataset.StatusAsync(FeedbackTestKit.Undo, FeedbackTestKit.WellFormedParameters(FeedbackTestKit.Undo, op, id: inspection))))),
+                ("undo by an admin", async () => statuses.Add(("undo", await Kit.Dataset.StatusAsync(FeedbackTestKit.Undo, FeedbackTestKit.WellFormedParameters(FeedbackTestKit.Undo, admin, id: inspection))))),
+            };
+            if (round % 2 == 1)
+            {
+                racers.Add(("add", async () => statuses.Add(("add", await Kit.Dataset.StatusAsync(FeedbackTestKit.Add, new FeedbackAddArgs(op, inspection).ToParameters())))));
+            }
+
+            await RaceAsync(failures, round, racers.ToArray());
+
+            foreach (var (call, status) in statuses)
+            {
+                counts.AddOrUpdate($"{call} {status}", 1, (_, n) => n + 1);
+            }
+
+            var undos = statuses.Where(s => s.Call == "undo").Select(s => s.Status).Order().ToArray();
+            var adds = statuses.Where(s => s.Call == "add").Select(s => s.Status).ToArray();
+            var allowed = round % 2 == 0
+                ? undos is [0, 4]
+                : adds is [0] ? undos is [0, 0] or [0, 4] : adds is [3] && undos is [0, 4];
+            if (!allowed)
+            {
+                failures.Add($"round {round}: undo {string.Join(",", undos)}, add {string.Join(",", adds)}");
+            }
+
+            succeeded += undos.Count(s => s == 0);
+            var rows = await Kit.Dataset.RowsAsAdminAsync(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM dbo.FeedbackItems WHERE InspectionId = @Inspection),
+                    (SELECT COUNT(*) FROM dbo.Images AS i WHERE i.ProjectId = @Id AND i.Source = 'feedback'
+                       AND NOT EXISTS (SELECT 1 FROM dbo.FeedbackItems AS f WHERE f.ImageId = i.ImageId)),
+                    (SELECT COUNT(*) FROM dbo.FeedbackItems AS f WHERE f.ProjectId = @Id AND f.Outcome = 1
+                       AND NOT EXISTS (SELECT 1 FROM dbo.Images AS i WHERE i.ImageId = f.ImageId)),
+                    (SELECT COUNT(*) FROM dbo.Annotations AS a WHERE NOT EXISTS (SELECT 1 FROM dbo.Images AS i WHERE i.ImageId = a.ImageId)),
+                    (SELECT COUNT(*) FROM dbo.FeedbackUndos WHERE ProjectId = @Id);
+                """,
+                DatasetTestKit.BigInt("@Inspection", inspection),
+                DatasetTestKit.Int("@Id", project.ProjectId));
+            var (feedback, orphanImages, lostImages, orphanMasks, audit) = ((int)rows[0][0]!, (int)rows[0][1]!, (int)rows[0][2]!, (int)rows[0][3]!, (int)rows[0][4]!);
+            if (feedback > 1 || orphanImages != 0 || lostImages != 0 || orphanMasks != 0 || audit != succeeded)
+            {
+                failures.Add($"round {round}: {feedback} feedback rows, {orphanImages} orphan images, {lostImages} rows without their image, {orphanMasks} orphan masks, {audit} audit rows for {succeeded} undos");
+            }
+        }
+
+        output.WriteLine(string.Join(", ", counts.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => $"{c.Key}: {c.Value}")));
+        Report(failures);
+        Assert.Empty(failures);
+        SessionContext.Zero(op);
+    }
+
+    /// <summary>
+    /// Two pending pictures; then, all at once: the undo of each, a Begin, the start of a
+    /// training run and the queue. No call may fail (a deadlock included). An undo answers 0, 5
+    /// (the re-training took the picture first) or 7 (a training went live first), and what it
+    /// answers is what happened: after 0 the row and the picture are gone, after 5 or 7 both are
+    /// there; a re-training that began counts exactly the pictures it holds, all of them present.
+    /// </summary>
+    [SqlFact]
+    public async Task Undos_racing_a_begin_and_a_training_start_never_remove_a_picture_a_retraining_took()
+    {
+        const int rounds = 12;
+        var admin = await Kit.Dataset.AdminTokenAsync();
+        var (_, _, op) = await Kit.Inspection.CreateUserAsync(Role.Operator);
+        var project = await Kit.Inspection.ProjectWithChampionAsync(admin);
+        var id = project.ProjectId;
+        var failures = new ConcurrentBag<string>();
+        var counts = new ConcurrentDictionary<string, int>();
+
+        for (var round = 0; round < rounds; round++)
+        {
+            // Nothing left running from the round before.
+            await Kit.Training.AgeRunningLeaseAsync(id);
+            await Kit.Dataset.ExecuteAsAdminAsync(
+                "UPDATE dbo.Retrainings SET State = 'cancelled', FinishedAt = SYSUTCDATETIME() WHERE ProjectId = @Id AND State = 'running';", DatasetTestKit.Int("@Id", id));
+
+            var pictures = new[] { await Kit.ConfirmedAsync(op, project, withMask: true), await Kit.ConfirmedAsync(admin, project) };
+            await Kit.Training.EvaluateAsync(admin, id, EvaluationDbVerdict.Green);
+            var stamp = await Kit.Training.StampAsync(admin, id);
+            var statuses = new ConcurrentDictionary<string, byte>();
+            var racers = new List<(string, Func<Task>)>
+            {
+                ("undo 0", async () => statuses["undo 0"] = await Kit.Dataset.StatusAsync(FeedbackTestKit.Undo, FeedbackTestKit.WellFormedParameters(FeedbackTestKit.Undo, op, id: pictures[0].Inspection))),
+                ("undo 1", async () => statuses["undo 1"] = await Kit.Dataset.StatusAsync(FeedbackTestKit.Undo, FeedbackTestKit.WellFormedParameters(FeedbackTestKit.Undo, admin, id: pictures[1].Inspection))),
+                ("begin", async () => statuses["begin"] = await Kit.Dataset.StatusAsync(
+                    FeedbackTestKit.Begin, DatasetTestKit.Token(admin), DatasetTestKit.Int("@ProjectId", id), DatasetTestKit.TinyInt("@Trigger", 2))),
+                ("queue", async () => statuses["queue"] = await Kit.Dataset.StatusAsync(FeedbackTestKit.QueueList, DatasetTestKit.Token(op))),
+            };
+            if (round % 2 == 1)
+            {
+                racers.Add(("start", async () => statuses["start"] = await Kit.Dataset.StatusAsync(TrainingStart, new StartArgs(admin, id, stamp).ToParameters())));
+            }
+
+            await RaceAsync(failures, round, racers.ToArray());
+
+            if (statuses.Count != racers.Count)
+            {
+                failures.Add($"round {round}: {statuses.Count} of {racers.Count} calls answered");
+                continue;
+            }
+
+            foreach (var (call, status) in statuses)
+            {
+                counts.AddOrUpdate($"{call.Split(' ')[0]} {status}", 1, (_, n) => n + 1);
+                var allowed = call.Split(' ')[0] switch
+                {
+                    "undo" => status is 0 or 5 or 7,
+                    "begin" => status is 0 or 7,
+                    "start" => status is 0 or 5 or 7,
+                    _ => status == 0,
+                };
+                if (!allowed)
+                {
+                    failures.Add($"round {round}: {call} {status}");
+                }
+            }
+
+            for (var i = 0; i < pictures.Length; i++)
+            {
+                var status = statuses[$"undo {i}"];
+                var rows = await Kit.Dataset.RowsAsAdminAsync(
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM dbo.FeedbackItems WHERE InspectionId = @Inspection),
+                        (SELECT COUNT(*) FROM dbo.FeedbackItems WHERE InspectionId = @Inspection AND RetrainingId IS NOT NULL),
+                        (SELECT COUNT(*) FROM dbo.Images WHERE ImageId = @Image),
+                        (SELECT COUNT(*) FROM dbo.Annotations WHERE ImageId = @Image);
+                    """,
+                    DatasetTestKit.BigInt("@Inspection", pictures[i].Inspection),
+                    DatasetTestKit.BigInt("@Image", pictures[i].Added.ImageId));
+                var (feedback, taken, image, mask) = ((int)rows[0][0]!, (int)rows[0][1]!, (int)rows[0][2]!, (int)rows[0][3]!);
+                var masks = i == 0 ? 1 : 0;
+                var consistent = status switch
+                {
+                    0 => (feedback, taken, image, mask) == (0, 0, 0, 0),
+                    5 => (feedback, taken, image, mask) == (1, 1, 1, masks),
+                    _ => (feedback, image, mask) == (1, 1, masks),
+                };
+                if (!consistent)
+                {
+                    failures.Add($"round {round}: undo {i} answered {status}, but {feedback} feedback rows ({taken} taken), {image} images, {mask} masks");
+                }
+            }
+
+            // The re-training that began holds what it counted, every picture present; no feedback picture without its row.
+            var held = await Kit.Dataset.RowsAsAdminAsync(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM dbo.Retrainings AS r WHERE r.ProjectId = @Id AND r.State = 'running'
+                       AND r.FeedbackCount <> (SELECT COUNT(*) FROM dbo.FeedbackItems AS f JOIN dbo.Images AS i ON i.ImageId = f.ImageId WHERE f.RetrainingId = r.RetrainingId)),
+                    (SELECT COUNT(*) FROM dbo.Images AS i WHERE i.ProjectId = @Id AND i.Source = 'feedback'
+                       AND NOT EXISTS (SELECT 1 FROM dbo.FeedbackItems AS f WHERE f.ImageId = i.ImageId));
+                """,
+                DatasetTestKit.Int("@Id", id));
+            if ((int)held[0][0]! != 0 || (int)held[0][1]! != 0)
+            {
+                failures.Add($"round {round}: {held[0][0]} re-trainings with a wrong count, {held[0][1]} orphan feedback pictures");
+            }
+
+            await CheckInvariantsAsync(failures, round, id);
+        }
+
+        output.WriteLine(string.Join(", ", counts.OrderBy(c => c.Key, StringComparer.Ordinal).Select(c => $"{c.Key}: {c.Value}")));
         Report(failures);
         Assert.Empty(failures);
         SessionContext.Zero(op);
@@ -332,12 +587,46 @@ public sealed class FeedbackHardeningIntegrationTests(SharedDatabaseFixture fixt
         Assert.Equal(FeedbackDbStatus.Done, (await repo.ListRetrainingsAsync(admin, project.ProjectId, None)).Status);
         Assert.Equal(FeedbackDbStatus.Unauthorized, (await repo.ListRetrainingsAsync(op, project.ProjectId, None)).Status);
 
+        // The undo of 011: used (5), someone else's (8), nothing (4), in use (7), then done
+        // with a picture and a mask, done without a picture, and by an Admin.
+        // (Inspections are made by the current Champion: the promotion above replaced the first one.)
+        Assert.Equal(FeedbackDbStatus.Conflict, (await repo.UndoFeedbackAsync(op, inspection, None)).Status);
+        var current = project with
+        {
+            ChampionKey = await kit.Dataset.ScalarAsAdminAsync<Guid>(
+                "SELECT ModelKey FROM dbo.Models WHERE ProjectId = @Id AND State = 'champion';", DatasetTestKit.Int("@Id", project.ProjectId)),
+        };
+        var ofAdmin = await kit.ConfirmedAsync(admin, current);
+        var ofOperator = await kit.ConfirmedAsync(op, current, withMask: true);
+        var notAdded = await kit.InspectAsync(op, current);
+        Assert.Equal(FeedbackDbOutcome.NearTestImage, (await repo.AddFeedbackAsync(op, FeedbackTestKit.Feedback(notAdded, hash: FeedbackTestKit.DatasetHash), None)).Outcome);
+        Assert.Equal(FeedbackDbStatus.NotOwner, (await repo.UndoFeedbackAsync(op, ofAdmin.Inspection, None)).Status);
+        Assert.Equal(FeedbackDbStatus.NotFound, (await repo.UndoFeedbackAsync(op, long.MaxValue, None)).Status);
+        var running = await kit.BeginAsync(admin, project.ProjectId);
+        var late = await kit.ConfirmedAsync(op, current);
+        Assert.Equal(FeedbackDbStatus.InUse, (await repo.UndoFeedbackAsync(op, late.Inspection, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Done, await repo.FinishRetrainingAsync(admin, running, RetrainingDbState.Cancelled, null, None));
+        Assert.Equal(FeedbackDbStatus.Done, (await repo.UndoFeedbackAsync(op, late.Inspection, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Done, (await repo.UndoFeedbackAsync(op, notAdded, None)).Status);
+        Assert.Equal(FeedbackDbStatus.Conflict, (await repo.UndoFeedbackAsync(admin, ofOperator.Inspection, None)).Status);
+        var again = await kit.ConfirmedAsync(op, current, withMask: true);
+        Assert.Equal(FeedbackDbStatus.Done, (await repo.UndoFeedbackAsync(admin, again.Inspection, None)).Status);
+        Assert.Equal((byte)2, await kit.Dataset.StatusAsync(FeedbackTestKit.Undo, DatasetTestKit.Token(op), DatasetTestKit.BigInt("@InspectionId", null)));
+
         async Task CallEveryProcedureAsync()
         {
             foreach (var procedure in FeedbackTestKit.Procedures)
             {
-                Assert.Equal((byte)1, await kit.Dataset.StatusAsync(procedure, FeedbackTestKit.WellFormedParameters(procedure, stranger, project.ProjectId, procedure == FeedbackTestKit.Add ? inspection : retraining)));
+                var id = procedure is FeedbackTestKit.Add or FeedbackTestKit.Undo ? inspection : retraining;
+                Assert.Equal((byte)1, await kit.Dataset.StatusAsync(procedure, FeedbackTestKit.WellFormedParameters(procedure, stranger, project.ProjectId, id)));
             }
+        }
+
+        // An undo that really runs every statement of the procedure (the refusal above stops at the session).
+        async Task UndoAgainAsync()
+        {
+            var given = await kit.ConfirmedAsync(op, current, withMask: true);
+            Assert.Equal(FeedbackDbStatus.Done, (await repo.UndoFeedbackAsync(op, given.Inspection, None)).Status);
         }
 
         await CallEveryProcedureAsync();
@@ -346,11 +635,17 @@ public sealed class FeedbackHardeningIntegrationTests(SharedDatabaseFixture fixt
         // Sanity: each source is populated and searchable, so a zero below is meaningful.
         var table = await database.SearchPlansPopulatedAsync("FeedbackItems", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, CallEveryProcedureAsync);
         var procedureText = await database.SearchPlansPopulatedAsync("usp_Retraining_Complete", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
-        output.WriteLine($"sanity: {table} / {procedureText}");
+        var undoTable = await database.SearchPlansPopulatedAsync("FeedbackUndos", s => s.QueryStorePlans > 0 && s.QueryStoreTexts > 0 && s.CachedPlans > 0, UndoAgainAsync);
+        var undoText = await database.SearchPlansPopulatedAsync("usp_Feedback_Undo", s => s.CachedSqlTexts > 0, CallEveryProcedureAsync);
+        output.WriteLine($"sanity: {table} / {procedureText} / {undoTable} / {undoText}");
         Assert.True(table.QueryStorePlans > 0, "Query Store has no plan mentioning FeedbackItems.");
         Assert.True(table.QueryStoreTexts > 0, "Query Store has no query text mentioning FeedbackItems.");
         Assert.True(table.CachedPlans > 0, "The plan cache has no plan mentioning FeedbackItems.");
         Assert.True(procedureText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_Retraining_Complete.");
+        Assert.True(undoTable.QueryStorePlans > 0, "Query Store has no plan mentioning FeedbackUndos.");
+        Assert.True(undoTable.QueryStoreTexts > 0, "Query Store has no query text mentioning FeedbackUndos.");
+        Assert.True(undoTable.CachedPlans > 0, "The plan cache has no plan mentioning FeedbackUndos.");
+        Assert.True(undoText.CachedSqlTexts > 0, "The plan cache has no SQL text for usp_Feedback_Undo.");
 
         var leaks = new List<string>();
         foreach (var (kind, token) in new[] { ("admin token", admin), ("operator token", op), ("unknown token", stranger) })

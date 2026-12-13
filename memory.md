@@ -35,6 +35,17 @@ Protocolul unui pas este în skill-ul `pas`, specificația în `docs/plan.md`.
 aplicația ca Release și o pornește pe baza din `appsettings.json`, adică `LicentaDb` (vezi
 „`start.bat`”, mai jos).
 
+**Retragerea unui feedback (2026-12-13, pe branch-ul `pas-8-feedback-reantrenare`, necomisă la
+scrierea acestei note).** Cardul de feedback din pagina Inspection are „Undo”: cel care a dat
+feedback-ul, sau un Admin, îl retrage cât timp poza nu a fost luată de o re-antrenare și pe
+proiect nu rulează nimic; poza adăugată de acel feedback dispare din dataset cu adnotarea ei
+(`docs/feedback.md`, „retragerea unui feedback”). Vine cu **migrarea 011** (tabela
+`FeedbackUndos`, `usp_Feedback_Undo`) și `SchemaInfo.ExpectedVersion` = 11: **`LicentaDb` trebuie
+adusă la schema 11** cu `.\db\setup.ps1` (fără `-Reset`), altfel aplicația pornește cu „schema
+bazei nu se potrivește”; sub-agentul care a scris schimbarea nu a atins `LicentaDb`. Verificat:
+build fără avertismente, suita C# cu testele SQL pe LocalDB. Nevăzut: interfața (butonul „Undo”,
+întrebarea de confirmare, mesajele) și testele care pornesc serverul ML.
+
 **Baza reală `LicentaDb` este la schema 9, cea cerută de aplicație.** Sesiunea a adus-o de la
 8 la 9 pe 2026-12-06 (migrarea 009 a Pasului 8 nu fusese aplicată la închiderea pasului; vezi
 „Baza reală”), iar de la 6 la 8 pe 2026-12-05, la cererea utilizatorului. **De acum sesiunea o aduce
@@ -398,7 +409,8 @@ Lăsate așa, cu motiv:
   confirmată intenționat ca NOK (fără mască) și un defect fără mască au făcut ca modelul nou să
   declare defectă orice poză (pragul de decizie a coborât la 0,025). Regula de promovare a
   păstrat Champion-ul, dar nimic nu avertizează asupra unor astfel de etichete; un Admin le
-  corectează din pagina Dataset.
+  corectează din pagina Dataset. De la migrarea 011, cel care a greșit își poate retrage
+  feedback-ul din pagina Inspection („Undo”), cât timp poza nu a fost luată de o re-antrenare.
 - **Un Champion perfect pe setul de test nu poate fi înlocuit** (Challenger-ul trebuie să
   clasifice corect *mai multe* poze): cu un set de test mic, re-antrenările se încheie cu
   „Champion-ul rămâne”; un Admin poate promova de mână.
@@ -410,11 +422,11 @@ Lăsate așa, cu motiv:
   nu s-a măsurat cine o consumă (vezi „Testele «secrete în planuri»”).
 - Blocarea automată a ferestrei (15 minute) vine și în timpul unei re-antrenări; ea continuă,
   ca o antrenare.
-- **Lista paginii Inspection păstrează cele mai noi 500 de rezultate** (`MaxListedResults`). Un
-  rând selectat la începutul unei rulări lungi iese din listă, iar selecția dispare fără niciun
-  mesaj: butoanele OK / NOK dispar și ele până la sfârșitul rulării, când cardul trece pe ultima
-  poză. Feedback-ul nu poate ajunge pe altă poză decât cea numită pe card, dar utilizatorul nu
-  este anunțat. De hotărât dacă rândul selectat se păstrează în listă.
+- **Lista paginii Inspection păstrează cele mai noi 500 de rezultate** (`MaxListedResults`).
+  Rezolvat pe 2026-12-13: rândul selectat (și cel pentru care este deschis Brush-ul rapid) nu
+  mai iese din listă cât este ales; limita se aplică celorlalte rânduri, deci lista are tot cel
+  mult 500. Când este deselectat, pleacă la următorul rezultat. Acoperit de teste de view-model,
+  nevăzut în interfață.
 - Cât rulează o inspecție, zona mare de verdict arată poza cea mai nouă chiar dacă este ales un
   rând sau este deschis Brush-ul rapid pentru el; cardul și Brush-ul arată rândul ales.
 - Tema întunecată: a doua linie a rândului selectat din lista de poze a paginii Dataset are
@@ -2253,10 +2265,10 @@ Toate sunt închise, cu o precizare la a cincea:
 - **La egalitate Champion-ul rămâne**, deci un Champion fără greșeli pe setul de test nu poate
   fi înlocuit automat (un Admin îl poate schimba de mână). Rămâne „strict mai bun”, sau la
   egalitate câștigă modelul antrenat pe mai multe date?
-- **Un feedback greșit nu se poate retrage din pagina Inspection** (se dă o singură dată); un
-  Admin șterge sau corectează poza din pagina Dataset. Pe un dataset mic, o singură etichetă
-  greșită a stricat Challenger-ul în probă. Se adaugă o cale de anulare, sau o trecere a pozelor
-  confirmate pe la un Admin înainte de antrenare?
+- **Un feedback greșit se poate retrage din pagina Inspection** („Undo”, migrarea 011,
+  2026-12-13): de către cel care l-a dat sau de un Admin, cât timp poza nu a fost luată de o
+  re-antrenare; după aceea, un Admin șterge sau corectează poza din pagina Dataset. Rămâne de
+  hotărât dacă pozele confirmate trec pe la un Admin înainte de antrenare.
 - **Cât rulează o re-antrenare, „Start inspection” rămâne activ** și refuză abia la apăsare
   („placa video este ocupată”), ca la antrenare. Se dezactivează butonul, cu o explicație?
 

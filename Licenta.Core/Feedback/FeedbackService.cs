@@ -15,7 +15,8 @@ namespace Licenta.Core.Feedback;
 /// row exists, and deleted again when the row is not written or the picture is not added, so an
 /// image row always has its files. The database decides everything that matters (session, the
 /// part of the dataset, the link with the inspection); this class only prepares what it cannot
-/// compute itself: the hashes and the marked defect.
+/// compute itself: the hashes and the marked defect. Taking a feedback back goes the other way
+/// round: the row first, then the files, with the keys the database returned.
 /// </summary>
 internal sealed class FeedbackService : IFeedbackService
 {
@@ -54,6 +55,17 @@ internal sealed class FeedbackService : IFeedbackService
         return Task.Run(() => SubmitCoreAsync(project, result, label, maskPng, cancellationToken), cancellationToken);
     }
 
+    /// <inheritdoc/>
+    /// <exception cref="OperationCanceledException">Cancelled before the database call was sent; nothing was changed.</exception>
+    /// <exception cref="DataAccessException">The database call failed; the feedback may have been taken back. No file was deleted.</exception>
+    public Task<FeedbackUndoResult> UndoAsync(InspectionResult result, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        // The caller is the interface thread: the database call and the file deletions run on the thread pool.
+        return Task.Run(() => UndoCoreAsync(result, cancellationToken), cancellationToken);
+    }
+
     private static FeedbackResult Refused(FeedbackStatus status) => new(status);
 
     private static FeedbackOutcome ToOutcome(FeedbackDbOutcome outcome) => outcome switch
@@ -66,6 +78,10 @@ internal sealed class FeedbackService : IFeedbackService
 
     private static DataAccessException ContractViolation(string detail) => new(
         "Database call app.usp_Feedback_Add returned a result that does not match the contract.",
+        new InvalidDataException(detail));
+
+    private static DataAccessException UndoContractViolation(string detail) => new(
+        "Database call app.usp_Feedback_Undo returned a result that does not match the contract.",
         new InvalidDataException(detail));
 
     private static Guid NewKey()
@@ -214,6 +230,97 @@ internal sealed class FeedbackService : IFeedbackService
         }
 
         return Interpret(record, project.ProjectId, inspectionId, label, current.User.UserId, written);
+    }
+
+    private async Task<FeedbackUndoResult> UndoCoreAsync(InspectionResult result, CancellationToken cancellationToken)
+    {
+        if (result is not { IsRecorded: true, InspectionId: > 0 })
+        {
+            return new FeedbackUndoResult(FeedbackUndoStatus.InvalidInput);
+        }
+
+        var inspectionId = result.InspectionId!.Value;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_session.CopySession() is not { } current)
+        {
+            _logger.FeedbackNotAuthorized(nameof(UndoAsync), null);
+            return new FeedbackUndoResult(FeedbackUndoStatus.NotAuthorized);
+        }
+
+        UndoFeedbackRecord record;
+        try
+        {
+            // The row first. Not cancelled once sent; when the call fails nothing is deleted
+            // here: the files are named only by the answer, and the row may still exist.
+            record = await _feedback.UndoFeedbackAsync(current.Token, inspectionId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (DataAccessException ex)
+        {
+            _logger.FeedbackUndoOutcomeUnknown(inspectionId, ex);
+            throw;
+        }
+        finally
+        {
+            SessionContext.Zero(current.Token);
+        }
+
+        FeedbackUndoStatus status;
+        switch (record.Status)
+        {
+            case FeedbackDbStatus.Done:
+                if (record is not { PendingCount: >= 0 and var pending, RetrainThreshold: >= 0 and var threshold })
+                {
+                    throw UndoContractViolation("The queue is missing.");
+                }
+
+                // The keys come from the database, which is what decided the rows are gone. A
+                // file that stays behind only takes up space: nothing looks for pictures on disk.
+                var removed = false;
+                if (record is { StorageKey: { } storageKey, FileKey: { } fileKey, Format: { } format })
+                {
+                    removed = true;
+                    DeleteRemoved(ProjectPaths.Original(storageKey, fileKey, format));
+                    DeleteRemoved(ProjectPaths.Work(storageKey, fileKey));
+                    if (record.MaskKey is { } maskKey)
+                    {
+                        DeleteRemoved(ProjectPaths.Mask(storageKey, maskKey));
+                    }
+                }
+                else if (record.StorageKey.HasValue || record.FileKey.HasValue || record.Format.HasValue || record.MaskKey.HasValue)
+                {
+                    throw UndoContractViolation("The keys of the removed picture are incomplete.");
+                }
+
+                _logger.FeedbackUndone(inspectionId, current.User.UserId, removed);
+                return new FeedbackUndoResult(FeedbackUndoStatus.Done, removed, pending, threshold);
+
+            case FeedbackDbStatus.Unauthorized:
+                status = FeedbackUndoStatus.NotAuthorized;
+                break;
+            case FeedbackDbStatus.InvalidInput:
+                status = FeedbackUndoStatus.InvalidInput;
+                break;
+            case FeedbackDbStatus.NotFound:
+                status = FeedbackUndoStatus.NoFeedback;
+                break;
+            case FeedbackDbStatus.NotOwner:
+                status = FeedbackUndoStatus.NotOwner;
+                break;
+            case FeedbackDbStatus.Archived:
+                status = FeedbackUndoStatus.ProjectUnavailable;
+                break;
+            case FeedbackDbStatus.Conflict:
+                status = FeedbackUndoStatus.AlreadyUsed;
+                break;
+            case FeedbackDbStatus.InUse:
+                status = FeedbackUndoStatus.TrainingRunning;
+                break;
+            default:
+                throw UndoContractViolation("Unexpected status.");
+        }
+
+        _logger.FeedbackNotUndone(inspectionId, status.ToString());
+        return new FeedbackUndoResult(status);
     }
 
     /// <summary>5. What the database answered; the files are deleted unless the picture is now an image of the dataset.</summary>
@@ -377,6 +484,19 @@ internal sealed class FeedbackService : IFeedbackService
             {
                 _logger.FeedbackLeftoverFile(ex);
             }
+        }
+    }
+
+    /// <summary>Deletes a file of a picture whose rows are gone. A failure is logged and changes nothing.</summary>
+    private void DeleteRemoved(string path)
+    {
+        try
+        {
+            _store.Delete(path);
+        }
+        catch (StorageException ex)
+        {
+            _logger.FeedbackUndoLeftoverFile(ex);
         }
     }
 

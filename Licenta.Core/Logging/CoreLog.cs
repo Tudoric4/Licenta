@@ -329,6 +329,18 @@ internal static partial class CoreLog
     [LoggerMessage(EventId = 7008, Level = LogLevel.Error, Message = "Recording the feedback on inspection {InspectionId} failed; it may have been recorded, so its files are kept.")]
     public static partial void FeedbackOutcomeUnknown(this ILogger logger, long inspectionId, Exception exception);
 
+    [LoggerMessage(EventId = 7009, Level = LogLevel.Information, Message = "The feedback on inspection {InspectionId} was taken back by user {UserId}; a picture removed from the dataset: {PictureRemoved}.")]
+    public static partial void FeedbackUndone(this ILogger logger, long inspectionId, int userId, bool pictureRemoved);
+
+    [LoggerMessage(EventId = 7010, Level = LogLevel.Warning, Message = "The feedback on inspection {InspectionId} was not taken back ({Status}).")]
+    public static partial void FeedbackNotUndone(this ILogger logger, long inspectionId, string status);
+
+    [LoggerMessage(EventId = 7011, Level = LogLevel.Warning, Message = "A file of a picture removed by taking back a feedback could not be deleted; it only takes up space.")]
+    public static partial void FeedbackUndoLeftoverFile(this ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 7012, Level = LogLevel.Error, Message = "Taking back the feedback on inspection {InspectionId} failed; it may have been taken back, and no file was deleted.")]
+    public static partial void FeedbackUndoOutcomeUnknown(this ILogger logger, long inspectionId, Exception exception);
+
     // Re-training from feedback (docs/feedback.md). Never pass a session token here.
     [LoggerMessage(EventId = 7101, Level = LogLevel.Information, Message = "Re-training {RetrainingId} of project {ProjectId} started by user {UserId} ({Trigger}, {FeedbackCount} confirmed pictures, Champion version {ChampionVersion}).")]
     public static partial void RetrainingStarted(this ILogger logger, long retrainingId, int projectId, int userId, Retraining.RetrainingTrigger trigger, int feedbackCount, int championVersion);

@@ -5,7 +5,7 @@ using Microsoft.Data.SqlClient;
 
 namespace Licenta.Core.Data;
 
-/// <summary>Feedback on inspections and re-training from feedback (migration 009, docs/feedback.md).</summary>
+/// <summary>Feedback on inspections and re-training from feedback (migrations 009 and 011, docs/feedback.md).</summary>
 internal sealed partial class SqlAuthRepository : IFeedbackRepository
 {
     // One character longer than the columns (see SqlAuthRepository.Dataset): a longer value
@@ -18,6 +18,7 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
     private const int MaxRetrainingFeedbackCount = 10_000;
 
     private const string FeedbackAddProcedure = "app.usp_Feedback_Add";
+    private const string FeedbackUndoProcedure = "app.usp_Feedback_Undo";
     private const string RetrainingQueueListProcedure = "app.usp_Retraining_Queue_List";
     private const string RetrainingSetThresholdProcedure = "app.usp_Retraining_SetThreshold";
     private const string RetrainingBeginProcedure = "app.usp_Retraining_Begin";
@@ -30,6 +31,12 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
     [
         FeedbackDbStatus.Done, FeedbackDbStatus.Unauthorized, FeedbackDbStatus.InvalidInput, FeedbackDbStatus.Duplicate,
         FeedbackDbStatus.NotFound, FeedbackDbStatus.Conflict, FeedbackDbStatus.Archived,
+    ];
+
+    internal static readonly FeedbackDbStatus[] FeedbackUndoStatuses =
+    [
+        FeedbackDbStatus.Done, FeedbackDbStatus.Unauthorized, FeedbackDbStatus.InvalidInput, FeedbackDbStatus.NotFound,
+        FeedbackDbStatus.Conflict, FeedbackDbStatus.Archived, FeedbackDbStatus.InUse, FeedbackDbStatus.NotOwner,
     ];
 
     internal static readonly FeedbackDbStatus[] QueueListStatuses = [FeedbackDbStatus.Done, FeedbackDbStatus.Unauthorized];
@@ -105,6 +112,51 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
                         Required(reader, "FeedbackId", static (r, i) => r.GetInt64(i)),
                         (FeedbackDbOutcome)Required(reader, "Outcome", static (r, i) => r.GetByte(i)),
                         reader.IsDBNull(imageOrdinal) ? null : reader.GetInt64(imageOrdinal),
+                        Required(reader, "PendingCount", static (r, i) => r.GetInt32(i)),
+                        Required(reader, "RetrainThreshold", static (r, i) => r.GetInt32(i))));
+                }
+
+                await EndOfResultsAsync(reader, ct).ConfigureAwait(false);
+                return record;
+            },
+            cancellationToken);
+    }
+
+    public Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, CancellationToken cancellationToken)
+    {
+        var tokenParameter = Token(sessionToken);
+
+        // A deadlock victim is run once more (RunReaderAsync). That is right: the victim's
+        // transaction was rolled back whole, so the second attempt finds the same feedback.
+        return RunReaderAsync(
+            FeedbackUndoProcedure,
+            p =>
+            {
+                p.Add(tokenParameter);
+                p.Add(BigInt("@InspectionId", inspectionId));
+            },
+            static async (reader, ct) =>
+            {
+                var status = await ReadFeedbackStatusAsync(reader, FeedbackUndoStatuses, ct).ConfigureAwait(false);
+                UndoFeedbackRecord record;
+                if (status != FeedbackDbStatus.Done)
+                {
+                    if (!AllNull(reader, "StorageKey", "FileKey", "Format", "MaskKey", "PendingCount", "RetrainThreshold"))
+                    {
+                        throw new InvalidDataException("A refused undo came with values.");
+                    }
+
+                    record = new UndoFeedbackRecord(status);
+                }
+                else
+                {
+                    var formatOrdinal = reader.GetOrdinal("Format");
+                    record = CheckUndoneFeedback(new UndoFeedbackRecord(
+                        status,
+                        OptionalKey(reader, "StorageKey"),
+                        OptionalKey(reader, "FileKey"),
+                        reader.IsDBNull(formatOrdinal) ? null : ParseFormat(reader.GetString(formatOrdinal)),
+                        OptionalKey(reader, "MaskKey"),
                         Required(reader, "PendingCount", static (r, i) => r.GetInt32(i)),
                         Required(reader, "RetrainThreshold", static (r, i) => r.GetInt32(i))));
                 }
@@ -449,6 +501,33 @@ internal sealed partial class SqlAuthRepository : IFeedbackRepository
             || (outcome == FeedbackDbOutcome.Added && pending < 1))   // the picture just added is pending
         {
             throw new InvalidDataException("A recorded feedback breaks the contract.");
+        }
+
+        return record;
+    }
+
+    /// <summary>
+    /// A feedback taken back: the keys of the removed picture all together or none (a mask only
+    /// with a picture; a feedback picture is always a PNG), a pending count and threshold in range.
+    /// </summary>
+    internal static UndoFeedbackRecord CheckUndoneFeedback(UndoFeedbackRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var removed = record.FileKey.HasValue;
+        if (record.Status != FeedbackDbStatus.Done
+            || record.StorageKey.HasValue != removed
+            || record.Format.HasValue != removed
+            || (removed && record.Format != ImageFormat.Png)
+            || (!removed && record.MaskKey.HasValue)
+            || record.StorageKey == Guid.Empty
+            || record.FileKey == Guid.Empty
+            || record.MaskKey == Guid.Empty
+            || record.PendingCount is not { } pending
+            || pending is < 0 or > MaxRetrainingFeedbackCount
+            || record.RetrainThreshold is not { } threshold
+            || threshold is < 0 or > FeedbackDbRules.MaxRetrainThreshold)
+        {
+            throw new InvalidDataException("A feedback taken back breaks the contract.");
         }
 
         return record;

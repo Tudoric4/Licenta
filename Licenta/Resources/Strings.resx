@@ -1818,6 +1818,39 @@
   <data name="Inspection_Feedback_Err_Image" xml:space="preserve">
     <value>The picture of this result could not be read. The feedback was not saved.</value>
   </data>
+  <data name="Inspection_Feedback_Undo" xml:space="preserve">
+    <value>Undo</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Title" xml:space="preserve">
+    <value>Take back this feedback?</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Message" xml:space="preserve">
+    <value>The feedback on “{0}” is taken back. If it added the picture to the dataset, the picture and the defect marked on it are removed from the dataset. You can then confirm this result again.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Confirm" xml:space="preserve">
+    <value>Take back</value>
+  </data>
+  <data name="Inspection_Feedback_Undone" xml:space="preserve">
+    <value>The feedback was taken back. You can confirm this result again.</value>
+  </data>
+  <data name="Inspection_Feedback_UndonePicture" xml:space="preserve">
+    <value>The feedback was taken back and the picture was removed from the dataset. You can confirm this result again.</value>
+  </data>
+  <data name="Inspection_Feedback_UndoneQueue" xml:space="preserve">
+    <value>The feedback was taken back and the picture was removed from the dataset. Confirmed pictures waiting for re-training: {0} · Threshold: {1}.</value>
+  </data>
+  <data name="Inspection_Feedback_UndoneNothing" xml:space="preserve">
+    <value>This result has no feedback any more; it may have been taken back from another window. You can confirm it again.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Err_NotOwner" xml:space="preserve">
+    <value>This feedback was given by another user. Only that user or an administrator can take it back.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Err_Used" xml:space="preserve">
+    <value>The picture was already used by a re-training, so the feedback can no longer be taken back here. Ask an administrator to correct or delete the picture on the Dataset page.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Err_Running" xml:space="preserve">
+    <value>A training or a re-training of this project is in progress. Try again after it has finished.</value>
+  </data>
   <data name="Inspection_Brush_NoTypes" xml:space="preserve">
     <value>The model has no active defect type to mark with. Save without marking to confirm only that the product has a defect.</value>
   </data>

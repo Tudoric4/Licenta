@@ -5,6 +5,9 @@ jobul `model_evaluation` al serverului ML și codul din `Licenta.Core/Feedback` 
 `Licenta.Core/Retraining` se scriu după el. Dacă una dintre părți trebuie să devieze, se
 corectează întâi documentul.
 
+Retragerea unui feedback dat din greșeală (migrarea `db/migrations/011_feedback_undo.sql`,
+schema 11) este descrisă în secțiunile „Decizii”, „Baza de date (migrarea 011)” și „Aplicația”.
+
 ## Ce face
 
 1. În pagina Inspection, pentru fiecare rezultat **înregistrat**, utilizatorul (Operator sau
@@ -25,8 +28,36 @@ corectează întâi documentul.
 - **Re-antrenarea rulează doar într-o sesiune de Admin.** Înregistrarea unui model și schimbarea
   Champion-ului sunt operații de Admin, verificate de bază (Pasul 6); un Operator nu le poate
   face nici indirect. Cu un Operator autentificat, re-antrenarea datorată așteaptă.
-- **Feedback-ul este o singură dată pe inspecție și nu se modifică.** O etichetă greșită se
-  repară de un Admin în pagina Dataset (eticheta, masca sau ștergerea pozei), ca la orice poză.
+- **Feedback-ul este o singură dată pe inspecție și nu se modifică**, dar poate fi **retras**
+  („Undo”, migrarea 011) cât timp poza lui nu a fost folosită; după retragere inspecția poate
+  primi din nou un feedback. Regulile retragerii, toate hotărâte de bază din token-ul sesiunii:
+  - **Cine:** utilizatorul care a dat feedback-ul sau orice Admin activ. Altcineva primește
+    starea 8 și nu află nimic altceva despre acel feedback.
+  - **Până când:** cât timp poza confirmată **nu a fost luată de o re-antrenare**
+    (`RetrainingId` `NULL`) și proiectul **nu are o re-antrenare `running` și nici o antrenare
+    vie**. O poză deja folosită nu se mai retrage aici (starea 5): modelul a învățat din ea, iar
+    corectura (eticheta, masca sau ștergerea pozei) o face un Admin în pagina Dataset, ca la
+    orice poză. Cât rulează o antrenare sau o re-antrenare răspunsul este 7 (se încearcă din nou
+    după ce se termină): poza poate fi tocmai citită de serverul ML.
+  - **Ce șterge:** rândul feedback-ului și, dacă feedback-ul a adăugat o poză care mai este în
+    dataset, **exact acea poză** împreună cu adnotarea ei. Un feedback care nu a adăugat nimic
+    (`Outcome` 2 sau 3) ori a cărui poză a fost deja ștearsă de un Admin se retrage doar ca
+    rând: nu este nimic de scos din dataset, deci nici re-antrenarea în curs nu contează.
+  - **Setul de test nu poate fi atins.** Poza ștearsă este cea din `FeedbackItems.ImageId`,
+    coloană scrisă doar de `usp_Feedback_Add` cu poza creată de același apel; în plus
+    retragerea o șterge numai dacă rândul ei este al aceluiași proiect, are
+    `Source = 'feedback'` și `Split = 'train'` și a fost creat de același utilizator în aceeași
+    clipă ca feedback-ul. Orice altceva (o poză de test, una importată, una a altui feedback)
+    primește starea 5 și nu se scrie nimic.
+  - **Urma rămâne:** cine a retras ce și când se scrie în `dbo.FeedbackUndos` (cele mai noi
+    1 000 pe proiect) și în logul aplicației.
+  - Poza scoasă schimbă ștampila datasetului, deci evaluarea păstrată devine neactuală (ca la
+    orice ștergere), iar coada re-antrenării scade cu unu. Pornirea automată citește coada din
+    bază și `usp_Retraining_Begin` verifică din nou pragul sub blocarea proiectului, deci o
+    coadă coborâtă sub prag nu mai pornește nimic.
+  - Limită cunoscută: o re-antrenare rămasă `running` după o aplicație închisă forțat blochează
+    retragerea pozelor (starea 7) până la următoarea pornire a unei re-antrenări, care o închide
+    ca `abandoned`. Un Admin poate șterge poza din pagina Dataset și în acest timp.
 - **O poză din feedback nu ajunge în test și nici lângă test.** Baza scrie ea `Split = 'train'`
   (constrângerea `Source <> 'feedback' OR Split = 'train'` există din 003) și **refuză să
   adauge** o poză a cărei amprentă perceptuală este la cel mult 5 biți de o poză de test a
@@ -68,6 +99,14 @@ Feedback-ul copiază copia de lucru a inspecției (`projects/<proiect>/inspectio
 Ordinea este cea din `docs/dataset.md`: fișierele întâi, apoi rândul; dacă rândul nu este scris
 sau poza nu este adăugată (`Outcome` 2 sau 3), aplicația șterge fișierele scrise.
 
+La retragere ordinea este inversă, ca la ștergerea unei poze din Dataset: **întâi rândul, apoi
+fișierele**. Aplicația șterge fișierele pozei doar după ce baza a răspuns 0, cu cheile întoarse
+de bază (`StorageKey`, `FileKey`, `Format`, `MaskKey`), nu cu cele ținute de ea. Un fișier care
+nu a putut fi șters doar ocupă loc: niciun cod nu citește folderele ca să găsească poze, un
+feedback nou scrie mereu sub o cheie nouă aleatoare (`WriteNewAsync` nu suprascrie), iar baza
+refuză o cheie `FileKey` deja folosită, deci un fișier rămas nu poate ajunge din nou poză a
+datasetului.
+
 ## Baza de date (migrarea 009)
 
 `SchemaInfo.ExpectedVersion` devine 9. Regulile comune sunt cele din `docs/dataset.md` și
@@ -88,9 +127,10 @@ Fiecare procedură întoarce întâi un rând cu `Status tinyint`:
 | 4 | NotFound | Inspecția, proiectul, re-antrenarea sau modelul nu există |
 | 5 | Conflict | Vezi fiecare procedură |
 | 6 | Archived | Proiectul este arhivat |
-| 7 | InUse | Proiectul are o antrenare vie (lease reînnoit în ultimele 60 s) |
+| 7 | InUse | Proiectul are o antrenare vie (lease reînnoit în ultimele 60 s); la `usp_Feedback_Undo` și o re-antrenare `running` |
+| 8 | NotOwner | Doar `usp_Feedback_Undo` (migrarea 011): feedback-ul este al altui utilizator, iar sesiunea nu este de Admin |
 
-Ordinea verificărilor: 1, 2, 4, 6, 3, 5, 7.
+Ordinea verificărilor: 1, 2, 4, 6, 3, 5, 7. La `usp_Feedback_Undo`: 1, 2, 4, 8, 6, 5, 7.
 
 ### Tabele
 
@@ -250,6 +290,54 @@ de confuzie comparate au mărimea setului de test numărat de ea și că setul d
 schimbat între pornire și decizie; că regula de promovare este aplicată de ea, nu de client, și
 că promovarea este atomică. Nu poate verifica faptul că predicțiile au fost făcute cinstit.
 
+## Baza de date (migrarea 011): retragerea unui feedback
+
+`SchemaInfo.ExpectedVersion` devine 11. Migrarea adaugă un tabel și o procedură și nu schimbă
+niciun obiect existent și niciun rând; regulile comune sunt cele de mai sus.
+
+`dbo.FeedbackUndos` — urma retragerilor. Fără drepturi pentru login-ul aplicației; primește
+rânduri doar din `usp_Feedback_Undo`, cu sesiune validă, câte unul pentru un rând real șters din
+`FeedbackItems`; se păstrează cele mai noi 1 000 pe proiect (același apel le șterge pe cele mai
+vechi).
+
+| Coloană | Tip | Reguli |
+|---|---|---|
+| `UndoId` | bigint IDENTITY (PK) | |
+| `ProjectId` | int (FK `Projects`) | index pe (`ProjectId`, `UndoId` DESC) |
+| `FeedbackId`, `InspectionId` | bigint | Ale rândului șters (fără chei externe) |
+| `Label` | varchar(6) | `ok` sau `defect`: ce se confirmase |
+| `Outcome` | tinyint | 1, 2 sau 3, al rândului șters |
+| `ImageId` | bigint NULL | Poza scoasă din dataset de această retragere (fără cheie externă: rândul ei nu mai există); `NULL` când nu s-a scos nicio poză; nenul doar cu `Outcome = 1` |
+| `GivenByUserId`, `GivenAt` | int (FK `Users`), datetime2(3) | Cine dăduse feedback-ul și când |
+| `UndoneByUserId`, `UndoneAt` | int (FK `Users`), datetime2(3) | Utilizatorul sesiunii, pus de bază (UTC) |
+
+**`usp_Feedback_Undo`** — orice utilizator activ (`internal.usp_Session_RequireUser`); dreptul
+asupra feedback-ului se hotărăște sub blocări, din sesiune. Parametri: `@InspectionId bigint`
+(feedback-ul este unic pe inspecție; inspecția însăși poate să nu mai existe). Rezultat:
+`Status, StorageKey, FileKey, Format, MaskKey, PendingCount, RetrainThreshold` (toate `NULL`
+când starea nu este 0; cheile de fișiere `NULL` și când nu s-a scos nicio poză; `MaskKey` doar
+dacă poza avea o adnotare).
+
+- 2: `@InspectionId` `NULL`.
+- 4: inspecția nu are un feedback (nici nu a avut, a fost deja retras sau a ieșit din cele
+  10 000 păstrate).
+- 8: feedback-ul a fost dat de alt utilizator și sesiunea nu este a unui Admin (rolul se citește
+  din sesiune, sub blocări).
+- 6: proiectul este arhivat.
+- 5: poza a fost luată de o re-antrenare (`RetrainingId` nenul); sau rândul din `Images` numit
+  de feedback nu este poza adăugată de el (alt proiect, `Source` altul decât `feedback`, `Split`
+  altul decât `train`, alt autor sau altă clipă). Nu se scrie nimic.
+- 7: feedback-ul are o poză în dataset, iar proiectul are o re-antrenare `running` sau o
+  antrenare vie. Nu se verifică pentru un feedback fără poză.
+- La 0, sub blocarea proiectului, într-o singură tranzacție: dacă feedback-ul are o poză, se
+  șterg adnotarea ei și rândul din `Images`; se șterge rândul din `FeedbackItems`; se scrie
+  rândul din `FeedbackUndos` și se aplică regula celor 1 000. `PendingCount` este numărul de
+  feedback-uri în așteptare de după ștergere.
+- Două retrageri ale aceluiași feedback, o retragere și un feedback nou, o retragere și
+  pornirea unei re-antrenări se așteaptă una pe alta pe rândul proiectului: a doua retragere
+  răspunde 4, feedback-ul nou vede inspecția liberă doar după retragere, iar pornirea fie a luat
+  poza (retragerea răspunde apoi 7 sau 5), fie o numără fără ea.
+
 ## Serverul ML: jobul `model_evaluation`
 
 Cod în `ml/licenta_ml/retraining/`. Măsoară un model păstrat pe o listă de poze de test, cu
@@ -318,6 +406,19 @@ există o sesiune de inspecție (`409 gpu_busy`).
 Totul rulează pe fir de fundal. Tipurile de defecte active se citesc cu
 `usp_Inspection_Champion_Get` (accesibilă și Operatorului).
 
+`UndoAsync(result)` — retragerea feedback-ului unui rezultat înregistrat:
+
+1. Rezultatul trebuie să fie înregistrat (`InspectionId` nenul), altfel `InvalidInput`; fără
+   sesiune, `NotAuthorized`. Nimic nu se șterge local înaintea răspunsului bazei.
+2. Apelează `usp_Feedback_Undo`. Apelul nu se anulează odată trimis. Dacă apelul eșuează
+   (`DataAccessException`), rezultatul este necunoscut și nu se șterge niciun fișier; o nouă
+   încercare răspunde 4 dacă retragerea fusese făcută.
+3. La 0 cu chei de fișiere: șterge originalul, copia de lucru și masca, cu cheile primite de la
+   bază. Un fișier care nu poate fi șters se notează în log și nu schimbă rezultatul.
+4. Întoarce starea (`FeedbackUndoStatus`: `Done`, `NotAuthorized`, `InvalidInput`, `NoFeedback`
+   (4), `NotOwner` (8), `ProjectUnavailable` (6), `AlreadyUsed` (5), `TrainingRunning` (7)),
+   dacă s-a scos o poză și coada proiectului.
+
 ### `Licenta.Core/Retraining` — `IRetrainingService`
 
 `RunAsync(projectId, trigger, progress, renewSession, cancellationToken)`:
@@ -358,6 +459,21 @@ confirmat, iar bara de informații spune rezultatul: salvat (cu „M din N pân�
 când pragul nu este 0), neadăugat pentru că poza există deja sau este aproape identică cu una
 de test, ori deja confirmat. La cameră, butoanele apar doar pentru un rezultat înregistrat.
 
+Pentru un rezultat marcat ca confirmat (în această fereastră sau „deja confirmat”), cardul
+arată butonul **„Undo”**. El cere o confirmare, apoi apelează `UndoAsync`. La `Done` și la
+`NoFeedback` (nu mai era nimic de retras) marcajul rândului dispare și butoanele OK / NOK apar
+din nou; bara de informații spune că feedback-ul a fost retras (cu coada, când o poză a fost
+scoasă și pragul nu este 0). Refuzurile au fiecare mesajul lor: feedback-ul altui utilizator,
+poza deja folosită de o re-antrenare (trimite la un Admin, pagina Dataset), o antrenare sau
+re-antrenare în curs (se încearcă mai târziu). Butonul nu este activ cât se trimite ceva sau cât
+este deschis panoul Brush. Interfața nu știe al cui este un feedback „deja confirmat”: butonul
+apare, iar baza hotărăște.
+
+Lista păstrează cele mai noi 500 de rezultate. **Rândul selectat nu iese din listă cât este
+selectat** (și nici cel marcat în panoul Brush): limita se aplică celorlalte, de la cel mai
+vechi, deci lista rămâne de cel mult 500 de rânduri, iar cardul de feedback lucrează în
+continuare pentru rândul ales, oricât de lungă este rularea.
+
 Care este „rezultatul ales”: rândul selectat în listă, când există unul. **Cât rulează o
 inspecție, doar un rând selectat** — ce se vede atunci se schimbă cu fiecare poză, iar un
 răspuns nu are voie să ajungă pe alt rezultat decât cel numit pe card în clipa apăsării (fără
@@ -389,3 +505,4 @@ coada lui se schimbă.
 | Challenger mai bun este promovat | la fel |
 | O imagine din feedback nu ajunge niciodată în test | SQL: partea scrisă de bază, constrângerea, refuzul lângă o poză de test; serviciul: fișierele șterse la `Outcome` 3 |
 | Promovare întreruptă la jumătate lasă Championul intact | SQL: o eroare provocată în tranzacția lui `_Complete` nu lasă nicio schimbare; serviciul: eșec între antrenare și decizie → Champion neschimbat, re-antrenare închisă |
+| Retragerea unui feedback nu atinge setul de test și nicio altă poză | SQL: fiecare stare, proprietar / alt Operator / Admin, poză folosită sau antrenare în curs, un `ImageId` schimbat de mână spre o poză de test sau importată → 5 fără scriere, poza și adnotarea chiar dispar, coada scade, feedback din nou după retragere, curse retragere + feedback și retragere + pornire; serviciul: rândul înaintea fișierelor, chei de la bază, fișier rămas; view-model: buton, confirmare, starea de după |

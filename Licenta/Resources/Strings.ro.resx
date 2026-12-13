@@ -1818,6 +1818,39 @@
   <data name="Inspection_Feedback_Err_Image" xml:space="preserve">
     <value>Imaginea acestui rezultat nu a putut fi citită. Feedback-ul nu a fost salvat.</value>
   </data>
+  <data name="Inspection_Feedback_Undo" xml:space="preserve">
+    <value>Retrage</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Title" xml:space="preserve">
+    <value>Retragi acest feedback?</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Message" xml:space="preserve">
+    <value>Feedback-ul pentru „{0}” este retras. Dacă a adăugat imaginea în dataset, imaginea și defectul marcat pe ea sunt scoase din dataset. Apoi poți confirma din nou acest rezultat.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Confirm" xml:space="preserve">
+    <value>Retrage</value>
+  </data>
+  <data name="Inspection_Feedback_Undone" xml:space="preserve">
+    <value>Feedback-ul a fost retras. Poți confirma din nou acest rezultat.</value>
+  </data>
+  <data name="Inspection_Feedback_UndonePicture" xml:space="preserve">
+    <value>Feedback-ul a fost retras, iar imaginea a fost scoasă din dataset. Poți confirma din nou acest rezultat.</value>
+  </data>
+  <data name="Inspection_Feedback_UndoneQueue" xml:space="preserve">
+    <value>Feedback-ul a fost retras, iar imaginea a fost scoasă din dataset. Imagini confirmate care așteaptă re-antrenarea: {0} · Prag: {1}.</value>
+  </data>
+  <data name="Inspection_Feedback_UndoneNothing" xml:space="preserve">
+    <value>Acest rezultat nu mai are un feedback; poate a fost retras din altă fereastră. Îl poți confirma din nou.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Err_NotOwner" xml:space="preserve">
+    <value>Acest feedback a fost dat de alt utilizator. Doar el sau un administrator îl poate retrage.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Err_Used" xml:space="preserve">
+    <value>Imaginea a fost deja folosită la o re-antrenare, deci feedback-ul nu mai poate fi retras de aici. Cere unui administrator să corecteze sau să șteargă imaginea din pagina Dataset.</value>
+  </data>
+  <data name="Inspection_Feedback_Undo_Err_Running" xml:space="preserve">
+    <value>O antrenare sau o re-antrenare a acestui proiect este în curs. Încearcă din nou după ce se termină.</value>
+  </data>
   <data name="Inspection_Brush_NoTypes" xml:space="preserve">
     <value>Modelul nu are niciun tip de defect activ cu care să marchezi. Salvează fără să marchezi pentru a confirma doar că produsul are un defect.</value>
   </data>

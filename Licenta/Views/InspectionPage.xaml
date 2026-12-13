@@ -270,6 +270,11 @@
                     </StackPanel>
                     <TextBlock x:Name="FeedbackStateText" Text="{Binding FeedbackStateText, Mode=OneWay}" Style="{StaticResource OptionalText}"
                                FontWeight="SemiBold" Margin="0,6,0,0" />
+                    <!-- Taking back a feedback given by mistake; the view-model asks for a confirmation first. -->
+                    <ui:Button x:Name="FeedbackUndoButton" Content="{loc:Loc Inspection_Feedback_Undo}"
+                               Icon="{ui:SymbolIcon ArrowUndo24}" Margin="0,8,0,0" HorizontalAlignment="Left"
+                               Command="{Binding FeedbackUndoCommand}"
+                               Visibility="{Binding CanUndoFeedback, Converter={StaticResource BooleanToVisibility}}" />
                 </StackPanel>
             </Border>
             <!-- Not while the quick Brush is open: the page would show one result and mark another. -->

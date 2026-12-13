@@ -56,6 +56,7 @@ public sealed partial class ResourceFilesTests
     [InlineData("Inspection_Done")]
     [InlineData("Inspection_Stopped")]
     [InlineData("Inspection_Feedback_SavedQueue")]
+    [InlineData("Inspection_Feedback_UndoneQueue")]
     [InlineData("Inspection_Feedback_Err_DatasetFull")]
     [InlineData("Retrain_AutoStarted")]
     [InlineData("Retrain_Queue")]

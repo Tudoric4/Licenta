@@ -129,6 +129,16 @@ public sealed class InspectionResultItemViewModel : ObservableObject
         OnPropertyChanged(nameof(FeedbackText));
     }
 
+    /// <summary>The feedback was taken back (or the database has none any more): the result can be confirmed again.</summary>
+    public void ClearFeedback()
+    {
+        HasFeedback = false;
+        ConfirmedLabel = null;
+        OnPropertyChanged(nameof(HasFeedback));
+        OnPropertyChanged(nameof(ConfirmedLabel));
+        OnPropertyChanged(nameof(FeedbackText));
+    }
+
     /// <summary>Lets go of the pictures; they can be read again from the history when the item is selected.</summary>
     public void DropImages()
     {
@@ -173,6 +183,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private readonly IFeedbackService _feedback;
     private readonly IRetrainingTrigger _retrainingTrigger;
     private readonly IFilePicker _files;
+    private readonly IDialogService _dialogs;
     private readonly ICameraService _camera;
     private readonly IMlServerHost _server;
     private readonly ISystemAwake _awake;
@@ -198,6 +209,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         IFeedbackService feedback,
         IRetrainingTrigger retrainingTrigger,
         IFilePicker files,
+        IDialogService dialogs,
         ICameraService camera,
         IMlServerHost server,
         ISessionGuard guard,
@@ -215,6 +227,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         _feedback = feedback ?? throw new ArgumentNullException(nameof(feedback));
         _retrainingTrigger = retrainingTrigger ?? throw new ArgumentNullException(nameof(retrainingTrigger));
         _files = files ?? throw new ArgumentNullException(nameof(files));
+        _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _camera = camera ?? throw new ArgumentNullException(nameof(camera));
         _server = server ?? throw new ArgumentNullException(nameof(server));
         _awake = awake ?? throw new ArgumentNullException(nameof(awake));
@@ -226,7 +239,10 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     public ObservableCollection<InspectionProjectItemViewModel> Projects { get; } = [];
 
-    /// <summary>The newest results first, at most <see cref="MaxListedResults"/>.</summary>
+    /// <summary>
+    /// The newest results first, at most <see cref="MaxListedResults"/>. The chosen row stays in
+    /// the list while it is chosen, however many results come after it.
+    /// </summary>
     public ObservableCollection<InspectionResultItemViewModel> Results { get; } = [];
 
     [ObservableProperty]
@@ -898,7 +914,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         Results.Insert(0, new InspectionResultItemViewModel(result, _runStorageKey, Localizer));
         if (Results.Count > MaxListedResults)
         {
-            Results.RemoveAt(Results.Count - 1);
+            RemoveOldestResult();
         }
 
         // The newest results keep their pictures; the others can be read from the history when chosen.
@@ -908,6 +924,25 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         }
 
         UpdateFeedbackTarget();
+    }
+
+    /// <summary>
+    /// Takes the oldest row out of the list, but never the chosen row nor the one being marked in
+    /// the quick Brush: a row the user is working on must not vanish under his hand (the
+    /// selection, and with it the feedback card, would go without a word). The limit applies to
+    /// the other rows, so the list still holds at most <see cref="MaxListedResults"/>.
+    /// </summary>
+    private void RemoveOldestResult()
+    {
+        for (var i = Results.Count - 1; i >= 0; i--)
+        {
+            var item = Results[i];
+            if (!ReferenceEquals(item, SelectedResult) && !ReferenceEquals(item, _brushItem))
+            {
+                Results.RemoveAt(i);
+                return;
+            }
+        }
     }
 
     /// <summary>Pictures read again for an old result stay only while it is the chosen one.</summary>

@@ -226,7 +226,8 @@ rezultatul curent: poza cu harta de defecte desenată peste ea (culorile din `De
 cu un comutator pentru ascunderea ei), verdictul OK / DEFECT, tipul defectului, probabilitatea
 și pragul, scorurile celor trei modele, timpul de răspuns (calculul pe server și totalul văzut
 de aplicație), versiunea modelului. La folder: progres, numărul de poze OK, cu defect și sărite,
-lista rezultatelor rulării (clic pe un rând îl arată). Mesaje distincte pentru: proiect fără
+lista rezultatelor rulării (clic pe un rând îl arată; lista păstrează cele mai noi 500 de
+rezultate, iar rândul ales rămâne în ea cât este ales, vezi `docs/feedback.md`). Mesaje distincte pentru: proiect fără
 Champion, placa video ocupată (o antrenare sau o evaluare rulează), model care nu poate fi
 încărcat, server indisponibil, cameră indisponibilă.
 

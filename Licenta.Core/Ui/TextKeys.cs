@@ -149,6 +149,16 @@ public static class TextKeys
     public const string InspectionFeedbackErrorInvalid = "Inspection_Feedback_Err_Invalid";
     public const string InspectionFeedbackErrorDatasetFull = "Inspection_Feedback_Err_DatasetFull";
     public const string InspectionFeedbackErrorImage = "Inspection_Feedback_Err_Image";
+    public const string InspectionFeedbackUndoTitle = "Inspection_Feedback_Undo_Title";
+    public const string InspectionFeedbackUndoMessage = "Inspection_Feedback_Undo_Message";
+    public const string InspectionFeedbackUndoConfirm = "Inspection_Feedback_Undo_Confirm";
+    public const string InspectionFeedbackUndone = "Inspection_Feedback_Undone";
+    public const string InspectionFeedbackUndonePicture = "Inspection_Feedback_UndonePicture";
+    public const string InspectionFeedbackUndoneQueue = "Inspection_Feedback_UndoneQueue";
+    public const string InspectionFeedbackUndoneNothing = "Inspection_Feedback_UndoneNothing";
+    public const string InspectionFeedbackUndoErrorNotOwner = "Inspection_Feedback_Undo_Err_NotOwner";
+    public const string InspectionFeedbackUndoErrorUsed = "Inspection_Feedback_Undo_Err_Used";
+    public const string InspectionFeedbackUndoErrorRunning = "Inspection_Feedback_Undo_Err_Running";
     public const string InspectionBrushNoTypes = "Inspection_Brush_NoTypes";
     public const string RetrainAutoStarted = "Retrain_AutoStarted";
     public const string RetrainCancelled = "Retrain_Cancelled";

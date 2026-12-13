@@ -15,6 +15,29 @@ internal sealed class FakeFeedbackService : IFeedbackService
 
     public List<(InspectionProject Project, InspectionResult Result, FeedbackLabel Label, byte[]? Mask)> Submitted { get; } = [];
 
+    // ----- undo
+
+    public FeedbackUndoResult UndoResult { get; set; } = new(FeedbackUndoStatus.Done, true, 0, 0);
+
+    /// <summary>When set, the undo does not answer until the test completes it (or the token is cancelled).</summary>
+    public TaskCompletionSource? UndoGate { get; set; }
+
+    public Exception? UndoException { get; set; }
+
+    public List<InspectionResult> Undone { get; } = [];
+
+    public async Task<FeedbackUndoResult> UndoAsync(InspectionResult result, CancellationToken cancellationToken = default)
+    {
+        Undone.Add(result);
+        if (UndoGate is { } gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return UndoException is { } ex ? throw ex : UndoResult;
+    }
+
     public async Task<FeedbackResult> SubmitAsync(InspectionProject project, InspectionResult result, FeedbackLabel label, byte[]? maskPng = null, CancellationToken cancellationToken = default)
     {
         Submitted.Add((project, result, label, maskPng));

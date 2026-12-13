@@ -1600,9 +1600,11 @@ public sealed class TrainingIntegrationTests(SharedDatabaseFixture fixture)
         var before = await kit.SnapshotAsync();
         await database.ApplyMigrationAsync(10);
         Assert.Equal(10, await kit.ScalarAsAdminAsync<int>(version));
+
+        // This build is written against a later schema: a version 10 database is not up to date either.
         using (var app = database.CreateApp())
         {
-            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 10), await app.AppState.GetDatabaseStateAsync());
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 10), await app.AppState.GetDatabaseStateAsync());
         }
 
         // No row changed. The column takes NULL now, and its range is still checked and trusted.

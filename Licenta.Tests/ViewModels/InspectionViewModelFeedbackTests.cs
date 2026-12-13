@@ -10,13 +10,14 @@ using Licenta.Tests.Fakes;
 
 namespace Licenta.Tests.ViewModels;
 
-/// <summary>The operator's OK / NOK on the Inspection page and the quick Brush (docs/feedback.md).</summary>
+/// <summary>The operator's OK / NOK on the Inspection page, the quick Brush and taking a feedback back (docs/feedback.md).</summary>
 public sealed class InspectionViewModelFeedbackTests : IDisposable
 {
     private readonly FakeInspectionService _service = new();
     private readonly FakeFeedbackService _feedback = new();
     private readonly FakeRetrainingTrigger _trigger = new();
     private readonly FakeFilePicker _files = new() { Folder = @"C:\parts" };
+    private readonly FakeDialogService _dialogs = new();
     private readonly FakeCameraService _camera = new();
     private readonly FakeMlServerHost _server = new();
     private readonly FakeSessionGuard _guard = new();
@@ -32,7 +33,7 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     public InspectionViewModelFeedbackTests()
     {
         _service.Projects.Add(new InspectionProject(1, Guid.NewGuid(), "Line A", null, 3, DateTime.UtcNow));
-        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _camera, _server, _guard, _awake, _activity, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, _activity, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
     }
 
     public void Dispose()
@@ -505,6 +506,427 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
         _vm.BrushRadius = typed;
 
         Assert.Equal(expected, _vm.BrushRadius);
+    }
+
+    // ===== taking a feedback back =====
+
+    /// <summary>A finished run with one recorded result, confirmed OK.</summary>
+    private async Task<InspectionResultItemViewModel> ConfirmedAsync()
+    {
+        await InspectAsync(Recorded());
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        var row = _vm.Results.Single();
+        Assert.True(row.HasFeedback);
+        return row;
+    }
+
+    [Fact]
+    public async Task Undo_is_offered_only_for_a_result_marked_as_confirmed()
+    {
+        await InspectAsync(Recorded());
+
+        // Nothing confirmed yet: no button, and the command does nothing, not even ask.
+        Assert.False(_vm.CanUndoFeedback);
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Empty(_dialogs.Calls);
+        Assert.Empty(_feedback.Undone);
+
+        var changed = new List<string?>();
+        _vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+
+        Assert.True(_vm.CanUndoFeedback);
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+        Assert.Contains(nameof(InspectionViewModel.CanUndoFeedback), changed);
+    }
+
+    [Fact]
+    public async Task Undo_is_not_offered_for_a_result_that_is_not_recorded()
+    {
+        await InspectAsync(FakeInspectionSession.Result(source: InspectionSource.Folder, fileName: "a.png"));
+
+        Assert.False(_vm.CanUndoFeedback);
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Undo_asks_first_and_does_nothing_when_the_user_says_no()
+    {
+        var row = await ConfirmedAsync();
+        var info = _vm.InfoMessage;
+        _dialogs.Answer = false;
+
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        // The question names the result; all its texts come from the resources.
+        Assert.Equal(
+            [(TextKeys.InspectionFeedbackUndoTitle, $"{TextKeys.InspectionFeedbackUndoMessage}|part7.png", TextKeys.InspectionFeedbackUndoConfirm, TextKeys.CommonCancel)],
+            _dialogs.Calls);
+        Assert.Empty(_feedback.Undone);
+        Assert.True(row.HasFeedback);
+        Assert.Equal(TextKeys.InspectionFeedbackConfirmedOk, _vm.FeedbackStateText);
+        Assert.Null(_vm.ErrorMessage);
+        Assert.NotEqual(info, _vm.InfoMessage);
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task A_confirmed_undo_takes_the_feedback_back_and_the_result_can_be_confirmed_again()
+    {
+        var row = await ConfirmedAsync();
+        _feedback.UndoResult = new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 0, 0);
+
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.Single(_dialogs.Calls);
+        Assert.Equal(7L, Assert.Single(_feedback.Undone).InspectionId);
+        Assert.False(row.HasFeedback);
+        Assert.Null(row.ConfirmedLabel);
+        Assert.Null(row.FeedbackText);
+        Assert.Equal(string.Empty, _vm.FeedbackStateText);
+        Assert.Equal(TextKeys.InspectionFeedbackUndonePicture, _vm.InfoMessage);
+        Assert.Null(_vm.ErrorMessage);
+
+        // The card is back to the question: OK and NOK are offered, Undo is not.
+        Assert.True(_vm.ShowFeedback);
+        Assert.True(_vm.CanGiveFeedback);
+        Assert.False(_vm.CanUndoFeedback);
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+        Assert.True(_vm.FeedbackOkCommand.CanExecute(null));
+        Assert.True(_vm.FeedbackNokCommand.CanExecute(null));
+
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        Assert.Equal(2, _feedback.Submitted.Count);
+        Assert.True(row.HasFeedback);
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+    }
+
+    [Theory]
+    [InlineData(false, 3, 50, TextKeys.InspectionFeedbackUndone)]
+    [InlineData(true, 3, 50, TextKeys.InspectionFeedbackUndoneQueue + "|3|50")]
+    [InlineData(true, 3, 0, TextKeys.InspectionFeedbackUndonePicture)]
+    public async Task An_undo_says_what_happened_to_the_picture_and_the_queue(bool removed, int pending, int threshold, string message)
+    {
+        await ConfirmedAsync();
+        var checks = _trigger.Calls;
+        _feedback.UndoResult = new FeedbackUndoResult(FeedbackUndoStatus.Done, removed, pending, threshold);
+
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.Equal(message, _vm.InfoMessage);
+
+        // A queue that got shorter starts nothing.
+        Assert.Equal(checks, _trigger.Calls);
+    }
+
+    [Fact]
+    public async Task An_undo_that_finds_nothing_to_take_back_frees_the_result()
+    {
+        var row = await ConfirmedAsync();
+        _feedback.UndoResult = new FeedbackUndoResult(FeedbackUndoStatus.NoFeedback);
+
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.False(row.HasFeedback);
+        Assert.Equal(TextKeys.InspectionFeedbackUndoneNothing, _vm.InfoMessage);
+        Assert.Null(_vm.ErrorMessage);
+        Assert.True(_vm.FeedbackOkCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task A_result_confirmed_earlier_elsewhere_can_be_asked_back_too()
+    {
+        _feedback.Result = new FeedbackResult(FeedbackStatus.AlreadyGiven);
+        await InspectAsync(Recorded());
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        Assert.Equal(TextKeys.InspectionFeedbackConfirmedEarlier, _vm.FeedbackStateText);
+
+        // Whose feedback it is, the page does not know: the button is there, the database decides.
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+        _feedback.UndoResult = new FeedbackUndoResult(FeedbackUndoStatus.NotOwner);
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.InspectionFeedbackUndoErrorNotOwner, _vm.ErrorMessage);
+        Assert.True(_vm.Results.Single().HasFeedback);
+    }
+
+    [Theory]
+    [InlineData(FeedbackUndoStatus.NotOwner, TextKeys.InspectionFeedbackUndoErrorNotOwner)]
+    [InlineData(FeedbackUndoStatus.AlreadyUsed, TextKeys.InspectionFeedbackUndoErrorUsed)]
+    [InlineData(FeedbackUndoStatus.TrainingRunning, TextKeys.InspectionFeedbackUndoErrorRunning)]
+    [InlineData(FeedbackUndoStatus.ProjectUnavailable, TextKeys.DatasetErrorNotFound)]
+    [InlineData(FeedbackUndoStatus.InvalidInput, TextKeys.ErrorGeneric)]
+    public async Task A_refused_undo_says_why_and_leaves_the_mark(FeedbackUndoStatus status, string key)
+    {
+        var row = await ConfirmedAsync();
+        _feedback.UndoResult = new FeedbackUndoResult(status);
+
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.Equal(key, _vm.ErrorMessage);
+        Assert.Null(_vm.InfoMessage);
+        Assert.True(row.HasFeedback);
+        Assert.Equal(TextKeys.InspectionFeedbackConfirmedOk, _vm.FeedbackStateText);
+        Assert.False(_vm.CanGiveFeedback);
+
+        // It can be tried again (a re-training ends, an Admin signs in).
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task An_undo_refused_for_rights_says_so()
+    {
+        var row = await ConfirmedAsync();
+        _feedback.UndoResult = new FeedbackUndoResult(FeedbackUndoStatus.NotAuthorized);
+
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.ErrorNotAuthorized, _vm.ErrorMessage);
+        Assert.Equal(1, _guard.Calls);
+        Assert.True(row.HasFeedback);
+    }
+
+    [Fact]
+    public async Task A_database_failure_during_an_undo_is_generic_and_leaves_the_mark()
+    {
+        var row = await ConfirmedAsync();
+        var logged = _logs.Entries.Count;
+        _feedback.UndoException = new DataAccessException("Database call failed.", new InvalidOperationException());
+
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        // Whether it was taken back is not known: nothing is claimed, and it can be tried again.
+        Assert.Equal(TextKeys.ErrorDatabase, _vm.ErrorMessage);
+        Assert.True(_logs.Entries.Count > logged);
+        Assert.True(row.HasFeedback);
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Nothing_else_can_be_answered_while_an_undo_is_on_its_way()
+    {
+        await ConfirmedAsync();
+        _feedback.UndoGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var undoing = _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+        Assert.False(_vm.FeedbackOkCommand.CanExecute(null));
+        Assert.False(_vm.FeedbackNokCommand.CanExecute(null));
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Single(_feedback.Undone);
+
+        _feedback.UndoGate.SetResult();
+        await Within(undoing);
+        Assert.Single(_feedback.Undone);
+        Assert.True(_vm.FeedbackOkCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Undo_waits_while_the_brush_of_another_answer_is_open()
+    {
+        await InspectAsync(Recorded(7), Recorded(8, isDefect: true));
+        var confirmed = _vm.Results.Single(r => r.Result.InspectionId == 7);
+        var marked = _vm.Results.Single(r => r.Result.InspectionId == 8);
+        _vm.SelectedResult = confirmed;
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        _vm.SelectedResult = marked;
+        await _vm.FeedbackNokCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsBrushOpen);
+
+        // The page lets no row be chosen while the brush is open; even so, nothing is asked back.
+        _vm.SelectedResult = confirmed;
+        Assert.True(_vm.CanUndoFeedback);
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Empty(_dialogs.Calls);
+
+        _vm.FeedbackCancelCommand.Execute(null);
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+    }
+
+    /// <summary>
+    /// With continuations queued as the WPF dispatcher queues them, the list can move on while
+    /// the question is open: the undo still lands on the result the question named, and no other
+    /// answer slips in between.
+    /// </summary>
+    [Fact]
+    public void With_continuations_queued_like_a_dispatcher_an_undo_lands_on_the_result_the_question_named() => DispatcherLikeContext.Run(async () =>
+    {
+        await InspectAsync(Recorded(7), Recorded(8));
+        var asked = _vm.Results.Single(r => r.Result.InspectionId == 7);
+        var other = _vm.Results.Single(r => r.Result.InspectionId == 8);
+        _vm.SelectedResult = asked;
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        _vm.SelectedResult = other;
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        _vm.SelectedResult = asked;
+        await Within(_vm.SelectionLoad);
+
+        _dialogs.Open = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var undoing = _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Single(_dialogs.Calls);
+        Assert.Contains("part7.png", _dialogs.Calls[0].Message, StringComparison.Ordinal);
+
+        // While the question is open: another row becomes the chosen one, and nothing can be answered for it.
+        _vm.SelectedResult = other;
+        Assert.Equal("part8.png", _vm.FeedbackTargetTitle);
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+        Assert.False(_vm.FeedbackOkCommand.CanExecute(null));
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Single(_dialogs.Calls);
+        Assert.Empty(_feedback.Undone);
+
+        _dialogs.Open.SetResult(true);
+        await Within(undoing);
+
+        Assert.Equal(7L, Assert.Single(_feedback.Undone).InspectionId);
+        Assert.False(asked.HasFeedback);
+        Assert.True(other.HasFeedback);
+        Assert.Equal(TextKeys.InspectionFeedbackConfirmedOk, _vm.FeedbackStateText);
+
+        // The card is the chosen row's again: its own feedback can be asked back now.
+        Assert.True(_vm.FeedbackUndoCommand.CanExecute(null));
+        _vm.SelectedResult = asked;
+        Assert.True(_vm.FeedbackOkCommand.CanExecute(null));
+        Assert.False(_vm.FeedbackUndoCommand.CanExecute(null));
+    });
+
+    [Fact]
+    public async Task A_question_closed_with_the_window_takes_nothing_back()
+    {
+        var row = await ConfirmedAsync();
+        _dialogs.Open = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var undoing = _vm.FeedbackUndoCommand.ExecuteAsync(null);
+
+        _scope.Dispose();
+        await Within(undoing);
+
+        Assert.Empty(_feedback.Undone);
+        Assert.True(row.HasFeedback);
+        Assert.Null(_vm.ErrorMessage);
+    }
+
+    // ===== the chosen row stays in the list =====
+
+    /// <summary>Starts a run of <paramref name="total"/> recorded results that stops after the first one until the gate is opened.</summary>
+    private async Task<(Task Running, TaskCompletionSource Gate)> StartLongRunAsync(int total)
+    {
+        for (var i = 1; i <= total; i++)
+        {
+            _service.Session.FolderResults.Add(Recorded(i));
+        }
+
+        var rest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _service.Session.ResultGates[1] = rest;
+        await _vm.OnNavigatedToAsync();
+        await _vm.ChooseFolderCommand.ExecuteAsync(null);
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _vm.Results.Count == 1);
+        return (running, rest);
+    }
+
+    [Fact]
+    public async Task A_row_chosen_early_in_a_long_run_stays_in_the_list_and_keeps_its_feedback_card()
+    {
+        const int total = InspectionViewModel.MaxListedResults + 40;
+        var (running, rest) = await StartLongRunAsync(total);
+        var chosen = _vm.Results.Single();
+        _vm.SelectedResult = chosen;
+        var cleared = 0;
+        _vm.PropertyChanged += (_, e) => cleared += e.PropertyName == nameof(InspectionViewModel.SelectedResult) ? 1 : 0;
+
+        rest.SetResult();
+        await Within(running);
+        await Within(_vm.SelectionLoad);
+
+        // The limit holds, the chosen row is still there (the oldest of all) and still chosen.
+        Assert.Equal(InspectionViewModel.MaxListedResults, _vm.Results.Count);
+        Assert.Same(chosen, _vm.SelectedResult);
+        Assert.Equal(0, cleared);
+        Assert.Same(chosen, _vm.Results[^1]);
+        Assert.Equal(1, _vm.Results.Count(r => ReferenceEquals(r, chosen)));
+
+        // The others are the newest ones: the limit was applied to them, oldest first.
+        Assert.Equal($"part{total}.png", _vm.Results[0].Title);
+        Assert.Equal($"part{total - InspectionViewModel.MaxListedResults + 2}.png", _vm.Results[^2].Title);
+        Assert.DoesNotContain(_vm.Results, r => r.Result.InspectionId == 2);
+
+        // The feedback card still works for it: answered, and asked back.
+        Assert.True(_vm.ShowFeedback);
+        Assert.Equal("part1.png", _vm.FeedbackTargetTitle);
+        Assert.True(_vm.FeedbackOkCommand.CanExecute(null));
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        Assert.Equal(1L, Assert.Single(_feedback.Submitted).Result.InspectionId);
+        Assert.True(chosen.HasFeedback);
+        await _vm.FeedbackUndoCommand.ExecuteAsync(null);
+        Assert.Equal(1L, Assert.Single(_feedback.Undone).InspectionId);
+        Assert.False(chosen.HasFeedback);
+    }
+
+    [Fact]
+    public async Task The_feedback_card_of_a_row_chosen_early_works_while_the_long_run_still_goes_on()
+    {
+        const int total = InspectionViewModel.MaxListedResults + 5;
+        var (running, rest) = await StartLongRunAsync(total);
+        _service.Session.FolderGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chosen = _vm.Results.Single();
+        _vm.SelectedResult = chosen;
+
+        rest.SetResult();
+        await WaitUntilAsync(() => _vm.Results[0].Result.InspectionId == total);
+
+        // Still running, more than the limit has arrived: the buttons are there for the chosen row.
+        Assert.True(_vm.IsRunning);
+        Assert.Equal(InspectionViewModel.MaxListedResults, _vm.Results.Count);
+        Assert.Same(chosen, _vm.SelectedResult);
+        Assert.True(_vm.ShowFeedback);
+        Assert.True(_vm.FeedbackOkCommand.CanExecute(null));
+        await _vm.FeedbackOkCommand.ExecuteAsync(null);
+        Assert.Equal(1L, Assert.Single(_feedback.Submitted).Result.InspectionId);
+
+        _service.Session.FolderGate.SetResult();
+        await Within(running);
+    }
+
+    [Fact]
+    public async Task A_row_that_is_no_longer_chosen_leaves_the_list_like_any_other()
+    {
+        const int total = InspectionViewModel.MaxListedResults + 3;
+        var (running, rest) = await StartLongRunAsync(total);
+        var first = _vm.Results.Single();
+        _vm.SelectedResult = first;
+        _vm.SelectedResult = null;
+
+        rest.SetResult();
+        await Within(running);
+
+        Assert.Equal(InspectionViewModel.MaxListedResults, _vm.Results.Count);
+        Assert.DoesNotContain(first, _vm.Results);
+        Assert.Equal($"part{total - InspectionViewModel.MaxListedResults + 1}.png", _vm.Results[^1].Title);
+    }
+
+    [Fact]
+    public async Task The_row_being_marked_in_the_brush_stays_in_the_list_even_when_it_is_not_the_chosen_one()
+    {
+        const int total = InspectionViewModel.MaxListedResults + 3;
+        var (running, rest) = await StartLongRunAsync(total);
+        var marked = _vm.Results.Single();
+        _vm.SelectedResult = marked;
+        await _vm.FeedbackNokCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsBrushOpen);
+        _vm.SelectedResult = null;
+
+        rest.SetResult();
+        await Within(running);
+
+        // Save sends the result the brush was opened for, and its row shows it.
+        Assert.Equal(InspectionViewModel.MaxListedResults, _vm.Results.Count);
+        Assert.Contains(marked, _vm.Results);
+        await _vm.FeedbackSaveCommand.ExecuteAsync(null);
+        Assert.Equal(1L, Assert.Single(_feedback.Submitted).Result.InspectionId);
+        Assert.True(marked.HasFeedback);
     }
 
     // ===== re-training =====

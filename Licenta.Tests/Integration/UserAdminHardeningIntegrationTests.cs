@@ -80,6 +80,7 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         FeedbackTestKit.Finish,
         FeedbackTestKit.Complete,
         FeedbackTestKit.List,
+        FeedbackTestKit.Undo,
     };
 
     // ----- Lock order -----

@@ -155,6 +155,7 @@ public sealed class DashboardViewModelTests : IDisposable
                 new FakeFeedbackService(),
                 new FakeRetrainingTrigger(),
                 new FakeFilePicker(),
+                new FakeDialogService(),
                 new FakeCameraService(),
                 _server,
                 new FakeSessionGuard(),

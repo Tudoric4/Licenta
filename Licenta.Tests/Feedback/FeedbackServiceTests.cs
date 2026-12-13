@@ -419,6 +419,289 @@ public sealed class FeedbackServiceTests : IDisposable
         AssertNoFileLeft();
     }
 
+    // ----- taking a feedback back: the row first, then the files the database names
+
+    private const string UndoCall = "feedback:" + nameof(IFeedbackRepository.UndoFeedbackAsync);
+
+    /// <summary>A picture of the dataset on disk (original, working copy, mask) and the answer that names it as removed.</summary>
+    private (string Original, string Work, string Mask) RemovedPicture(Guid storageKey, bool withMask = true, int pending = 4, int threshold = 50)
+    {
+        var fileKey = Guid.NewGuid();
+        var maskKey = Guid.NewGuid();
+        var paths = (ProjectPaths.Original(storageKey, fileKey, ImageFormat.Png), ProjectPaths.Work(storageKey, fileKey), ProjectPaths.Mask(storageKey, maskKey));
+        _store.Files[paths.Item1] = _work;
+        _store.Files[paths.Item2] = _work;
+        if (withMask)
+        {
+            _store.Files[paths.Item3] = [1, 2, 3];
+        }
+
+        _feedback.UndoResult = new UndoFeedbackRecord(FeedbackDbStatus.Done, storageKey, fileKey, ImageFormat.Png, withMask ? maskKey : null, pending, threshold);
+        return paths;
+    }
+
+    [Fact]
+    public async Task An_undo_asks_the_database_first_and_then_deletes_the_files_it_names()
+    {
+        // Not the storage key this window knows: the files are the ones the database names.
+        var storageKey = Guid.NewGuid();
+        var (original, work, mask) = RemovedPicture(storageKey);
+
+        var result = await _service.UndoAsync(_result);
+
+        Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 4, 50), result);
+        Assert.Equal([InspectionId], _feedback.UndoneInspections);
+        Assert.Equal([original, work, mask], _store.Deleted);
+        Assert.DoesNotContain(original, _store.Files.Keys);
+        Assert.DoesNotContain(work, _store.Files.Keys);
+        Assert.DoesNotContain(mask, _store.Files.Keys);
+
+        // The row before the files: nothing is deleted before the database answered.
+        var call = _journal.IndexOf(UndoCall);
+        Assert.True(call >= 0);
+        Assert.True(call < _journal.FindIndex(e => e.StartsWith("delete:", StringComparison.Ordinal)));
+        Assert.DoesNotContain(_journal, e => e.StartsWith("read:", StringComparison.Ordinal) || e.StartsWith("write:", StringComparison.Ordinal));
+
+        // The stored picture of the inspection is not a file of the dataset: it stays.
+        Assert.True(_store.Files.ContainsKey(ProjectPaths.Inspection(_project.StorageKey, _result.ImageKey)));
+        Assert.Equal([(nameof(IFeedbackRepository.UndoFeedbackAsync), false)], _feedback.Cancellation);
+        AssertTokensZeroed();
+        Assert.True(_logs.Contains(7009));
+    }
+
+    [Fact]
+    public async Task An_undo_of_a_picture_without_a_mask_deletes_its_two_files()
+    {
+        var (original, work, mask) = RemovedPicture(_project.StorageKey, withMask: false, pending: 0, threshold: 0);
+
+        var result = await _service.UndoAsync(_result);
+
+        Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 0, 0), result);
+        Assert.Equal([original, work], _store.Deleted);
+        Assert.DoesNotContain(_journal, e => e == "delete:" + mask);
+    }
+
+    [Fact]
+    public async Task An_undo_of_a_feedback_that_added_nothing_deletes_no_file()
+    {
+        _feedback.UndoResult = new UndoFeedbackRecord(FeedbackDbStatus.Done, PendingCount: 7, RetrainThreshold: 50);
+
+        var result = await _service.UndoAsync(_result);
+
+        Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, false, 7, 50), result);
+        Assert.Equal([UndoCall], _journal);
+        Assert.Empty(_store.Deleted);
+        Assert.True(_logs.Contains(7009));
+    }
+
+    [Theory]
+    [InlineData((byte)FeedbackDbStatus.Unauthorized, FeedbackUndoStatus.NotAuthorized)]
+    [InlineData((byte)FeedbackDbStatus.InvalidInput, FeedbackUndoStatus.InvalidInput)]
+    [InlineData((byte)FeedbackDbStatus.NotFound, FeedbackUndoStatus.NoFeedback)]
+    [InlineData((byte)FeedbackDbStatus.NotOwner, FeedbackUndoStatus.NotOwner)]
+    [InlineData((byte)FeedbackDbStatus.Archived, FeedbackUndoStatus.ProjectUnavailable)]
+    [InlineData((byte)FeedbackDbStatus.Conflict, FeedbackUndoStatus.AlreadyUsed)]
+    [InlineData((byte)FeedbackDbStatus.InUse, FeedbackUndoStatus.TrainingRunning)]
+    public async Task A_refused_undo_deletes_nothing(byte status, FeedbackUndoStatus expected)
+    {
+        var files = _store.Files.Count;
+        _feedback.UndoResult = new UndoFeedbackRecord((FeedbackDbStatus)status);
+
+        var result = await _service.UndoAsync(_result);
+
+        Assert.Equal(new FeedbackUndoResult(expected), result);
+        Assert.Equal([UndoCall], _journal);
+        Assert.Equal(files, _store.Files.Count);
+        Assert.True(_logs.Contains(7010));
+        Assert.False(_logs.Contains(7009));
+        AssertTokensZeroed();
+    }
+
+    [Fact]
+    public async Task An_unknown_undo_status_throws_and_deletes_nothing()
+    {
+        _feedback.UndoResult = new UndoFeedbackRecord(FeedbackDbStatus.Duplicate);
+
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result));
+
+        Assert.Equal([UndoCall], _journal);
+    }
+
+    public static TheoryData<string> BrokenUndoAnswers => ["no queue", "no threshold", "file without storage", "storage without file", "mask without file", "no format"];
+
+    [Theory]
+    [MemberData(nameof(BrokenUndoAnswers))]
+    public async Task An_undo_answer_that_breaks_the_contract_throws_and_deletes_nothing(string kind)
+    {
+        var (storage, file, mask) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _feedback.UndoResult = kind switch
+        {
+            "no queue" => new UndoFeedbackRecord(FeedbackDbStatus.Done, storage, file, ImageFormat.Png, null, null, 50),
+            "no threshold" => new UndoFeedbackRecord(FeedbackDbStatus.Done, storage, file, ImageFormat.Png, null, 1, null),
+            "file without storage" => new UndoFeedbackRecord(FeedbackDbStatus.Done, null, file, ImageFormat.Png, null, 1, 50),
+            "storage without file" => new UndoFeedbackRecord(FeedbackDbStatus.Done, storage, null, ImageFormat.Png, null, 1, 50),
+            "mask without file" => new UndoFeedbackRecord(FeedbackDbStatus.Done, null, null, null, mask, 1, 50),
+            _ => new UndoFeedbackRecord(FeedbackDbStatus.Done, storage, file, null, mask, 1, 50),
+        };
+
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result));
+
+        Assert.Equal([UndoCall], _journal);
+        Assert.Empty(_store.Deleted);
+    }
+
+    [Fact]
+    public async Task A_failed_undo_call_deletes_nothing_and_throws()
+    {
+        var files = _store.Files.Count;
+        RemovedPicture(_project.StorageKey);
+        _feedback.Exception = new DataAccessException("down", new InvalidOperationException());
+
+        await Assert.ThrowsAsync<DataAccessException>(() => _service.UndoAsync(_result));
+
+        // Whether the row is gone is not known, and the files are named only by the answer.
+        Assert.Equal([UndoCall], _journal);
+        Assert.Equal(files + 3, _store.Files.Count);
+        Assert.True(_logs.Contains(7012));
+        AssertTokensZeroed();
+    }
+
+    [Fact]
+    public async Task A_file_that_cannot_be_deleted_does_not_change_the_result()
+    {
+        var (original, work, mask) = RemovedPicture(_project.StorageKey);
+        _store.FailDeletes = true;
+
+        var result = await _service.UndoAsync(_result);
+
+        // The rows are gone whatever happens to the files: every file is still tried.
+        Assert.Equal(new FeedbackUndoResult(FeedbackUndoStatus.Done, true, 4, 50), result);
+        Assert.Equal(["delete:" + original, "delete:" + work, "delete:" + mask], _journal.Where(e => e.StartsWith("delete:", StringComparison.Ordinal)));
+        Assert.True(_logs.Contains(7011));
+        Assert.True(_logs.Contains(7009));
+    }
+
+    [Fact]
+    public async Task An_undo_of_a_result_that_is_not_recorded_is_refused()
+    {
+        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { IsRecorded = false })).Status);
+        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { InspectionId = null })).Status);
+        Assert.Equal(FeedbackUndoStatus.InvalidInput, (await _service.UndoAsync(_result with { InspectionId = 0 })).Status);
+        Assert.Empty(_journal);
+    }
+
+    [Fact]
+    public async Task Without_a_session_no_undo_is_sent()
+    {
+        SessionContext.Zero(_session.SignOut());
+
+        var result = await _service.UndoAsync(_result);
+
+        Assert.Equal(FeedbackUndoStatus.NotAuthorized, result.Status);
+        Assert.Empty(_journal);
+        Assert.True(_logs.Contains(7007));
+    }
+
+    [Fact]
+    public void The_undo_runs_off_the_calling_thread()
+    {
+        RemovedPicture(_project.StorageKey);
+        var caller = Environment.CurrentManagedThreadId;
+        DispatcherLikeContext.Run(async () =>
+        {
+            var result = await _service.UndoAsync(_result);
+            Assert.Equal(FeedbackUndoStatus.Done, result.Status);
+        });
+
+        Assert.Single(_feedback.CallThreads);
+        Assert.DoesNotContain(caller, _feedback.CallThreads);
+        Assert.Equal(3, _store.Deleted.Count);
+    }
+
+    [Fact]
+    public async Task A_cancelled_undo_sends_nothing()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.UndoAsync(_result, cts.Token));
+
+        Assert.Empty(_journal);
+    }
+
+    [Fact]
+    public async Task A_cancellation_after_the_undo_was_sent_does_not_stop_it()
+    {
+        RemovedPicture(_project.StorageKey);
+        using var cts = new CancellationTokenSource();
+        _feedback.OnCall = _ => cts.Cancel();
+
+        var result = await _service.UndoAsync(_result, cts.Token);
+
+        // The rows are gone: the files go too, cancelled or not.
+        Assert.Equal(FeedbackUndoStatus.Done, result.Status);
+        Assert.Equal(3, _store.Deleted.Count);
+    }
+
+    [Fact]
+    public async Task Nothing_secret_is_logged_by_an_undo()
+    {
+        var token = _session.CopyToken()!;
+        RemovedPicture(_project.StorageKey);
+        await _service.UndoAsync(_result);
+        _feedback.UndoResult = new UndoFeedbackRecord(FeedbackDbStatus.NotOwner);
+        await _service.UndoAsync(_result);
+
+        Assert.DoesNotContain(Convert.ToHexString(token), _logs.AllText, StringComparison.OrdinalIgnoreCase);
+        SessionContext.Zero(token);
+    }
+
+    // ----- what the repository accepts from usp_Feedback_Undo
+
+    [Fact]
+    public void An_undone_feedback_is_accepted_with_all_the_keys_of_its_picture_or_none()
+    {
+        var (storage, file, mask) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        UndoFeedbackRecord[] valid =
+        [
+            new(FeedbackDbStatus.Done, PendingCount: 0, RetrainThreshold: 0),
+            new(FeedbackDbStatus.Done, storage, file, ImageFormat.Png, null, 10_000, 10_000),
+            new(FeedbackDbStatus.Done, storage, file, ImageFormat.Png, mask, 3, 50),
+        ];
+        Assert.All(valid, record => Assert.Same(record, SqlAuthRepository.CheckUndoneFeedback(record)));
+        Assert.Equal([false, true, true], valid.Select(r => r.PictureRemoved));
+
+        UndoFeedbackRecord[] broken =
+        [
+            new(FeedbackDbStatus.NotFound, PendingCount: 0, RetrainThreshold: 0),
+            new(FeedbackDbStatus.Done),
+            new(FeedbackDbStatus.Done, PendingCount: -1, RetrainThreshold: 50),
+            new(FeedbackDbStatus.Done, PendingCount: 10_001, RetrainThreshold: 50),
+            new(FeedbackDbStatus.Done, PendingCount: 1, RetrainThreshold: -1),
+            new(FeedbackDbStatus.Done, PendingCount: 1, RetrainThreshold: 10_001),
+            new(FeedbackDbStatus.Done, storage, null, null, null, 1, 50),
+            new(FeedbackDbStatus.Done, null, file, ImageFormat.Png, null, 1, 50),
+            new(FeedbackDbStatus.Done, storage, file, null, null, 1, 50),
+            new(FeedbackDbStatus.Done, null, null, ImageFormat.Png, null, 1, 50),
+            new(FeedbackDbStatus.Done, null, null, null, mask, 1, 50),
+            new(FeedbackDbStatus.Done, storage, file, ImageFormat.Jpeg, null, 1, 50),
+            new(FeedbackDbStatus.Done, Guid.Empty, file, ImageFormat.Png, null, 1, 50),
+            new(FeedbackDbStatus.Done, storage, Guid.Empty, ImageFormat.Png, null, 1, 50),
+            new(FeedbackDbStatus.Done, storage, file, ImageFormat.Png, Guid.Empty, 1, 50),
+        ];
+        Assert.All(broken, record => Assert.Throws<InvalidDataException>(() => SqlAuthRepository.CheckUndoneFeedback(record)));
+    }
+
+    [Fact]
+    public void The_undo_procedure_answers_only_the_statuses_of_its_contract()
+    {
+        // 8 belongs to the undo alone; 3 (a second feedback) is never an answer of an undo.
+        Assert.Equal(FeedbackDbStatus.NotOwner, SqlAuthRepository.MapFeedbackStatus(8, SqlAuthRepository.FeedbackUndoStatuses));
+        Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapFeedbackStatus(3, SqlAuthRepository.FeedbackUndoStatuses));
+        Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapFeedbackStatus(9, SqlAuthRepository.FeedbackUndoStatuses));
+        Assert.Throws<InvalidDataException>(() => SqlAuthRepository.MapFeedbackStatus(8, SqlAuthRepository.FeedbackAddStatuses));
+    }
+
     // ----- threads and cancellation
 
     [Fact]

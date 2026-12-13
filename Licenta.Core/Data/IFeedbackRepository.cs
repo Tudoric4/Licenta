@@ -1,8 +1,10 @@
+using Licenta.Core.Dataset;
+
 namespace Licenta.Core.Data;
 
 /// <summary>
-/// The answer of a feedback or re-training procedure (docs/feedback.md, migration 009). The
-/// numbers are the ones the procedures return.
+/// The answer of a feedback or re-training procedure (docs/feedback.md, migrations 009 and
+/// 011). The numbers are the ones the procedures return.
 /// </summary>
 internal enum FeedbackDbStatus : byte
 {
@@ -20,8 +22,11 @@ internal enum FeedbackDbStatus : byte
     Conflict = 5,
     Archived = 6,
 
-    /// <summary>The project has a live training run.</summary>
+    /// <summary>The project has a live training run (for an undo, also a running re-training).</summary>
     InUse = 7,
+
+    /// <summary>Only <c>usp_Feedback_Undo</c>: the feedback is another user's and the session is not an Admin's.</summary>
+    NotOwner = 8,
 }
 
 /// <summary>What <c>usp_Feedback_Add</c> did with the confirmed picture; the database stores these numbers.</summary>
@@ -113,6 +118,25 @@ internal sealed record AddFeedbackRecord(
     int? PendingCount = null,
     int? RetrainThreshold = null);
 
+/// <summary>
+/// Result of <c>usp_Feedback_Undo</c>; everything but Status is set only when Status is Done.
+/// <see cref="StorageKey"/>, <see cref="FileKey"/> and <see cref="Format"/> are set exactly when a
+/// picture was removed from the dataset (its files are then deleted by the caller);
+/// <see cref="MaskKey"/> only if that picture had a mask.
+/// </summary>
+internal sealed record UndoFeedbackRecord(
+    FeedbackDbStatus Status,
+    Guid? StorageKey = null,
+    Guid? FileKey = null,
+    ImageFormat? Format = null,
+    Guid? MaskKey = null,
+    int? PendingCount = null,
+    int? RetrainThreshold = null)
+{
+    /// <summary>True when the undo removed the picture the feedback had added.</summary>
+    public bool PictureRemoved => FileKey.HasValue;
+}
+
 /// <summary>One project of <c>usp_Retraining_Queue_List</c> (only projects with a Champion, not archived).</summary>
 internal sealed record RetrainingQueueRow(int ProjectId, string Name, int RetrainThreshold, int PendingCount, bool IsDue);
 
@@ -177,8 +201,8 @@ internal sealed record RetrainingRow(
 internal sealed record RetrainingListRecord(FeedbackDbStatus Status, IReadOnlyList<RetrainingRow> Rows);
 
 /// <summary>
-/// The feedback and re-training procedures of schema <c>app</c> (docs/feedback.md, migration
-/// 009), one method each. Same failure contract as the other repositories: a call that cannot be
+/// The feedback and re-training procedures of schema <c>app</c> (docs/feedback.md, migrations
+/// 009 and 011), one method each. Same failure contract as the other repositories: a call that cannot be
 /// completed, or whose answer breaks the contract, throws <see cref="DataAccessException"/>; a
 /// refusal is a status, never an exception. Every row received is checked again.
 /// </summary>
@@ -190,6 +214,14 @@ internal interface IFeedbackRepository
     /// reached the image limit of a training run.
     /// </summary>
     Task<AddFeedbackRecord> AddFeedbackAsync(byte[] sessionToken, NewFeedback feedback, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Any active user; the database decides whether the feedback is theirs to take back (the
+    /// user who gave it, or an Admin). InvalidInput; NotFound: the inspection has no feedback;
+    /// NotOwner; Archived; Conflict: the picture was used by a re-training; InUse: a re-training
+    /// of the project is running or a training run is live.
+    /// </summary>
+    Task<UndoFeedbackRecord> UndoFeedbackAsync(byte[] sessionToken, long inspectionId, CancellationToken cancellationToken);
 
     /// <summary>Any active user.</summary>
     Task<RetrainingQueueRecord> ListRetrainingQueueAsync(byte[] sessionToken, CancellationToken cancellationToken);
