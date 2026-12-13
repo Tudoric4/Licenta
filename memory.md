@@ -1,9 +1,9 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-12, după prima antrenare pe poze reale (MetalParts, RobustAD):
-harta comună a rețelelor aleasă pe tip de defect și tabelul pragului (serverul ML 0.9.0). Înainte:
-2026-12-06, Pasul 8, `start.bat` și aducerea bazei reale la schema 9.
+Ultima actualizare: 2026-12-13: pragul automat, repetarea înregistrării unei antrenări,
+retragerea unui feedback, reparația SegFormer și mărunțișurile de după prima antrenare reală
+(schema 11, serverul ML 0.10.0). Înainte: 2026-12-12, harta comună și tabelul pragului (0.9.0).
 
 ## Unde suntem
 
@@ -35,16 +35,9 @@ Protocolul unui pas este în skill-ul `pas`, specificația în `docs/plan.md`.
 aplicația ca Release și o pornește pe baza din `appsettings.json`, adică `LicentaDb` (vezi
 „`start.bat`”, mai jos).
 
-**Retragerea unui feedback (2026-12-13, pe branch-ul `pas-8-feedback-reantrenare`, necomisă la
-scrierea acestei note).** Cardul de feedback din pagina Inspection are „Undo”: cel care a dat
-feedback-ul, sau un Admin, îl retrage cât timp poza nu a fost luată de o re-antrenare și pe
-proiect nu rulează nimic; poza adăugată de acel feedback dispare din dataset cu adnotarea ei
-(`docs/feedback.md`, „retragerea unui feedback”). Vine cu **migrarea 011** (tabela
-`FeedbackUndos`, `usp_Feedback_Undo`) și `SchemaInfo.ExpectedVersion` = 11: **`LicentaDb` trebuie
-adusă la schema 11** cu `.\db\setup.ps1` (fără `-Reset`), altfel aplicația pornește cu „schema
-bazei nu se potrivește”; sub-agentul care a scris schimbarea nu a atins `LicentaDb`. Verificat:
-build fără avertismente, suita C# cu testele SQL pe LocalDB. Nevăzut: interfața (butonul „Undo”,
-întrebarea de confirmare, mesajele) și testele care pornesc serverul ML.
+**Schimbările din 2026-12-13** (prag automat, retragerea unui feedback, schema 11, serverul ML
+0.10.0) sunt descrise în secțiunea „Pragul automat, retragerea feedback-ului și reparațiile de
+după prima antrenare reală”, mai jos.
 
 **Baza reală `LicentaDb` este la schema 9, cea cerută de aplicație.** Sesiunea a adus-o de la
 8 la 9 pe 2026-12-06 (migrarea 009 a Pasului 8 nu fusese aplicată la închiderea pasului; vezi
@@ -68,6 +61,86 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
 | 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Pragul automat, retragerea feedback-ului și reparațiile de după prima antrenare reală (2026-12-13, după Pasul 8)
+
+Utilizatorul a ales dintr-o listă propusă de sesiune ce se face înainte de a antrena din nou
+MetalParts. Totul este pe branch-ul `pas-8-feedback-reantrenare`, adus apoi în `master`.
+
+Ce s-a schimbat:
+
+- **Pragul automat (regula „echilibrată”), implicit.** Parametrul `max_miss_rate_permille` al
+  jobului `training` poate fi `null`: pragul este atunci probabilitatea de defect la care suma
+  dintre rata defectelor ratate și rata pieselor bune respinse, pe predicțiile out-of-fold, este
+  cea mai mică (comparată exact, în întregi; la egalitate, cele mai puține defecte ratate).
+  Limita de ratări rămâne ca opțiune. Raportul are `validation.threshold_rule` și
+  `validation.balanced` (mereu prezent), iar tabelul pragului are întâi rândul „Automat”.
+  Pagina Training are alegerea „Automat (echilibrat)” / „Limită de defecte ratate (%)”.
+  **Migrarea 010**: `TrainingRuns.MaxMissRatePermille` poate fi NULL (= automat). Serverul ML
+  este la **0.10.0**; rapoartele 0.8.0 și 0.9.0 păstrate se citesc ca înainte.
+- **Înregistrarea rezultatului unei antrenări se repetă** când baza nu răspunde exact la
+  sfârșit: `usp_TrainingRuns_Complete` recunoaște un apel repetat cu aceleași valori (același
+  răspuns, nimic scris), iar `TrainingService` mai încearcă de 10 ori în circa 3 minute, doar la
+  erori trecătoare, fără să șteargă folderul modelului cât rezultatul este necunoscut. Dacă baza
+  lipsește mai mult, rezultatul nu mai este înregistrat (`docs/antrenare.md`, „Limite
+  cunoscute”).
+- **SegFormer învață acum ciobiturile: `dice_present_only`** (`training/segtrain.py`, doar în
+  rețeta SegFormer). Cauza găsită prin experimente pe pozele de antrenare ale MetalParts (o parte
+  ținută deoparte): termenul Dice al pierderii, pe un lot fără niciun defect de un anumit tip,
+  este minimizat ducând probabilitatea acelui tip la zero; tipul mic și cu contrast slab nu își
+  mai revine. Cu termenul vechi „Chipping” a rămas mort în 4 din 5 rulări (IoU 0,00–0,02), cu
+  cel nou a fost învățat în 5 din 5 (IoU 0,28–0,46; 2 părți, 2 seed-uri), „Porosity” neschimbat
+  (0,81–0,85). Excluse prin măsurare: pasul de ieșire al rețelei, augmentarea, ponderile
+  preantrenate, precizia mixtă. U-Net++ păstrează termenul vechi (nu a fost măsurat cu cel nou pe
+  60 de epoci). **Efectul asupra ansamblului întreg nu a fost măsurat**: se vede la următoarea
+  antrenare a MetalParts. Scripturile și curbele au fost într-un folder temporar, nu sunt în repo.
+- **Unde se duce timpul unei antrenări** (8578 s pe MetalParts): circa 98,5% este antrenarea
+  celor 12 rețele de segmentare (U-Net++ ~70%, SegFormer ~29%); PatchCore ~1%. Nicio scurtare
+  fără cost de calitate nu a fost găsită (oprirea mai devreme și mai puține epoci au dat epoci
+  păstrate mai slabe), deci nu s-a schimbat nimic. Cu un joc pe placa video, un pas de antrenare
+  durează dublu.
+- **Mărimea setului de test în evaluarea datasetului** vine acum din același interval exact ca
+  pagina Training (99% → 368, nu 300, pentru orice țintă). O evaluare făcută înainte rămâne „la
+  zi” cu cifra veche până este rulată din nou (ștampila nu include regula; ar cere o migrare).
+- **Testele C# care pornesc serverul Python rulează pe rând** (colecția xUnit `MlServerTests`,
+  cu un test de pază). Suita completă trece acum dintr-o singură rulare.
+- **Retragerea unui feedback** (`docs/feedback.md`; **migrarea 011**, `usp_Feedback_Undo`,
+  tabela `FeedbackUndos`): butonul „Undo” de pe cardul de feedback, cu confirmare. Îl poate
+  folosi cine a dat feedback-ul sau un Admin, cât timp poza nu a fost luată de o re-antrenare,
+  nicio antrenare reușită nu a pornit după ce a fost dată și nu rulează nimic pe proiect.
+  Retragerea numește feedback-ul (`FeedbackId`), șterge exact poza adăugată de el și poate fi
+  repetată fără efecte dacă primul răspuns s-a pierdut. O rulare rămasă „running” după o cădere
+  blochează retragerea până la următoarea pornire de antrenare.
+- **Rândul ales în pagina Inspection rămâne în listă** cât este selectat sau deschis în Brush;
+  limita de 500 se aplică celorlalte.
+- **O interblocare veche reparată**: `usp_Retraining_Queue_List` (re-scrisă în 011 cu
+  `FORCESEEK` pe `IX_FeedbackItems_Project`) se putea bloca reciproc cu ștergerea unui feedback.
+- **Mărunte**: contrastul rândului selectat din lista paginii Dataset (stilurile
+  `ListTitleText` / `ListSecondaryText` sunt acum în `App.xaml`), ora locală în numele pozei de
+  la cameră, textul „Images: N (…)”, editorul mai lat cu panoul camerei deschis.
+
+Verificat (pe Windows, 2026-12-13, pe codul final):
+
+- Build: 0 erori, 0 avertismente. Niciun pachet nou.
+- Suita Python completă, pe placa video: 1159 trec, 7 sărite.
+- Suita C# completă **într-o singură rulare**, cu `LICENTA_TEST_SQL` (LocalDB) și
+  `LICENTA_TEST_ML`: 4511 trec, 0 picate, 3 sărite (legături simbolice), 5 min 23 s. Testele cu
+  serverul Python real, singure: 15 din 15 în 2 minute.
+- Două review-uri independente (Opus): nimic obligatoriu. Aplicate: retragerea legată de
+  `FeedbackId` și repetabilă, refuzul după o antrenare reușită, citirea mai strictă a raportului
+  (`balanced` chiar optim, exact ratele documentate, un rezultat proaspăt ținut la contractul
+  curent), textele avertismentelor și termenii.
+
+Rămas de făcut sau de știut:
+
+- **Proiectul MetalParts trebuie antrenat din nou de utilizator** (a cerut să o facă el), cu
+  regula automată: abia atunci se vede efectul pragului nou, al hărții și al reparației SegFormer
+  pe ansamblul întreg. Placa video trebuie ținută liberă.
+- **Aceeași piesă în antrenare și în test, pe MetalParts** (punctul 15 din lista utilizatorului):
+  numele fișierelor nu identifică piesa (numărul de la sfârșit nu se potrivește între serii),
+  iar setul de test al proiectului nu se mai poate schimba. Nehotărât ce se face.
+- Schimbarea pragului unui model fără antrenare nouă (punctul 4) și schimbarea parolei la
+  primul login nu au fost cerute.
 
 ## Prima antrenare pe poze reale: harta comună și tabelul pragului (2026-12-12, după Pasul 8)
 
@@ -145,7 +218,8 @@ Rămas de făcut sau de știut:
 - În acest set aceeași piesă apare în mai multe serii (lumină, poziție, rotație), deci poate fi
   și în antrenare, și în test (văzut: id 526 și 598); amprenta nu le grupează. Cifrele de test
   pot fi optimiste pentru el.
-- SegFormer nu învață ciobiturile (oprit la epoca 31); cauza nu a fost căutată.
+- SegFormer nu învăța ciobiturile: cauza a fost găsită și reparată pe 2026-12-13 (vezi secțiunea
+  de mai sus).
 
 ## `start.bat` (2026-12-06, după Pasul 8)
 
@@ -2242,18 +2316,14 @@ Toate sunt închise, cu o precizare la a cincea:
   sunt în `ml/licenta_ml/dataset_quality/` (`quality.py`, `diversity.py`).
 - **Pragul de 30 de poze pe tip de defect și ținta de 99%** dau roșu, respectiv galben, pe
   dataseturi mici. Sunt valorile din plan și se pot schimba pe fiecare proiect; rămân implicite?
-- **Trei observații mărunte de la proba cu camera reală** (ora UTC în numele pozei, „1 images”,
-  editorul îngust cu panoul camerei deschis; vezi „Camera reală”, la Pasul 4): se repară?
 - **Licența ponderilor MiT-B0 (SegFormer)** este cea NVIDIA, doar pentru utilizare
   necomercială (potrivită pentru o lucrare de licență; nu și pentru un produs vândut).
   Encoderul ResNet-34 (U-Net++) este Apache-2.0. Rămâne așa, sau se caută alt encoder?
-- **Repetarea înregistrării rezultatului** când baza nu poate fi atinsă exact în acel moment:
-  acum rezultatul se pierde. Se adaugă o repetare sigură (cere o schimbare în `_Complete`, ca
-  un apel repetat să fie recunoscut)?
 - **Avertisment la pornirea unei antrenări pe baterie** (repausul nu poate fi împiedicat pe
   baterie): se adaugă?
-- **Câte poze de test cere ținta**: evaluarea datasetului spune 300 pentru 99%, pagina Training
-  368 (intervalul exact). Se aliniază evaluarea la 368?
+- **Evaluările făcute înainte de 2026-12-13 rămân „la zi” cu cifra veche de poze de test**
+  (300 în loc de 368 la 99%) până sunt rulate din nou. Se adaugă regula în ștampila datasetului
+  (o migrare), ca să expire singure?
 - **Rata de defecte ratate pe test** a depășit rata cerută în două din trei antrenări de probă
   (validarea nu poate garanta 1% cu puține poze cu defect). Se afișează un avertisment anume,
   sau se cere un minim de poze cu defect pentru o rată cerută?
@@ -2280,8 +2350,8 @@ instalare, documentația pentru licență). De ținut cont din Pasul 8:
 - **O promovare reală nu a fost văzută în aplicație** (doar în testele pe SQL Server și în
   testele paginii): proba cap-coadă de la Pasul 9 ar trebui să ajungă la una, cu un Champion
   antrenat pe puține poze și feedback corect dat pe multe.
-- Suita C# completă consumă circa 6 GB de memorie; de măsurat cine (probabil serverele Python
-  pornite în paralel de testele ML) și, dacă se confirmă, de rulat acele teste pe rând.
+- Testele C# care pornesc serverul Python rulează pe rând din 2026-12-13; memoria folosită de
+  suita completă nu a fost măsurată din nou.
 - Tema întunecată a fost probată abia la Pasul 8; ghidul și capturile de ecran pentru licență
   trebuie să treacă prin toate paginile în ambele teme și în ambele limbi.
 - Întrebările deschise de mai sus (re-antrenarea în tura Operatorului, egalitatea, retragerea
