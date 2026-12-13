@@ -39,8 +39,8 @@ aplicația ca Release și o pornește pe baza din `appsettings.json`, adică `Li
 0.10.0) sunt descrise în secțiunea „Pragul automat, retragerea feedback-ului și reparațiile de
 după prima antrenare reală”, mai jos.
 
-**Baza reală `LicentaDb` este la schema 9, cea cerută de aplicație.** Sesiunea a adus-o de la
-8 la 9 pe 2026-12-06 (migrarea 009 a Pasului 8 nu fusese aplicată la închiderea pasului; vezi
+**Baza reală `LicentaDb` este la schema 11, cea cerută de aplicație.** Sesiunea a adus-o de la
+9 la 11 pe 2026-12-13 (migrările 010 și 011; vezi „Baza reală”), de la 8 la 9 pe 2026-12-06 (migrarea 009 a Pasului 8 nu fusese aplicată la închiderea pasului; vezi
 „Baza reală”), iar de la 6 la 8 pe 2026-12-05, la cererea utilizatorului. **De acum sesiunea o aduce
 la zi după fiecare pas care adaugă o migrare, fără a mai întreba** (regula este în `CLAUDE.md`
 și în skill-ul `pas`); `-Reset` și orice altă schimbare a datelor cer în continuare confirmare.
@@ -130,6 +130,26 @@ Verificat (pe Windows, 2026-12-13, pe codul final):
   `FeedbackId` și repetabilă, refuzul după o antrenare reușită, citirea mai strictă a raportului
   (`balanced` chiar optim, exact ratele documentate, un rezultat proaspăt ținut la contractul
   curent), textele avertismentelor și termenii.
+
+Proba din aplicație (subagent, prin UI Automation, pe o bază de probă cu poze sintetice; două
+antrenări de câte 21 de minute; `LicentaDb` neatinsă, totul șters la final): văzute alegerea
+„Automat” implicită și revenirea la ea la schimbarea proiectului, pragul, tabelul și istoricul
+pentru ambele reguli, retragerea unui feedback (OK și NOK, ca Admin și ca Operator, refuzul
+pentru altcineva, în timpul unei antrenări și după una), rândul ales păstrat peste 500 de
+rezultate, contrastul rândului selectat din lista Dataset (8,2:1 întunecat, 5,1:1 luminos),
+„Images: 1 (…)”, ora locală în numele pozei de la cameră, cifra 368 în toate cele trei locuri;
+migrările 010 și 011 aplicate curat pe o bază nouă și pe una de schema 9 cu date. Proba a găsit
+două probleme de așezare în pagina Training la mărimea implicită a ferestrei, reparate apoi:
+tabelul pragului era tăiat în dreapta (acum regula are rândul ei, iar cele trei numere stau sub
+ea; coloanele paginii sunt 270 / * / 290) și istoricul antrenărilor nu avea loc sub cardul de
+re-antrenare (cardul derulează acum în partea lui, istoricul are mereu cel puțin 130 de unități).
+Nevăzute: avertismentul de piese bune respinse pe un model real (doar pe un raport modificat de
+mână), retragerea feedback-ului altui utilizator fără schimbarea proprietarului în bază (un
+utilizator nu vede rezultatele altuia), o re-antrenare care ia o poză confirmată, o promovare.
+Observații mărunte nereparate: lista de rezultate a paginii Inspection are un rând și jumătate
+la mărimea implicită; al doilea rând al intrărilor neselectate din lista Dataset este palid pe
+tema luminoasă; cu panoul camerei deschis editorul are 385 de unități lățime; după o antrenare
+cu limită, pagina păstrează alegerea „Limită” până la schimbarea proiectului.
 
 Rămas de făcut sau de știut:
 
@@ -1978,6 +1998,15 @@ Pe 2026-12-06 sesiunea a găsit `LicentaDb` tot la schema 8, deși Pasul 8 (migr
 cont, niciun proiect, nicio inspecție, 53 de proceduri, 18 tabele. Copia de siguranță de
 dinainte (schema 8, `COPY_ONLY`, `CHECKSUM`, verificată cu `RESTORE VERIFYONLY`):
 `C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema8_20261206.bak`.
+
+Pe 2026-12-13 sesiunea a adus `LicentaDb` de la schema 9 la 11 cu `.\db\setup.ps1` (fără
+`-Reset`; migrările 010 și 011), după ce schimbările au fost verificate și împinse. Numărul de
+rânduri și suma de control a fiecărui tabel cu date (13 tabele: 646 de poze, 263 de adnotări,
+2 proiecte, un model, o rulare, 13 inspecții, un cont) sunt identice înainte și după; rularea
+veche și-a păstrat rata (10‰), coloana `MaxMissRatePermille` acceptă acum NULL, iar
+`FeedbackUndos` este goală. Nicio sesiune nu era deschisă pe bază. Copia de siguranță de
+dinainte (schema 9, `COPY_ONLY`, `CHECKSUM`, verificată cu `RESTORE VERIFYONLY`):
+`C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema9_20261213.bak`.
 
 ## Ce s-a făcut la Pasul 1
 
