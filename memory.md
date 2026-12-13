@@ -142,7 +142,14 @@ migrările 010 și 011 aplicate curat pe o bază nouă și pe una de schema 9 cu
 două probleme de așezare în pagina Training la mărimea implicită a ferestrei, reparate apoi:
 tabelul pragului era tăiat în dreapta (acum regula are rândul ei, iar cele trei numere stau sub
 ea; coloanele paginii sunt 270 / * / 290) și istoricul antrenărilor nu avea loc sub cardul de
-re-antrenare (cardul derulează acum în partea lui, istoricul are mereu cel puțin 130 de unități).
+re-antrenare (cardul este cât conținutul lui, dar cel mult înălțimea coloanei minus 172, prin
+`RemainingHeightConverter`, și derulează în interior; caseta de prag și butoanele sunt primele
+în card, explicația și lista re-antrenărilor după ele; istoricul are mereu cel puțin 130 de
+unități). Ambele reparații au fost văzute apoi în aplicație, pe o bază de probă cu rânduri
+scrise prin SQL (fără antrenare): la 1240×780 tabelul are 288 din 361 de unități, butoanele
+cardului sunt vizibile fără derulare, istoricul are 135 de unități (cam o rulare odată); într-o
+fereastră înaltă nu rămâne spațiu gol. La mărimea minimă a ferestrei (960×620) pagina rămâne
+înghesuită (coloana modelului are 81 de unități), ca înainte.
 Nevăzute: avertismentul de piese bune respinse pe un model real (doar pe un raport modificat de
 mână), retragerea feedback-ului altui utilizator fără schimbarea proprietarului în bază (un
 utilizator nu vede rezultatele altuia), o re-antrenare care ia o poză confirmată, o promovare.

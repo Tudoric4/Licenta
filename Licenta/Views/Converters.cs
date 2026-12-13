@@ -50,3 +50,29 @@ public sealed class InverseBooleanToVisibilityConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
 }
+
+/// <summary>
+/// The height left for one part of a column after a fixed amount is set aside for the rest:
+/// the bound height minus the number given as the parameter, never below zero.
+/// </summary>
+public sealed class RemainingHeightConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is not double height || double.IsNaN(height) || double.IsInfinity(height))
+        {
+            return double.PositiveInfinity;
+        }
+
+        var reserved = parameter switch
+        {
+            double number => number,
+            string text when double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => 0d,
+        };
+        return Math.Max(0d, height - reserved);
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}

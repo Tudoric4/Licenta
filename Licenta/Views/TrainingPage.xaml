@@ -312,37 +312,27 @@
         </ScrollViewer>
 
         <!-- Re-training from the operators' feedback, then the history of the training runs -->
-        <Grid Grid.Row="4" Grid.Column="2" Margin="16,0,0,0">
+        <Grid x:Name="SideColumn" Grid.Row="4" Grid.Column="2" Margin="16,0,0,0">
             <Grid.RowDefinitions>
-                <!-- The card takes a share of the height only while it is shown, and scrolls inside it -->
-                <RowDefinition>
-                    <RowDefinition.Style>
-                        <Style TargetType="RowDefinition">
-                            <Setter Property="Height" Value="Auto" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ShowRetraining}" Value="True">
-                                    <Setter Property="Height" Value="3*" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </RowDefinition.Style>
-                </RowDefinition>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="2*" MinHeight="130" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" MinHeight="130" />
             </Grid.RowDefinitions>
+            <!-- The card is as tall as its content, but never so tall that the training history under it
+                 loses its room (172 = the history's minimum, its title and the card's margin); past that
+                 the card scrolls inside. What the user acts on comes first, so it is in view without scrolling. -->
             <Border x:Name="RetrainingCard" Grid.Row="0" CornerRadius="6" Padding="12,10,4,10" Margin="0,0,0,12" BorderThickness="1"
                     VerticalAlignment="Top"
+                    MaxHeight="{Binding ActualHeight, ElementName=SideColumn, Converter={StaticResource RemainingHeight}, ConverterParameter=172}"
                     Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                     Visibility="{Binding ShowRetraining, Converter={StaticResource BooleanToVisibility}}">
                 <ScrollViewer x:Name="RetrainingScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                               Padding="0,0,8,0">
                 <StackPanel>
                     <TextBlock Text="{loc:Loc Retrain_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,4" />
-                    <TextBlock Text="{loc:Loc Retrain_Explanation}" TextWrapping="Wrap" FontSize="12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <TextBlock x:Name="RetrainQueueText" Text="{Binding RetrainQueueText, Mode=OneWay}" TextWrapping="Wrap"
-                               FontWeight="SemiBold" Margin="0,8,0,0" />
+                               FontWeight="SemiBold" />
                     <WrapPanel Margin="0,8,0,0">
                         <StackPanel Margin="0,0,8,4">
                             <TextBlock Text="{loc:Loc Retrain_Threshold}" TextWrapping="Wrap" MaxWidth="180" Margin="0,0,0,4" />
@@ -356,6 +346,8 @@
                     </WrapPanel>
                     <ui:Button x:Name="RetrainNowButton" Content="{loc:Loc Retrain_Now}" Appearance="Primary"
                                Icon="{ui:SymbolIcon ArrowSync24}" Margin="0,4,0,0" Command="{Binding RetrainNowCommand}" />
+                    <TextBlock Text="{loc:Loc Retrain_Explanation}" TextWrapping="Wrap" FontSize="12" Margin="0,10,0,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
 
                     <TextBlock Text="{loc:Loc Retrain_History_Title}" Style="{StaticResource SectionTitleStyle}" Margin="0,12,0,4" />
                     <TextBlock x:Name="NoRetrainingsText" Text="{loc:Loc Retrain_History_None}" TextWrapping="Wrap" FontSize="12"
