@@ -2028,4 +2028,91 @@
   <data name="Retrain_History_Name" xml:space="preserve">
     <value>Re-trainings of the project</value>
   </data>
+  <data name="Camera_Kind" xml:space="preserve">
+    <value>Camera</value>
+  </data>
+  <data name="Camera_Kind_Local" xml:space="preserve">
+    <value>Local</value>
+  </data>
+  <data name="Camera_Kind_Network" xml:space="preserve">
+    <value>Network</value>
+  </data>
+  <data name="Camera_Network_NotSet" xml:space="preserve">
+    <value>No network camera is set. An administrator sets it in Settings.</value>
+  </data>
+  <data name="Camera_Err_NotConfigured" xml:space="preserve">
+    <value>No network camera is set on this computer. An administrator sets it in Settings.</value>
+  </data>
+  <data name="Camera_Err_Unreachable" xml:space="preserve">
+    <value>The network camera could not be reached. Check that it is on, that the address and the credentials are right, and that the network works.</value>
+  </data>
+  <data name="Camera_Err_Lost" xml:space="preserve">
+    <value>The camera stopped sending pictures and was closed.</value>
+  </data>
+  <data name="Camera_Reconnecting" xml:space="preserve">
+    <value>The camera stopped sending pictures; the one shown is the last received. Reconnecting…</value>
+  </data>
+  <data name="Settings_Camera_Title" xml:space="preserve">
+    <value>Network camera</value>
+  </data>
+  <data name="Settings_Camera_Description" xml:space="preserve">
+    <value>An IP camera that this computer reads over RTSP, for the Dataset and Inspection pages. It is kept for this computer and this Windows account only.</value>
+  </data>
+  <data name="Settings_Camera_Address" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="Settings_Camera_AddressHelp" xml:space="preserve">
+    <value>For example rtsp://192.168.1.50:554/stream. Only rtsp:// or rtsps:// addresses. The user name and the password go in the fields below, never in the address.</value>
+  </data>
+  <data name="Settings_Camera_UserName" xml:space="preserve">
+    <value>User name (optional)</value>
+  </data>
+  <data name="Settings_Camera_Password" xml:space="preserve">
+    <value>Password (optional)</value>
+  </data>
+  <data name="Settings_Camera_PasswordKept" xml:space="preserve">
+    <value>A password is saved. Leave the field empty to keep it; it is kept only for the same camera and user name.</value>
+  </data>
+  <data name="Settings_Camera_PasswordNone" xml:space="preserve">
+    <value>No password is saved.</value>
+  </data>
+  <data name="Settings_Camera_ClearPassword" xml:space="preserve">
+    <value>Remove the saved password</value>
+  </data>
+  <data name="Settings_Camera_Save" xml:space="preserve">
+    <value>Save camera</value>
+  </data>
+  <data name="Settings_Camera_Test" xml:space="preserve">
+    <value>Test connection</value>
+  </data>
+  <data name="Settings_Camera_Remove" xml:space="preserve">
+    <value>Remove camera</value>
+  </data>
+  <data name="Settings_Camera_Note" xml:space="preserve">
+    <value>RTSP is not encrypted: keep the camera on the production line's own network.</value>
+  </data>
+  <data name="Settings_Camera_Saved" xml:space="preserve">
+    <value>The network camera was saved.</value>
+  </data>
+  <data name="Settings_Camera_SavedPasswordDropped" xml:space="preserve">
+    <value>The network camera was saved without a password: the address or the user name changed, so the saved password was not kept. Type the password again if the camera needs one.</value>
+  </data>
+  <data name="Settings_Camera_Removed" xml:space="preserve">
+    <value>The network camera was removed.</value>
+  </data>
+  <data name="Settings_Camera_Err_Address" xml:space="preserve">
+    <value>The address is not valid. It must look like rtsp://host:port/path, without a user name or a password in it.</value>
+  </data>
+  <data name="Settings_Camera_Err_Credentials" xml:space="preserve">
+    <value>The user name or the password cannot be used. A password needs a user name; the user name has at most 64 characters and no spaces, the password at most 128.</value>
+  </data>
+  <data name="Settings_Camera_Err_Storage" xml:space="preserve">
+    <value>The network camera could not be saved on this computer.</value>
+  </data>
+  <data name="Settings_Camera_TestOk" xml:space="preserve">
+    <value>The camera answered: {0} × {1} pixels.</value>
+  </data>
+  <data name="Settings_Camera_TestNoPicture" xml:space="preserve">
+    <value>The camera accepted the connection but sent no usable picture.</value>
+  </data>
 </root>

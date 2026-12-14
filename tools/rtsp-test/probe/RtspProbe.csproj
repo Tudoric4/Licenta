@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tries the application's real camera service (OpenCV + FFmpeg) against tools/rtsp-test/server.py.
+    Not part of Licenta.slnx: it needs Windows, the ML Python environment and free loopback ports.
+    How to run it: tools/rtsp-test/README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Licenta.RtspProbe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Licenta\Licenta.csproj" />
+  </ItemGroup>
+
+</Project>

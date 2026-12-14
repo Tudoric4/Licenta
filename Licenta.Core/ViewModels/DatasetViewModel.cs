@@ -92,6 +92,9 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     private readonly List<ImageItemViewModel> _allImages = [];
     private CancellationTokenSource? _importCancellation;
     private ICameraSession? _cameraSession;
+
+    /// <summary>Cancels an open that is still on its way; null when none is.</summary>
+    private CancellationTokenSource? _cameraOpening;
     private int _editorVersion;
     private bool _settingSelection;
 
@@ -116,6 +119,8 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         _dataset = dataset ?? throw new ArgumentNullException(nameof(dataset));
         _evaluation = evaluation ?? throw new ArgumentNullException(nameof(evaluation));
         _camera = camera ?? throw new ArgumentNullException(nameof(camera));
+        Camera = new CameraChoiceViewModel(_camera, localizer);
+        Camera.PropertyChanged += OnCameraChoiceChanged;
         _files = files ?? throw new ArgumentNullException(nameof(files));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _selection = selection ?? throw new ArgumentNullException(nameof(selection));
@@ -266,21 +271,31 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     [NotifyCanExecuteChangedFor(nameof(CaptureCommand), nameof(OpenCameraCommand))]
     public partial bool IsCameraOpen { get; private set; }
 
-    /// <summary>Index of the camera to open; 0 is the first one.</summary>
+    /// <summary>Index of the local camera to open; 0 is the first one.</summary>
     [ObservableProperty]
     public partial int CameraIndex { get; set; }
+
+    /// <summary>Local camera or the network camera of the station.</summary>
+    public CameraChoiceViewModel Camera { get; }
 
     /// <summary>The most recent picture of the open camera, for the preview; <paramref name="buffer"/> is reused when it fits.</summary>
     public CameraFrame? GetCameraPreviewFrame(byte[]? buffer) => _cameraSession?.GetLatestFrame(buffer);
 
-    public override Task OnNavigatedToAsync()
+    public override async Task OnNavigatedToAsync()
     {
         ClearMessages();
-        return RunAsync(nameof(OnNavigatedToAsync), ReloadProjectsAsync);
+        await Camera.RefreshAsync(ScopeToken);
+        await RunAsync(nameof(OnNavigatedToAsync), ReloadProjectsAsync);
     }
 
     /// <summary>Called by the view when the page is hidden: the camera must not stay on behind another page.</summary>
-    public Task OnNavigatedFromAsync() => CloseCameraAsync();
+    public Task OnNavigatedFromAsync()
+    {
+        // A network camera can take seconds to answer: an open still on its way is given up,
+        // or it would finish behind the other page and nothing would close it.
+        _cameraOpening?.Cancel();
+        return CloseCameraAsync();
+    }
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     public Task RefreshAsync()
@@ -345,17 +360,48 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         ClearMessages();
         await RunAsync(nameof(OpenCameraAsync), async token =>
         {
-            var session = await _camera.OpenAsync(Math.Clamp(CameraIndex, 0, 9), token);
-            if (session is null)
+            using var opening = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _cameraOpening = opening;
+            Licenta.Core.Camera.CameraOpenResult opened;
+            try
             {
-                ErrorMessage = Localizer[TextKeys.DatasetErrorCamera];
+                opened = await _camera.OpenAsync(Camera.ToSource(CameraIndex), opening.Token);
+            }
+            finally
+            {
+                _cameraOpening = null;
+            }
+
+            if (opened.Session is not { } session)
+            {
+                ErrorMessage = Camera.ErrorText(opened.Status);
+                return;
+            }
+
+            if (opening.IsCancellationRequested)
+            {
+                // The page was left just as the camera answered.
+                await session.DisposeAsync();
                 return;
             }
 
             _cameraSession = session;
             session.FrameAvailable += OnCameraFrame;
             IsCameraOpen = true;
+            Camera.Watch(session);
+            _ = WatchCameraAsync(session);
         });
+    }
+
+    /// <summary>Closes the camera with a message when it stops delivering pictures by itself.</summary>
+    private async Task WatchCameraAsync(ICameraSession session)
+    {
+        await session.Lost;
+        if (ReferenceEquals(_cameraSession, session))
+        {
+            await CloseCameraAsync();
+            ErrorMessage = Camera.LostText;
+        }
     }
 
     [RelayCommand]
@@ -368,6 +414,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
 
         _cameraSession = null;
         IsCameraOpen = false;
+        Camera.Unwatch();
         session.FrameAvailable -= OnCameraFrame;
         await session.DisposeAsync();
     }
@@ -509,6 +556,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
 
     protected override void OnUiLanguageChanged()
     {
+        Camera.RefreshTexts();
         Labels[0].Name = Localizer[TextKeys.DatasetLabelOk];
         Labels[1].Name = Localizer[TextKeys.DatasetLabelDefect];
         Filters[0].Name = Localizer[TextKeys.DatasetFilterAll];
@@ -549,6 +597,8 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             if (_cameraSession is { } session)
             {
                 _cameraSession = null;
+                Camera.Unwatch();
+                Camera.PropertyChanged -= OnCameraChoiceChanged;
                 session.FrameAvailable -= OnCameraFrame;
 
                 // Releases the device; nothing waits for it.
@@ -573,7 +623,16 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
 
     private bool CanOpenCamera() => CanImport() && !IsCameraOpen;
 
-    private bool CanCapture() => CanImport() && IsCameraOpen;
+    // Not while the stream is being reopened: the picture shown then is an old one.
+    private bool CanCapture() => CanImport() && IsCameraOpen && !Camera.IsReconnecting;
+
+    private void OnCameraChoiceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CameraChoiceViewModel.IsReconnecting))
+        {
+            CaptureCommand.NotifyCanExecuteChanged();
+        }
+    }
 
     private bool CanChangeImage() => !IsBusy && !IsImporting && CanChangeProject && SelectedImage is not null && Mask is not null;
 

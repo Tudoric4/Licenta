@@ -1,4 +1,5 @@
 using Licenta.Core.Auth;
+using Licenta.Core.Camera;
 using Licenta.Core.Data;
 using Licenta.Core.Ui;
 using Licenta.Core.ViewModels;
@@ -20,10 +21,16 @@ public sealed class SettingsViewModelTests : IDisposable
     private readonly ViewScope _scope = new();
     private readonly ListLoggerProvider _logs = new();
     private readonly List<SettingsViewModel> _created = [];
+    private readonly FakeSessionContext _session = new(new AuthenticatedUser(1, "admin", Role.Admin));
+    private readonly FakeProjectStore _files = new();
+    private readonly FakeSecretProtector _protector = new();
+    private readonly FakeCameraService _camera = new();
+    private readonly NetworkCameraStore _cameraStore;
 
     public SettingsViewModelTests()
     {
         _appearance = new FakeAppearanceService(_localizer);
+        _cameraStore = new NetworkCameraStore(_files, _protector, _session, _logs.CreateLogger<NetworkCameraStore>());
     }
 
     public void Dispose()
@@ -34,6 +41,7 @@ public sealed class SettingsViewModelTests : IDisposable
         }
 
         _scope.Dispose();
+        _cameraStore.Dispose();
         _logs.Dispose();
     }
 
@@ -45,6 +53,10 @@ public sealed class SettingsViewModelTests : IDisposable
             _appearance,
             _guard,
             new InactivityMonitor(_time, TimeSpan.FromMinutes(autoLockMinutes)),
+            _session,
+            _cameraStore,
+            _camera,
+            _time,
             _localizer,
             _scope,
             _logs.CreateLogger<SettingsViewModel>());
@@ -449,5 +461,403 @@ public sealed class SettingsViewModelTests : IDisposable
 
         Assert.DoesNotContain(Current, _logs.AllText, StringComparison.Ordinal);
         Assert.DoesNotContain(New, _logs.AllText, StringComparison.Ordinal);
+    }
+
+    // ----- Network camera (administrators only) -----
+
+    private const string CameraAddress = "rtsp://192.168.1.50:8554/live";
+    private const string CameraPassword = "Tr1cky-P@ss:word";
+
+    private async Task<SettingsViewModel> CreateWithCameraAsync(string? userName = "operator1", string? password = CameraPassword)
+    {
+        Assert.Equal(NetworkCameraSaveStatus.Saved, await _cameraStore.SaveAsync(CameraAddress, userName, password));
+        var vm = Create();
+        await vm.OnNavigatedToAsync();
+        return vm;
+    }
+
+    [Fact]
+    public async Task An_administrator_sees_the_camera_card_empty_until_a_camera_is_saved()
+    {
+        var vm = Create();
+
+        await vm.OnNavigatedToAsync();
+
+        Assert.True(vm.IsAdministrator);
+        Assert.Equal(string.Empty, vm.CameraAddress);
+        Assert.Equal(string.Empty, vm.CameraUserName);
+        Assert.False(vm.HasNetworkCamera);
+        Assert.False(vm.CameraHasPassword);
+        Assert.Equal(TextKeys.SettingsCameraPasswordNone, vm.CameraPasswordHint);
+        Assert.True(vm.CanEditCamera);
+        Assert.False(vm.TestCameraCommand.CanExecute(null));
+        Assert.False(vm.RemoveCameraCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Saving_stores_the_camera_and_shows_it_without_the_password()
+    {
+        var vm = Create();
+        await vm.OnNavigatedToAsync();
+        vm.CameraAddress = " RTSP://192.168.1.50:8554/live ";
+        vm.CameraUserName = "operator1";
+
+        Assert.True(await vm.SaveCameraAsync(CameraPassword));
+
+        Assert.Equal(TextKeys.SettingsCameraSaved, vm.CameraInfo);
+        Assert.Null(vm.CameraError);
+        Assert.Equal(CameraAddress, vm.CameraAddress);
+        Assert.Equal("operator1", vm.CameraUserName);
+        Assert.True(vm.HasNetworkCamera);
+        Assert.True(vm.CameraHasPassword);
+        Assert.Equal(TextKeys.SettingsCameraPasswordKept, vm.CameraPasswordHint);
+        Assert.False(vm.IsCameraBusy);
+        Assert.True(vm.TestCameraCommand.CanExecute(null));
+        Assert.True(vm.RemoveCameraCommand.CanExecute(null));
+        Assert.Equal(CameraPassword, (await _cameraStore.GetSettingsAsync())!.Password);
+        Assert.DoesNotContain(CameraPassword, _logs.AllText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_empty_password_box_keeps_the_saved_password_for_the_same_camera()
+    {
+        var vm = await CreateWithCameraAsync();
+        vm.CameraAddress = "rtsp://192.168.1.50:8554/other";
+
+        Assert.True(await vm.SaveCameraAsync(string.Empty));
+
+        Assert.Equal(TextKeys.SettingsCameraSaved, vm.CameraInfo);
+        Assert.True(vm.CameraHasPassword);
+        Assert.Equal(CameraPassword, (await _cameraStore.GetSettingsAsync())!.Password);
+    }
+
+    [Fact]
+    public async Task Changing_the_host_without_typing_the_password_drops_it_and_says_so()
+    {
+        var vm = await CreateWithCameraAsync();
+        vm.CameraAddress = "rtsp://192.168.1.99:8554/live";
+
+        Assert.True(await vm.SaveCameraAsync(string.Empty));
+
+        Assert.Equal(TextKeys.SettingsCameraSavedPasswordDropped, vm.CameraInfo);
+        Assert.False(vm.CameraHasPassword);
+        Assert.Null((await _cameraStore.GetSettingsAsync())!.Password);
+    }
+
+    [Theory]
+    [InlineData("http://192.168.1.50/stream", "", "", TextKeys.SettingsCameraErrorAddress)]
+    [InlineData("C:\\clip.mp4", "", "", TextKeys.SettingsCameraErrorAddress)]
+    [InlineData("rtsp://u:p@192.168.1.50/stream", "", "", TextKeys.SettingsCameraErrorAddress)]
+    [InlineData("rtsp://192.168.1.50/stream", "", "secret", TextKeys.SettingsCameraErrorCredentials)]
+    [InlineData("rtsp://192.168.1.50/stream", "a b", "secret", TextKeys.SettingsCameraErrorCredentials)]
+    public async Task Input_that_cannot_be_used_is_refused_with_its_message(string address, string userName, string password, string message)
+    {
+        var vm = Create();
+        await vm.OnNavigatedToAsync();
+        vm.CameraAddress = address;
+        vm.CameraUserName = userName;
+
+        Assert.False(await vm.SaveCameraAsync(password));
+
+        Assert.Equal(message, vm.CameraError);
+        Assert.Null(vm.CameraInfo);
+        Assert.False(vm.HasNetworkCamera);
+        Assert.Equal(address, vm.CameraAddress);
+        Assert.Empty(_files.Files);
+    }
+
+    [Fact]
+    public async Task A_disk_failure_is_reported_as_such()
+    {
+        var vm = Create();
+        await vm.OnNavigatedToAsync();
+        vm.CameraAddress = CameraAddress;
+        _files.FailWritesAfter = 0;
+
+        Assert.False(await vm.SaveCameraAsync(string.Empty));
+
+        Assert.Equal(TextKeys.SettingsCameraErrorStorage, vm.CameraError);
+        Assert.False(vm.IsCameraBusy);
+    }
+
+    [Fact]
+    public async Task An_operator_has_no_camera_card_and_cannot_use_its_actions()
+    {
+        await _cameraStore.SaveAsync(CameraAddress, "operator1", CameraPassword);
+        _session.CurrentUser = new AuthenticatedUser(2, "worker", Role.Operator);
+        var vm = Create();
+
+        await vm.OnNavigatedToAsync();
+        vm.CameraAddress = "rtsp://evil.example/x";
+
+        Assert.False(vm.IsAdministrator);
+        Assert.False(vm.HasNetworkCamera);
+        Assert.False(await vm.SaveCameraAsync(string.Empty));
+        Assert.False(vm.TestCameraCommand.CanExecute(null));
+        Assert.False(vm.RemoveCameraCommand.CanExecute(null));
+        await vm.TestCameraCommand.ExecuteAsync(null);
+        await vm.RemoveCameraCommand.ExecuteAsync(null);
+        Assert.Empty(_camera.Sources);
+        Assert.Equal(CameraAddress, (await _cameraStore.GetInfoAsync())!.Address);
+    }
+
+    [Fact]
+    public async Task A_session_that_stopped_being_an_administrator_is_refused_by_the_store_and_checked()
+    {
+        var vm = await CreateWithCameraAsync();
+        _session.CurrentUser = new AuthenticatedUser(2, "worker", Role.Operator);
+        vm.CameraAddress = "rtsp://evil.example/x";
+
+        Assert.False(await vm.SaveCameraAsync(string.Empty));
+        Assert.Equal(TextKeys.ErrorNotAuthorized, vm.CameraError);
+        Assert.Equal(1, _guard.Calls);
+
+        vm.CameraAddress = CameraAddress;
+        await vm.RemoveCameraCommand.ExecuteAsync(null);
+        Assert.Equal(TextKeys.ErrorNotAuthorized, vm.CameraError);
+        Assert.Equal(2, _guard.Calls);
+        Assert.Equal(CameraAddress, (await _cameraStore.GetInfoAsync())!.Address);
+    }
+
+    [Fact]
+    public async Task Removing_forgets_the_camera_and_empties_the_card()
+    {
+        var vm = await CreateWithCameraAsync();
+
+        await vm.RemoveCameraCommand.ExecuteAsync(null);
+
+        Assert.Equal(TextKeys.SettingsCameraRemoved, vm.CameraInfo);
+        Assert.Equal(string.Empty, vm.CameraAddress);
+        Assert.Equal(string.Empty, vm.CameraUserName);
+        Assert.False(vm.HasNetworkCamera);
+        Assert.False(vm.CameraHasPassword);
+        Assert.Null(await _cameraStore.GetInfoAsync());
+        Assert.False(vm.RemoveCameraCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task The_test_is_offered_only_while_the_fields_show_what_is_saved()
+    {
+        var vm = await CreateWithCameraAsync();
+        Assert.True(vm.TestCameraCommand.CanExecute(null));
+
+        vm.CameraAddress = "rtsp://192.168.1.99/live";
+        Assert.False(vm.TestCameraCommand.CanExecute(null));
+
+        vm.CameraAddress = CameraAddress;
+        vm.CameraUserName = "someone";
+        Assert.False(vm.TestCameraCommand.CanExecute(null));
+
+        vm.CameraUserName = "operator1";
+        Assert.True(vm.TestCameraCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Testing_opens_the_saved_camera_reports_the_picture_size_and_closes_it()
+    {
+        var vm = await CreateWithCameraAsync();
+        _camera.Session!.Frame = new Licenta.Core.Dataset.CameraFrame(1920, 1080, []);
+
+        await vm.TestCameraCommand.ExecuteAsync(null);
+
+        Assert.Equal([CameraSource.Network], _camera.Sources);
+        Assert.Equal(TextKeys.SettingsCameraTestOk + "|1920|1080", vm.CameraInfo);
+        Assert.Null(vm.CameraError);
+        Assert.True(_camera.Session.IsDisposed);
+        Assert.Equal(0, _camera.Session.Subscribers);
+        Assert.False(vm.IsCameraBusy);
+    }
+
+    [Fact]
+    public async Task Testing_waits_for_the_first_picture()
+    {
+        var vm = await CreateWithCameraAsync();
+        var session = _camera.Session!;
+        session.Frame = null;
+
+        var testing = vm.TestCameraCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => session.Subscribers == 1);
+        Assert.True(vm.IsCameraBusy);
+        Assert.False(vm.CanEditCamera);
+        Assert.False(vm.RemoveCameraCommand.CanExecute(null));
+        session.Frame = new Licenta.Core.Dataset.CameraFrame(640, 480, []);
+        session.RaiseFrameAvailable();
+        await testing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(TextKeys.SettingsCameraTestOk + "|640|480", vm.CameraInfo);
+        Assert.True(session.IsDisposed);
+    }
+
+    [Fact]
+    public async Task A_camera_that_opens_but_sends_nothing_in_time_is_reported_and_closed()
+    {
+        var vm = await CreateWithCameraAsync();
+        var session = _camera.Session!;
+        session.Frame = null;
+
+        var testing = vm.TestCameraCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _time.ActiveTimers >= 1 && session.Subscribers == 1);
+        _time.Advance(SettingsViewModel.CameraTestTimeout);
+        await testing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(TextKeys.SettingsCameraTestNoPicture, vm.CameraError);
+        Assert.Null(vm.CameraInfo);
+        Assert.True(session.IsDisposed);
+        Assert.Equal(0, session.Subscribers);
+    }
+
+    [Fact]
+    public async Task A_camera_that_stops_during_the_test_is_reported_and_closed()
+    {
+        var vm = await CreateWithCameraAsync();
+        var session = _camera.Session!;
+        session.Frame = null;
+
+        var testing = vm.TestCameraCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => session.Subscribers == 1);
+        session.Lose();
+        await testing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(TextKeys.SettingsCameraTestNoPicture, vm.CameraError);
+        Assert.True(session.IsDisposed);
+    }
+
+    [Theory]
+    [InlineData(CameraOpenStatus.Unreachable, TextKeys.CameraErrorUnreachable)]
+    [InlineData(CameraOpenStatus.NotConfigured, TextKeys.CameraErrorNotConfigured)]
+    public async Task A_camera_that_does_not_open_in_the_test_says_why(CameraOpenStatus status, string message)
+    {
+        var vm = await CreateWithCameraAsync();
+        _camera.Session = null;
+        _camera.FailureStatus = status;
+
+        await vm.TestCameraCommand.ExecuteAsync(null);
+
+        Assert.Equal(message, vm.CameraError);
+        Assert.Null(vm.CameraInfo);
+        Assert.False(vm.IsCameraBusy);
+    }
+
+    [Fact]
+    public async Task Coming_back_to_the_page_shows_what_is_saved_and_clears_the_camera_messages()
+    {
+        var vm = await CreateWithCameraAsync();
+        vm.CameraAddress = "rtsp://typed.but/not-saved";
+        await vm.TestCameraCommand.ExecuteAsync(null);
+        await vm.RemoveCameraCommand.ExecuteAsync(null);
+        Assert.NotNull(vm.CameraInfo);
+        await _cameraStore.SaveAsync(CameraAddress, null, null);
+
+        await vm.OnNavigatedToAsync();
+
+        Assert.Null(vm.CameraInfo);
+        Assert.Null(vm.CameraError);
+        Assert.Equal(CameraAddress, vm.CameraAddress);
+        Assert.True(vm.HasNetworkCamera);
+    }
+
+    [Fact]
+    public async Task The_camera_hint_follows_the_language_and_the_messages_are_cleared()
+    {
+        var vm = await CreateWithCameraAsync();
+        await vm.SaveCameraAsync(string.Empty);
+        _localizer.Suffix = "!";
+
+        _localizer.RaiseLanguageChanged();
+
+        Assert.Equal(TextKeys.SettingsCameraPasswordKept + "!", vm.CameraPasswordHint);
+        Assert.Null(vm.CameraInfo);
+        Assert.Null(vm.CameraError);
+    }
+
+    [Fact]
+    public async Task A_closed_window_ends_the_camera_calls_quietly()
+    {
+        var vm = await CreateWithCameraAsync();
+        _scope.Dispose();
+
+        Assert.False(await vm.SaveCameraAsync(string.Empty));
+        await vm.RemoveCameraCommand.ExecuteAsync(null);
+        await vm.OnNavigatedToAsync();
+
+        Assert.False(vm.IsCameraBusy);
+        Assert.Equal(CameraAddress, (await _cameraStore.GetInfoAsync())!.Address);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < until, "The condition did not become true in time.");
+            await Task.Delay(5);
+        }
+    }
+
+    [Fact]
+    public async Task The_saved_password_can_be_removed_without_removing_the_camera()
+    {
+        var vm = await CreateWithCameraAsync();
+        vm.ClearCameraPassword = true;
+
+        Assert.True(await vm.SaveCameraAsync(string.Empty));
+
+        // Asked for, so it is a plain "saved", not the notice about a password that was dropped.
+        Assert.Equal(TextKeys.SettingsCameraSaved, vm.CameraInfo);
+        Assert.False(vm.CameraHasPassword);
+        Assert.False(vm.ClearCameraPassword);
+        Assert.Equal("operator1", vm.CameraUserName);
+        var settings = await _cameraStore.GetSettingsAsync();
+        Assert.Equal("operator1", settings!.UserName);
+        Assert.Null(settings.Password);
+    }
+
+    [Fact]
+    public async Task A_typed_password_wins_over_the_request_to_remove_the_saved_one()
+    {
+        var vm = await CreateWithCameraAsync();
+        vm.ClearCameraPassword = true;
+
+        Assert.True(await vm.SaveCameraAsync("a new one"));
+
+        Assert.True(vm.CameraHasPassword);
+        Assert.False(vm.ClearCameraPassword);
+        Assert.Equal("a new one", (await _cameraStore.GetSettingsAsync())!.Password);
+    }
+
+    [Fact]
+    public async Task The_request_to_remove_the_password_does_not_survive_a_reload_of_the_card()
+    {
+        var vm = await CreateWithCameraAsync();
+        vm.ClearCameraPassword = true;
+
+        await vm.OnNavigatedToAsync();
+
+        Assert.False(vm.ClearCameraPassword);
+        Assert.Equal(CameraPassword, (await _cameraStore.GetSettingsAsync())!.Password);
+    }
+
+    [Fact]
+    public async Task The_session_is_checked_with_the_database_before_the_camera_is_changed()
+    {
+        var vm = await CreateWithCameraAsync();
+        var before = _guard.Calls;
+
+        // The account stopped being an administrator in the database: the check ends the session.
+        _guard.OnVerify = () => _session.CurrentUser = null;
+        vm.CameraAddress = "rtsp://evil.example/x";
+        Assert.False(await vm.SaveCameraAsync(string.Empty));
+        Assert.Equal(TextKeys.ErrorNotAuthorized, vm.CameraError);
+        Assert.Equal(before + 1, _guard.Calls);
+
+        _session.CurrentUser = new AuthenticatedUser(1, "admin", Role.Admin);
+        vm.CameraAddress = CameraAddress;
+        _guard.OnVerify = () => _session.CurrentUser = null;
+        await vm.RemoveCameraCommand.ExecuteAsync(null);
+        Assert.Equal(TextKeys.ErrorNotAuthorized, vm.CameraError);
+        Assert.Equal(before + 2, _guard.Calls);
+
+        _guard.OnVerify = null;
+        Assert.Equal(CameraAddress, (await _cameraStore.GetInfoAsync())!.Address);
     }
 }

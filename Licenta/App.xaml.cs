@@ -8,6 +8,7 @@ using Licenta.Core.App;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Ml;
+using Licenta.Core.Security;
 using Licenta.Core.Storage;
 using Licenta.Core.Ui;
 using Licenta.Services;
@@ -263,6 +264,8 @@ public partial class App : Application
         services.AddSingleton<FilePicker>();
         services.AddSingleton<IFilePicker>(static sp => sp.GetRequiredService<FilePicker>());
         services.AddSingleton<ISaveFilePicker>(static sp => sp.GetRequiredService<FilePicker>());
+        services.AddSingleton<ISecretProtector, DpapiSecretProtector>();
+        services.AddLicentaStation();
         services.AddSingleton<ICameraService, OpenCvCameraService>();
 
         // A training runs as long as it needs: the computer does not go to sleep under it.

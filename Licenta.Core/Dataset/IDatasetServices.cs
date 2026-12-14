@@ -1,3 +1,5 @@
+using Licenta.Core.Camera;
+
 namespace Licenta.Core.Dataset;
 
 /// <summary>Outcome of a project or dataset operation, as the interface needs it.</summary>
@@ -129,10 +131,19 @@ public interface IDatasetService
 public interface ICameraService
 {
     /// <summary>
-    /// Opens the camera with the given index (0 is the first) and starts reading pictures on a
-    /// background thread. Returns null when there is no such camera or it cannot be opened.
+    /// Opens the camera and starts reading pictures on a background thread. A local camera is
+    /// opened by its index; the network camera is the one stored for this station
+    /// (<see cref="INetworkCameraStore"/>), opened within a time limit. The status says why
+    /// no session is returned. Cancelling returns at once; whatever was being opened is closed
+    /// in the background.
     /// </summary>
-    Task<ICameraSession?> OpenAsync(int deviceIndex, CancellationToken cancellationToken = default);
+    Task<CameraOpenResult> OpenAsync(CameraSource source, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The network camera set on this station, without its password; null when none is set (or
+    /// what is stored cannot be read by this Windows account). Pages use it to offer the choice.
+    /// </summary>
+    Task<NetworkCameraInfo?> GetNetworkCameraAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>An open camera. Disposing it stops the capture and releases the device.</summary>
@@ -147,4 +158,24 @@ public interface ICameraSession : IAsyncDisposable
     /// instead of a new array: the preview passes the same array again and again.
     /// </summary>
     CameraFrame? GetLatestFrame(byte[]? buffer = null);
+
+    /// <summary>
+    /// Completes when the camera stopped delivering pictures by itself: it was unplugged, or the
+    /// network stream ended and could not be opened again. No more pictures arrive after that;
+    /// the session still has to be disposed. Never completes for a session that is disposed
+    /// while it works.
+    /// </summary>
+    Task Lost { get; }
+
+    /// <summary>
+    /// True while the stream of a network camera is broken and is being opened again. The last
+    /// picture stays available meanwhile, so a page has to say that it is not a live one.
+    /// </summary>
+    bool IsReconnecting { get; }
+
+    /// <summary>
+    /// Completes when <see cref="IsReconnecting"/> changes next; a new task takes its place then.
+    /// To miss no change: take the task first, read the state after it, then wait for the task.
+    /// </summary>
+    Task ReconnectingChanged { get; }
 }

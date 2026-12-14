@@ -242,6 +242,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         _files = files ?? throw new ArgumentNullException(nameof(files));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _camera = camera ?? throw new ArgumentNullException(nameof(camera));
+        Camera = new CameraChoiceViewModel(_camera, localizer);
         _server = server ?? throw new ArgumentNullException(nameof(server));
         _awake = awake ?? throw new ArgumentNullException(nameof(awake));
         _activity = activity ?? throw new ArgumentNullException(nameof(activity));
@@ -294,9 +295,12 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     public string FolderText => HasFolder ? FolderPath! : Localizer[TextKeys.InspectionNoFolder];
 
-    /// <summary>Index of the camera to open; 0 is the first one.</summary>
+    /// <summary>Index of the local camera to open; 0 is the first one.</summary>
     [ObservableProperty]
     public partial int CameraIndex { get; set; }
+
+    /// <summary>Local camera or the network camera of the station.</summary>
+    public CameraChoiceViewModel Camera { get; }
 
     /// <summary>
     /// Seconds between two results that a camera run records in the history by itself; 0 (the
@@ -430,6 +434,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         }
 
         ClearMessages();
+        await Camera.RefreshAsync(ScopeToken);
         await RunAsync(nameof(OnNavigatedToAsync), ReloadProjectsAsync);
     }
 
@@ -632,6 +637,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     protected override void OnUiLanguageChanged()
     {
+        Camera.RefreshTexts();
         foreach (var project in Projects)
         {
             project.RefreshTexts();
@@ -775,10 +781,10 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     private async Task RunCameraAsync(IInspectionSession session, int autoRecordSeconds, CancellationToken token)
     {
-        var camera = await _camera.OpenAsync(Math.Clamp(CameraIndex, 0, 9), token);
-        if (camera is null)
+        var opened = await _camera.OpenAsync(Camera.ToSource(CameraIndex), token);
+        if (opened.Session is not { } camera)
         {
-            ErrorMessage = Localizer[TextKeys.DatasetErrorCamera];
+            ErrorMessage = Camera.ErrorText(opened.Status);
             return;
         }
 
@@ -787,6 +793,16 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         var signal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
         void OnFrame(object? sender, EventArgs e) => signal.Writer.TryWrite(true);
         camera.FrameAvailable += OnFrame;
+        Camera.Watch(camera);
+
+        // A camera that stops by itself (unplugged, the network stream gone for good) ends the
+        // wait below instead of leaving the last picture on the screen for ever.
+        _ = camera.Lost.ContinueWith(
+            static (_, state) => ((ChannelWriter<bool>)state!).TryComplete(),
+            signal.Writer,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
         try
         {
             signal.Writer.TryWrite(true);
@@ -841,9 +857,14 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         {
             // Stopped.
         }
+        catch (ChannelClosedException)
+        {
+            ErrorMessage = Camera.LostText;
+        }
         finally
         {
             camera.FrameAvailable -= OnFrame;
+            Camera.Unwatch();
             signal.Writer.TryComplete();
             _frameBuffer = null;
             await camera.DisposeAsync();

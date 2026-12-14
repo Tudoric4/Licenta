@@ -5,7 +5,7 @@ description: Execută un pas din planul proiectului Licenta, de la început pân
 
 # Executarea unui pas
 
-Argument: numărul pasului (0–9). Fără argument, pasul este primul „neînceput” sau „în lucru”
+Argument: numărul pasului (0–10). Fără argument, pasul este primul „neînceput” sau „în lucru”
 din `memory.md`.
 
 Cererea utilizatorului de a face pasul N este acordul explicit pentru pasul N și doar pentru

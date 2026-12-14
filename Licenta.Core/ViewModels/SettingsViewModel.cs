@@ -1,6 +1,9 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Licenta.Core.Auth;
+using Licenta.Core.Camera;
 using Licenta.Core.Data;
+using Licenta.Core.Dataset;
 using Licenta.Core.Logging;
 using Licenta.Core.Ui;
 using Microsoft.Extensions.Logging;
@@ -9,10 +12,21 @@ namespace Licenta.Core.ViewModels;
 
 /// <summary>
 /// Settings of the signed-in user: language, theme and their own password. A language or theme
-/// choice is applied at once, without a restart, and saved to the user's account.
+/// choice is applied at once, without a restart, and saved to the user's account. An
+/// administrator also sets the network camera of this station here (docs/camera-retea.md).
 /// </summary>
 public sealed partial class SettingsViewModel : PageViewModel
 {
+    /// <summary>How long "Test connection" waits for the first picture of a camera that did open.</summary>
+    internal static readonly TimeSpan CameraTestTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly INetworkCameraStore _networkCamera;
+    private readonly ICameraService _camera;
+    private readonly TimeProvider _time;
+
+    // What is stored now; the test button works on that, so it is offered only while the fields show it.
+    private string _storedCameraAddress = string.Empty;
+    private string _storedCameraUserName = string.Empty;
     private readonly IAuthService _auth;
     private readonly IUserPreferencesService _preferences;
     private readonly IAppearanceService _appearance;
@@ -30,12 +44,21 @@ public sealed partial class SettingsViewModel : PageViewModel
         IAppearanceService appearance,
         ISessionGuard guard,
         InactivityMonitor inactivity,
+        ISessionContext session,
+        INetworkCameraStore networkCamera,
+        ICameraService camera,
+        TimeProvider time,
         ILocalizer localizer,
         ViewScope scope,
         ILogger<SettingsViewModel> logger)
         : base(localizer)
     {
         ArgumentNullException.ThrowIfNull(inactivity);
+        ArgumentNullException.ThrowIfNull(session);
+        _networkCamera = networkCamera ?? throw new ArgumentNullException(nameof(networkCamera));
+        _camera = camera ?? throw new ArgumentNullException(nameof(camera));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        IsAdministrator = session.IsInRole(Role.Admin);
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
         _appearance = appearance ?? throw new ArgumentNullException(nameof(appearance));
@@ -90,11 +113,264 @@ public sealed partial class SettingsViewModel : PageViewModel
     /// <summary>The save started by the latest language or theme choice. Saves run one after another.</summary>
     internal Task PendingSave { get; private set; } = Task.CompletedTask;
 
-    public override Task OnNavigatedToAsync()
+    // ----- network camera (administrators only) -----
+
+    /// <summary>
+    /// Decides whether the network camera card is shown. The store checks the role again on
+    /// every change; this only keeps the card away from who cannot use it.
+    /// </summary>
+    public bool IsAdministrator { get; }
+
+    /// <summary>As typed: <c>rtsp://host[:port]/path</c>, without user name and password.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(TestCameraCommand))]
+    public partial string CameraAddress { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(TestCameraCommand))]
+    public partial string CameraUserName { get; set; } = string.Empty;
+
+    /// <summary>True when a camera is stored for this station.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(TestCameraCommand), nameof(RemoveCameraCommand))]
+    public partial bool HasNetworkCamera { get; private set; }
+
+    /// <summary>True when the stored camera has a password. The password itself is never read back.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CameraPasswordHint))]
+    public partial bool CameraHasPassword { get; private set; }
+
+    /// <summary>Ticked to store the camera without the password it has now; offered only when it has one.</summary>
+    [ObservableProperty]
+    public partial bool ClearCameraPassword { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditCamera))]
+    [NotifyCanExecuteChangedFor(nameof(TestCameraCommand), nameof(RemoveCameraCommand))]
+    public partial bool IsCameraBusy { get; private set; }
+
+    [ObservableProperty]
+    public partial string? CameraError { get; private set; }
+
+    [ObservableProperty]
+    public partial string? CameraInfo { get; private set; }
+
+    public bool CanEditCamera => !IsCameraBusy;
+
+    public string CameraPasswordHint => Localizer[CameraHasPassword ? TextKeys.SettingsCameraPasswordKept : TextKeys.SettingsCameraPasswordNone];
+
+    public override async Task OnNavigatedToAsync()
     {
         PasswordError = null;
         PasswordInfo = null;
-        return Task.CompletedTask;
+        CameraError = null;
+        CameraInfo = null;
+        if (IsAdministrator && !IsCameraBusy)
+        {
+            try
+            {
+                await LoadCameraAsync(_scope.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // The window was closed meanwhile.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stores the camera as typed. An empty <paramref name="password"/> keeps the stored one, which
+    /// the store allows only for the same host, port and user name, unless
+    /// <see cref="ClearCameraPassword"/> asks for none. Returns true when it was stored.
+    /// </summary>
+    public async Task<bool> SaveCameraAsync(string password)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+        if (!IsAdministrator || IsCameraBusy)
+        {
+            return false;
+        }
+
+        IsCameraBusy = true;
+        CameraError = null;
+        CameraInfo = null;
+        try
+        {
+            // The role is the one the database knows now, not the one of the login: a session that
+            // was revoked or whose account changed ends here, and the store then refuses.
+            await _guard.VerifySessionAsync(_scope.Token);
+            var hadPassword = CameraHasPassword;
+            var clear = ClearCameraPassword && password.Length == 0;
+            var status = await _networkCamera.SaveAsync(
+                CameraAddress,
+                CameraUserName,
+                password.Length != 0 ? password : clear ? string.Empty : null,
+                _scope.Token);
+            switch (status)
+            {
+                case NetworkCameraSaveStatus.Saved:
+                    await LoadCameraAsync(_scope.Token);
+
+                    // Said in words: a camera that suddenly asks for its password again would
+                    // otherwise look like a fault.
+                    var dropped = hadPassword && password.Length == 0 && !clear && !CameraHasPassword && CameraUserName.Length != 0;
+                    CameraInfo = Localizer[dropped ? TextKeys.SettingsCameraSavedPasswordDropped : TextKeys.SettingsCameraSaved];
+                    return true;
+                case NetworkCameraSaveStatus.InvalidAddress:
+                    CameraError = Localizer[TextKeys.SettingsCameraErrorAddress];
+                    return false;
+                case NetworkCameraSaveStatus.InvalidCredentials:
+                    CameraError = Localizer[TextKeys.SettingsCameraErrorCredentials];
+                    return false;
+                case NetworkCameraSaveStatus.NotAuthorized:
+                    CameraError = Localizer[TextKeys.ErrorNotAuthorized];
+                    return false;
+                default:
+                    CameraError = Localizer[TextKeys.SettingsCameraErrorStorage];
+                    return false;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            IsCameraBusy = false;
+        }
+    }
+
+    /// <summary>Opens the stored camera, waits for one picture and says what arrived.</summary>
+    [RelayCommand(CanExecute = nameof(CanTestCamera))]
+    public async Task TestCameraAsync()
+    {
+        if (!CanTestCamera())
+        {
+            return;
+        }
+
+        IsCameraBusy = true;
+        CameraError = null;
+        CameraInfo = null;
+        try
+        {
+            var opened = await _camera.OpenAsync(CameraSource.Network, _scope.Token);
+            if (opened.Session is not { } session)
+            {
+                CameraError = Localizer[opened.Status == CameraOpenStatus.NotConfigured
+                    ? TextKeys.CameraErrorNotConfigured
+                    : TextKeys.CameraErrorUnreachable];
+                return;
+            }
+
+            await using (session)
+            {
+                if (await WaitForPictureAsync(session, _scope.Token) is { } frame)
+                {
+                    CameraInfo = Localizer.Format(TextKeys.SettingsCameraTestOk, frame.Width, frame.Height);
+                }
+                else
+                {
+                    CameraError = Localizer[TextKeys.SettingsCameraTestNoPicture];
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The window was closed while the camera was answering.
+        }
+        finally
+        {
+            IsCameraBusy = false;
+        }
+    }
+
+    /// <summary>Forgets the stored camera and its credentials.</summary>
+    [RelayCommand(CanExecute = nameof(CanRemoveCamera))]
+    public async Task RemoveCameraAsync()
+    {
+        if (!CanRemoveCamera())
+        {
+            return;
+        }
+
+        IsCameraBusy = true;
+        CameraError = null;
+        CameraInfo = null;
+        try
+        {
+            await _guard.VerifySessionAsync(_scope.Token);
+            var status = await _networkCamera.RemoveAsync(_scope.Token);
+            switch (status)
+            {
+                case NetworkCameraSaveStatus.Saved:
+                    await LoadCameraAsync(_scope.Token);
+                    CameraInfo = Localizer[TextKeys.SettingsCameraRemoved];
+                    break;
+                case NetworkCameraSaveStatus.NotAuthorized:
+                    CameraError = Localizer[TextKeys.ErrorNotAuthorized];
+                    break;
+                default:
+                    CameraError = Localizer[TextKeys.SettingsCameraErrorStorage];
+                    break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The window was closed meanwhile.
+        }
+        finally
+        {
+            IsCameraBusy = false;
+        }
+    }
+
+    private bool CanTestCamera() =>
+        IsAdministrator
+        && HasNetworkCamera
+        && !IsCameraBusy
+        && string.Equals(CameraAddress.Trim(), _storedCameraAddress, StringComparison.Ordinal)
+        && string.Equals(CameraUserName.Trim(), _storedCameraUserName, StringComparison.Ordinal);
+
+    private bool CanRemoveCamera() => IsAdministrator && HasNetworkCamera && !IsCameraBusy;
+
+    private async Task LoadCameraAsync(CancellationToken token)
+    {
+        var info = await _networkCamera.GetInfoAsync(token);
+        _storedCameraAddress = info?.Address ?? string.Empty;
+        _storedCameraUserName = info?.UserName ?? string.Empty;
+        CameraAddress = _storedCameraAddress;
+        CameraUserName = _storedCameraUserName;
+        CameraHasPassword = info?.HasPassword ?? false;
+        ClearCameraPassword = false;
+        HasNetworkCamera = info is not null;
+        TestCameraCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>The first picture of the session, or null when none arrived in time or the camera stopped.</summary>
+    private async Task<CameraFrame?> WaitForPictureAsync(ICameraSession session, CancellationToken token)
+    {
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnFrame(object? sender, EventArgs e) => arrived.TrySetResult();
+        session.FrameAvailable += OnFrame;
+        try
+        {
+            if (session.GetLatestFrame() is { } ready)
+            {
+                return ready;
+            }
+
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var timeout = Task.Delay(CameraTestTimeout, _time, waiting.Token);
+            var first = await Task.WhenAny(arrived.Task, session.Lost, timeout);
+            await waiting.CancelAsync();
+            token.ThrowIfCancellationRequested();
+            return ReferenceEquals(first, arrived.Task) ? session.GetLatestFrame() : null;
+        }
+        finally
+        {
+            session.FrameAvailable -= OnFrame;
+        }
     }
 
     /// <summary>Returns true when the password was changed.</summary>
@@ -179,8 +455,11 @@ public sealed partial class SettingsViewModel : PageViewModel
         }
 
         OnPropertyChanged(nameof(AutoLockText));
+        OnPropertyChanged(nameof(CameraPasswordHint));
         PasswordError = null;
         PasswordInfo = null;
+        CameraError = null;
+        CameraInfo = null;
     }
 
     partial void OnLanguageChanged(AppLanguage value) => OnChoiceChanged();

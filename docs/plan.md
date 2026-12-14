@@ -649,7 +649,69 @@ server este în `docs/api.md`, „Tipul `model_evaluation` (Pasul 8)”.
 
 ---
 
-## Pasul 9 — Finalizare
+## Pasul 9 — Camera de rețea (RTSP)
+
+Pas adăugat pe 2026-12-14, la cererea utilizatorului: prima parte din „integrarea IoT”
+(camera ca senzor de rețea). Publicarea rezultatelor prin MQTT și serverul web propriu au fost
+discutate în aceeași zi și **nu** fac parte din acest pas.
+
+**Scop.** Pe lângă camera locală (USB, după număr), aplicația poate folosi o cameră IP, prin
+RTSP, la fel în pagina Dataset (poze pentru dataset) și în pagina Inspection (inspecție live).
+
+**Decizii.**
+
+| Decizie | Motiv |
+|---|---|
+| Aplicația este doar **client** RTSP: deschide ea conexiunea, nu ascultă pe niciun port | Regula „nimic nu ascultă în rețea” rămâne întreagă |
+| O singură cameră de rețea **pe stație** (pe contul Windows), nu pe proiect; fără migrare | Camera ține de locul în care stă calculatorul; parola ei nu are ce căuta în baza de date |
+| Adresa, utilizatorul și parola camerei stau într-un singur fișier sub rădăcina de date (`station/network-camera.bin`), criptat cu DPAPI pentru contul Windows curent | Niciun secret în repo, în bază sau în log; rădăcina de date are deja drepturi doar pentru contul curent |
+| Doar un **Admin** o poate seta, schimba sau șterge (pagina Settings); un Operator doar alege între „locală” și „de rețea” | Operatorul nu trimite aplicația spre o adresă aleasă de el. Verificarea este în aplicație: fișierul este al contului Windows, nu al bazei de date, deci cine are contul Windows îl poate șterge oricum (ca pe `appsettings.Local.json`) |
+| Se acceptă doar `rtsp://` și `rtsps://`, cu gazdă, port (implicit 554, respectiv 322), cale și interogare validate; utilizatorul și parola se introduc separat, niciodată în adresă | OpenCV ar deschide cu același apel și fișiere sau alte protocoale; o parolă în adresă ar ajunge afișată în pagini |
+| Parola păstrată se refolosește doar dacă gazda, portul și utilizatorul rămân aceleași; altfel trebuie tastată din nou | O adresă schimbată nu primește parola altei camere |
+| Fluxul se citește prin FFmpeg-ul livrat cu OpenCvSharp (`opencv_videoio_ffmpeg`), cu transport TCP, limită de timp la deschidere (8 s) și la citire (5 s) | Fără pachet nou; un flux mort nu ține un fir blocat la nesfârșit |
+| Un cadru primit trece prin aceleași limite de mărime ca o poză importată (`DatasetRules.IsValidImageSize`) | Ce vine din rețea este nesigur |
+| Când fluxul se întrerupe, aplicația încearcă de 3 ori (numărate de la ultimul cadru primit) să îl redeschidă, cu pauză de 2 s, apoi oprește camera cu un mesaj; la fel se anunță acum și o cameră locală care nu mai trimite nimic | Cerut de utilizator: câteva reconectări, apoi oprire cu mesaj. Înainte, o cameră care murea lăsa o poză înghețată, fără mesaj |
+| Dacă există o cameră de rețea setată, ea este alegerea implicită în pagini | Adminul a setat-o ca să fie folosită |
+
+**Livrabile.**
+
+- `Licenta.Core/Camera/`: `CameraSource` (locală cu număr, sau de rețea), rezultatul deschiderii
+  (`CameraOpenStatus`), `NetworkCameraAddress` (validare), `INetworkCameraStore` și
+  `NetworkCameraStore` (fișierul criptat), `ISecretProtector`.
+- `ICameraService.OpenAsync(CameraSource)`; `ICameraSession.Lost` (camera s-a oprit singură) și
+  `ICameraSession.IsReconnecting` (fluxul este întrerupt și se încearcă redeschiderea: paginile
+  spun că imaginea afișată este ultima primită).
+- `Licenta/Services/OpenCvCameraService.cs`: deschiderea prin FFmpeg, limitele de timp,
+  reconectarea, limita de mărime a cadrului; `Licenta/Services/DpapiSecretProtector.cs`.
+- Pagina Settings: cardul „Network camera” (doar Admin): adresă, utilizator, parolă, Save,
+  Test connection, Remove.
+- Paginile Inspection și Dataset: alegerea „Local” / „Network” lângă numărul camerei.
+- Texte în engleză și română.
+- `docs/camera-retea.md`: contractul pasului și limitele.
+- `tools/rtsp-test/`: un server RTSP minim, pentru probe pe același calculator, și un program
+  care conduce serviciul real de cameră pe el (`probe/`).
+
+**Limite acceptate (de scris în lucrare).**
+
+- RTSP simplu nu este criptat (nici imaginea, nici autentificarea Basic); camera stă pe
+  rețeaua izolată a liniei. `rtsps://` este acceptat, dar certificatul camerei nu este verificat
+  de FFmpeg în mod implicit.
+- Camera este un dispozitiv de încredere în privința protocolului: decodarea fluxului se face
+  în FFmpeg, cu versiunea fixată o dată cu pachetul OpenCvSharp.
+- Fișierul cu setările este legat de contul Windows și de calculator: mutat pe alt calculator
+  sau citit din alt cont, este tratat ca „nicio cameră setată”.
+
+**Gata când.**
+
+- Cu o cameră de rețea setată, pagina Inspection inspectează cadre venite prin RTSP și pagina
+  Dataset importă un cadru; cu fluxul oprit în timpul rulării, aplicația încearcă să se
+  reconecteze și apoi se oprește cu mesaj, fără să blocheze fereastra.
+- O adresă care nu este `rtsp://` sau `rtsps://` este refuzată înainte de a ajunge la OpenCV.
+- Un Operator nu vede cardul din Settings, iar depozitul îi refuză salvarea.
+- Parola nu apare în fișierul de pe disc în clar, în log sau în vreo proprietate afișată.
+- Testele trec, inclusiv proba cu un flux RTSP real pe `127.0.0.1` (cu și fără parolă).
+
+## Pasul 10 — Finalizare
 
 **Scop.** Proiectul poate fi instalat, prezentat și predat.
 

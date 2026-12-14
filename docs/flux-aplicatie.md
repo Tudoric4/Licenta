@@ -46,7 +46,7 @@ flowchart TD
     end
 
     subgraph S2["Etapa 2 — Inspecție producție (rol: Operator / Admin)"]
-        C1["2.1 Sursă: folder (batch)<br/>sau cameră live (OpenCvSharp4)"]
+        C1["2.1 Sursă: folder (batch)<br/>sau cameră live (OpenCvSharp4,<br/>locală sau de rețea prin RTSP)"]
         C2["2.2 Trimitere imagine"]
         subgraph ENS["2.3 Ansamblu hibrid activ (model Champion)"]
             M1["PatchCore<br/>(anomalii)"]

@@ -1,21 +1,29 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-14: a doua antrenare reală pe MetalParts (făcută de utilizator) și
+Ultima actualizare: 2026-12-14: **Pasul 9, camera de rețea (RTSP)**, cerut de utilizator ca
+prim pas din „integrarea IoT”. În aceeași zi, înainte: a doua antrenare reală pe MetalParts (făcută de utilizator) și
 datele adunate pentru analiza ei, în `docs/analize/`. Înainte: 2026-12-13: pragul automat, repetarea înregistrării unei antrenări,
 retragerea unui feedback, reparația SegFormer și mărunțișurile de după prima antrenare reală
 (schema 11, serverul ML 0.10.0). Înainte: 2026-12-12, harta comună și tabelul pragului (0.9.0).
 
 ## Unde suntem
 
-**Pașii 0, 1, 2, 3, 4, 5, 6, 7 și 8 sunt terminați.** Aplicația învață acum din feedback: în
+**Pașii 0, 1, 2, 3, 4, 5, 6, 7, 8 și 9 sunt terminați.** Pasul 9 este unul nou, adăugat pe
+2026-12-14 la cererea utilizatorului: pe lângă camera locală, aplicația poate citi o **cameră IP
+prin RTSP**, setată de un Admin în Settings și păstrată criptat pe stație (vezi „Ce s-a făcut la
+Pasul 9”). Vechiul Pas 9 (teste cap-coadă, ghid de instalare, documentație) a devenit **Pasul
+10** și pornește când utilizatorul spune „fă pasul 10”. Publicarea rezultatelor prin MQTT și un
+server web propriu (broker + pagină) au fost doar discutate; nu sunt în plan și nu se încep
+fără o cerere nouă.
+
+Înainte de Pasul 9: aplicația învață din feedback: în
 pagina Inspection, pe orice rezultat înregistrat, un Operator sau un Admin confirmă OK sau NOK
 (la NOK poate corecta harta cu un Brush rapid), iar poza confirmată intră în dataset, mereu în
 partea de antrenare. Când numărul de poze confirmate atinge pragul proiectului (implicit 50),
 aplicația pornește singură o re-antrenare: antrenează un Challenger, măsoară din nou Champion-ul
 pe același set fix de test și îl înlocuiește doar dacă modelul nou nu ratează mai multe defecte
-și clasifică corect mai multe poze de test. Urmează Pasul 9 (teste cap-coadă, ghid de instalare,
-documentație), care pornește când utilizatorul spune „fă pasul 9”.
+și clasifică corect mai multe poze de test.
 
 Înainte de Pasul 8: aplicația inspectează produse cu
 modelul Champion al unui proiect: din pagina Inspection, un Operator sau un Admin alege
@@ -61,7 +69,112 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 6 | Antrenarea inițială, model Champion v1 | gata; verificat pe Windows cu poze sintetice, inclusiv antrenare completă pe placa video (metricile rămân de văzut pe poze reale) |
 | 7 | Inspecție din folder sau cameră live, verdict + overlay, istoric | gata; verificat pe Windows cu poze sintetice și camera laptopului (timpul pe poză și memoria măsurate; de văzut pe poze reale și pe o rulare de ore) |
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
-| 9 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+| 9 | Camera de rețea (RTSP): cameră IP setată de Admin, păstrată criptat pe stație, folosită în Dataset și Inspection | gata; verificat pe Windows cu un flux RTSP generat pe `127.0.0.1` (neverificat cu o cameră IP reală) |
+| 10 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ce s-a făcut la Pasul 9 — camera de rețea (RTSP), 2026-12-14
+
+Cerut de utilizator după o discuție despre „IoT” (2026-12-14): din patru extensii propuse
+(cameră IP prin RTSP, publicarea rezultatelor prin MQTT, declanșare de la un senzor sau PLC,
+comandă spre un actuator), utilizatorul a ales doar primele două, apoi a cerut **doar camera
+IP, implementare completă**. MQTT și un server web propriu (broker MQTTnet + pagină, proiect
+`Licenta.Hub`) au fost discutate, nu fac parte din pas și nu se încep fără o cerere nouă.
+Vechiul Pas 9 (finalizarea) a devenit Pasul 10. Contractul este în `docs/camera-retea.md`,
+specificația în `docs/plan.md`, „Pasul 9”.
+
+**Decizii luate de sesiune** (utilizatorul nu a ales explicit între variante; s-au luat cele
+recomandate în plan, de confirmat de el):
+
+- o singură cameră de rețea **pe stație** (calculator + cont Windows), nu pe proiect, fără
+  migrare; setările în `station/network-camera.bin` sub rădăcina de date, criptat cu DPAPI;
+- doar un **Admin** o setează din Settings (card nou); Operatorul doar alege „Local” / „Network”;
+- utilizator și parolă opționale, în câmpuri separate, niciodată în adresă; parola păstrată se
+  refolosește doar pentru aceeași schemă, gazdă, port și utilizator;
+- 3 redeschideri (pauză 2 s) de la ultimul cadru primit, apoi camera se închide cu mesaj; cât se
+  reconectează, un avertisment peste imagine; camera de rețea este alegerea implicită.
+
+Ce s-a făcut:
+
+- `Licenta.Core/Camera/`: `CameraSource`, `CameraOpenStatus` / `CameraOpenResult`,
+  `NetworkCameraAddress` (doar `rtsp://` / `rtsps://`; refuză utilizator în adresă, fragment,
+  caractere invizibile, `%` în gazdă, segmente `.` / `..`), `NetworkCameraStore`
+  (`INetworkCameraStore`, fișierul criptat, doar Admin scrie); `Security/ISecretProtector.cs`;
+  `Logging/CoreLog.Camera.cs` (8100–8104); `AddLicentaStation()`.
+- `ICameraService.OpenAsync(CameraSource)` cu stare (`Opened`, `NotFound`, `NotConfigured`,
+  `Unreachable`), `GetNetworkCameraAsync`; `ICameraSession.Lost`, `IsReconnecting`,
+  `ReconnectingChanged`.
+- `Licenta/Services/OpenCvCameraService.cs` rescris: RTSP prin FFmpeg-ul livrat cu OpenCvSharp
+  (niciun pachet nou), TCP, limite 8 s la deschidere și 5 s la citire, cadre validate ca
+  mărime, reconectare, `Lost` (și pentru camera locală care nu mai trimite nimic: înainte
+  rămânea o poză înghețată fără mesaj), fluxul FFmpeg atins doar de firul care îl citește;
+  `DpapiSecretProtector.cs`.
+- Paginile: cardul „Network camera” în Settings (Save, Test connection, Remove, „Remove the
+  saved password”); alegerea „Local” / „Network” în Dataset și Inspection
+  (`CameraChoiceViewModel`); avertismentul de reconectare peste imagine; „Take picture” blocat
+  cât se reconectează; plecarea din Dataset în timpul deschiderii anulează deschiderea.
+- Pagina Settings nu mai are un `ScrollViewer` propriu: cel interior primea înălțime nelimitată
+  și lua rotița mouse-ului de la cel al navigației, deci pagina nu se derula cu rotița (exista
+  și înainte de pas; acum conta, cardul camerei stă sub marginea ferestrei). **Pagina Dashboard
+  are aceeași structură** (neschimbată; de văzut dacă îi lipsește derularea cu rotița).
+- `tools/rtsp-test/`: `server.py` (server RTSP minim, doar pe `127.0.0.1`, Motion JPEG 640×480
+  peste TCP, opțiuni pentru parolă, conexiune închisă, flux care tace, interogare așteptată) și
+  `probe/` (program care conduce `OpenCvCameraService` real pe acel server; nu face parte din
+  `Licenta.slnx`, se rulează de mână: comanda este în `tools/rtsp-test/README.md`).
+- Teste noi: `Licenta.Tests/Camera/` (adresa, depozitul, înregistrarea peste fișiere reale),
+  `ViewModels/CameraChoiceViewModelTests.cs` și cazuri noi în testele paginilor Dataset,
+  Inspection și Settings.
+
+Verificat (pe Windows, 2026-12-14, pe codul final):
+
+- Build: 0 erori, 0 avertismente. Niciun pachet nou; `dotnet list … --vulnerable
+  --include-transitive`: nimic, pentru `Licenta.Core` și `Licenta`.
+- Testele C#: 4724 trecute, 0 picate, 3 sărite (aceleași 3 ca înainte de pas), cu testele de
+  integrare pe LocalDB (`LICENTA_TEST_SQL`) și cele cu serverul ML real (`LICENTA_TEST_ML`).
+  O rulare anterioară, întreruptă de oprirea calculatorului, avea un test de concurență pe bază
+  (`Adds_lists_and_champion_changes_do_not_deadlock`) picat; trece singur și în rularea completă.
+- Proba pe flux real (`tools/rtsp-test/probe`, serviciul real de cameră, FFmpeg real): toate
+  cele 45 de verificări trec — flux fără parolă (640×480, ~17 cadre/s), cu parolă bună,
+  greșită și lipsă, cuvinte de transport în interogare (`udp`, `multicast`, `http`) care nu
+  schimbă transportul, port închis (8,0 s), interlocutor care nu răspunde (8,1 s), anularea
+  deschiderii (imediată), flux rupt și redeschis, cameră pierdută (anunțată după ~30 s),
+  închidere în timpul unei citiri blocate (2,5 s), nimic secret în log.
+- Proba din aplicație (subagent, UI Automation, bază de probă `LicentaVerify9`, ștearsă;
+  `LicentaDb` neatinsă), pe build-ul de dinaintea reparațiilor de după review: cardul din
+  Settings (adrese refuzate, salvare, test 640 × 480 în 3 s, parolă păstrată sau pierdută,
+  fișierul fără nimic în clar), camera indisponibilă anunțată în ~8 s fără blocarea ferestrei,
+  previzualizarea și o poză luată în Dataset, avertismentul de reconectare și închiderea după
+  29 s, camera locală (webcam-ul laptopului) ca înainte, Operatorul fără card, ștergerea,
+  textele în română, logul fără secrete. Problemele găsite (derularea din Settings, alegerea
+  implicită după o cameră setată din nou, pagina care sărea la fiecare avertisment, adresa din
+  Inspection pe rândul al doilea, „Take picture” în timpul reconectării, deschiderea eșuată
+  nelogată) au fost reparate. A doua probă din aplicație (bază `LicentaVerify9b`, ștearsă), pe build-ul final: toate cele 7
+  verificări trec — Settings se derulează cu rotița până la cardul camerei; „Remove the saved
+  password” salvează camera fără parolă; camera setată din nou este alesă implicit în Dataset
+  și Inspection; avertismentul de reconectare apare peste imagine, butoanele nu se mișcă,
+  „Take picture” este blocat cât apare; plecarea din Dataset în timpul deschiderii nu lasă
+  nicio cameră deschisă și niciun mesaj târziu; adresa din Inspection stă sub cele două
+  opțiuni; câte o linie în log pentru fiecare deschidere eșuată, fără nimic secret.
+- Review independent (Opus): nimic critic; o constatare importantă (camera de rețea putea rămâne
+  deschisă în spatele altei pagini dacă pagina Dataset era părăsită în timpul deschiderii) și
+  mai multe minore, reparate: buget de redeschideri numărat de la ultimul cadru (codul permitea
+  până la 9), sesiunea verificată în bază înaintea unei salvări sau ștergeri, parola nu mai este
+  scoasă din fișier la fiecare vizită a unei pagini, anularea nu mai poate lăsa stația fără
+  cameră, „Remove the saved password”, validări mai stricte ale adresei, niciun cadru anunțat
+  după închidere. Trecute ca limite în `docs/camera-retea.md`: redirecționările RTSP urmate de
+  FFmpeg cu aceleași date de autentificare, căutarea DNS neacoperită de limita de 8 s,
+  dependența de `OPENCV_FFMPEG_CAPTURE_OPTIONS` pentru TCP.
+
+**Neverificat:** o cameră IP reală (H.264/H.265, autentificare Digest, rezoluții mari),
+`rtsps://` (acceptat, certificatul neverificat de FFmpeg), avertismentul de reconectare în
+pagina Inspection în timpul unei inspecții (cere un model antrenat; acoperit de teste),
+pagina Dashboard la derularea cu rotița.
+
+**De făcut de utilizator:** o probă cu o cameră IP reală sau cu un telefon cu o aplicație de tip
+„IP camera” (Settings → Network camera → adresa RTSP a dispozitivului → Test connection, apoi
+Dataset și Inspection). Fără migrare: `LicentaDb` nu are nimic de adus la zi.
+
+Mărunte observate și lăsate așa: „Remove” din cardul camerei nu cere confirmare (camera se
+poate seta din nou oricând); după o salvare refuzată caseta de parolă este golită.
 
 ## A doua antrenare reală pe MetalParts (2026-12-13 → 14): rezultatul și datele pentru analiză
 

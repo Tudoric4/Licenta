@@ -1,3 +1,4 @@
+using Licenta.Core.Camera;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Storage;
@@ -1620,5 +1621,246 @@ public sealed class DatasetViewModelTests : IDisposable
         Assert.True(_vm.Mask!.IsDirty);
         Assert.Equal(TextKeys.DatasetErrorStorage, _vm.ErrorMessage);
         Assert.True(_vm.SaveMaskCommand.CanExecute(null));
+    }
+
+    // ===== the network camera =====
+
+    [Fact]
+    public async Task Without_a_network_camera_the_local_one_is_chosen_and_the_page_says_none_is_set()
+    {
+        await OpenAsync();
+
+        Assert.True(_vm.Camera.IsLocal);
+        Assert.False(_vm.Camera.IsNetwork);
+        Assert.False(_vm.Camera.HasNetworkCamera);
+        Assert.Equal(TextKeys.CameraNetworkNotSet, _vm.Camera.NetworkText);
+    }
+
+    [Fact]
+    public async Task A_network_camera_set_on_the_station_is_offered_first_and_opened_as_such()
+    {
+        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", "operator1", HasPassword: true);
+        await OpenAsync();
+        _vm.CameraIndex = 4;
+
+        Assert.True(_vm.Camera.IsNetwork);
+        Assert.Equal("rtsp://192.168.1.50:554/live", _vm.Camera.NetworkText);
+
+        await _vm.OpenCameraAsync();
+
+        Assert.Equal([CameraSource.Network], _camera.Sources);
+        Assert.Empty(_camera.Opened);
+        Assert.True(_vm.IsCameraOpen);
+    }
+
+    [Fact]
+    public async Task The_users_choice_of_the_local_camera_survives_coming_back_to_the_page()
+    {
+        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        await OpenAsync();
+        _vm.Camera.IsLocal = true;
+        _vm.CameraIndex = 1;
+
+        await _vm.OnNavigatedToAsync();
+        await _vm.OpenCameraAsync();
+
+        Assert.True(_vm.Camera.IsLocal);
+        Assert.Equal([CameraSource.Local(1)], _camera.Sources);
+    }
+
+    [Fact]
+    public async Task A_network_camera_that_was_removed_sends_the_choice_back_to_the_local_one()
+    {
+        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        await OpenAsync();
+        _vm.Camera.IsNetwork = true;
+        _camera.NetworkCamera = null;
+
+        await _vm.OnNavigatedToAsync();
+
+        Assert.True(_vm.Camera.IsLocal);
+        Assert.False(_vm.Camera.HasNetworkCamera);
+    }
+
+    [Theory]
+    [InlineData(CameraOpenStatus.NotConfigured, TextKeys.CameraErrorNotConfigured)]
+    [InlineData(CameraOpenStatus.Unreachable, TextKeys.CameraErrorUnreachable)]
+    [InlineData(CameraOpenStatus.NotFound, TextKeys.DatasetErrorCamera)]
+    public async Task A_camera_that_is_not_opened_says_why(CameraOpenStatus status, string message)
+    {
+        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        await OpenAsync();
+        _camera.Session = null;
+        _camera.FailureStatus = status;
+
+        await _vm.OpenCameraAsync();
+
+        Assert.Equal(message, _vm.ErrorMessage);
+        Assert.False(_vm.IsCameraOpen);
+    }
+
+    [Fact]
+    public async Task A_camera_that_stops_by_itself_is_closed_with_a_message()
+    {
+        await OpenAsync();
+        await _vm.OpenCameraAsync();
+        var session = _camera.Session!;
+
+        session.Lose();
+        await WaitForAsync(() => session.IsDisposed && _vm.ErrorMessage is not null);
+
+        Assert.False(_vm.IsCameraOpen);
+        Assert.Equal(TextKeys.CameraErrorLost, _vm.ErrorMessage);
+        Assert.Equal(0, session.Subscribers);
+        Assert.Null(_vm.GetCameraPreviewFrame(null));
+    }
+
+    [Fact]
+    public async Task A_camera_closed_by_the_user_is_not_reported_as_lost_afterwards()
+    {
+        await OpenAsync();
+        await _vm.OpenCameraAsync();
+        var first = _camera.Session!;
+        await _vm.CloseCameraAsync();
+        _camera.Session = new FakeCameraSession();
+        await _vm.OpenCameraAsync();
+
+        // The old session ends after a new one took its place: the new one stays open.
+        first.Lose();
+        await Task.Delay(50);
+
+        Assert.True(_vm.IsCameraOpen);
+        Assert.Null(_vm.ErrorMessage);
+        Assert.False(_camera.Session.IsDisposed);
+    }
+
+    [Fact]
+    public async Task The_camera_texts_follow_the_language()
+    {
+        await OpenAsync();
+        var changed = new List<string?>();
+        _vm.Camera.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        _localizer.Suffix = "!";
+
+        _localizer.RaiseLanguageChanged();
+
+        Assert.Contains(nameof(CameraChoiceViewModel.NetworkText), changed);
+        Assert.Equal(TextKeys.CameraNetworkNotSet + "!", _vm.Camera.NetworkText);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < until, "The condition did not become true in time.");
+            await Task.Delay(5);
+        }
+    }
+
+    [Fact]
+    public async Task A_stream_that_is_being_reopened_is_said_so_until_it_is_back_or_the_camera_is_closed()
+    {
+        await OpenAsync();
+        await _vm.OpenCameraAsync();
+        var session = _camera.Session!;
+
+        session.SetReconnecting(true);
+        await WaitForAsync(() => _vm.Camera.IsReconnecting);
+        Assert.Equal(TextKeys.CameraReconnecting, _vm.Camera.ReconnectingMessage);
+        Assert.True(_vm.IsCameraOpen);
+
+        session.SetReconnecting(false);
+        await WaitForAsync(() => !_vm.Camera.IsReconnecting);
+
+        session.SetReconnecting(true);
+        await WaitForAsync(() => _vm.Camera.IsReconnecting);
+        await _vm.CloseCameraAsync();
+        Assert.False(_vm.Camera.IsReconnecting);
+        Assert.Null(_vm.Camera.ReconnectingMessage);
+    }
+
+    [Fact]
+    public async Task A_camera_lost_while_it_was_being_reopened_leaves_only_the_lost_message()
+    {
+        await OpenAsync();
+        await _vm.OpenCameraAsync();
+        var session = _camera.Session!;
+        session.SetReconnecting(true);
+        await WaitForAsync(() => _vm.Camera.IsReconnecting);
+
+        session.Lose();
+        await WaitForAsync(() => session.IsDisposed && _vm.ErrorMessage is not null);
+
+        Assert.False(_vm.Camera.IsReconnecting);
+        Assert.Equal(TextKeys.CameraErrorLost, _vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Leaving_the_page_while_the_camera_is_still_answering_gives_the_open_up()
+    {
+        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        await OpenAsync();
+        _camera.OpenGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var opening = _vm.OpenCameraAsync();
+        await WaitForAsync(() => _camera.Sources.Count == 1);
+        await _vm.OnNavigatedFromAsync();
+        await opening.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(_vm.IsCameraOpen);
+        Assert.False(_vm.IsBusy);
+        Assert.Null(_vm.ErrorMessage);
+        Assert.Equal(0, _camera.Session!.Subscribers);
+
+        // And the page works as before when it is shown again.
+        _camera.OpenGate = null;
+        await _vm.OpenCameraAsync();
+        Assert.True(_vm.IsCameraOpen);
+    }
+
+    [Fact]
+    public async Task A_camera_that_answers_just_as_the_page_is_left_is_closed_again()
+    {
+        await OpenAsync();
+        _camera.OpenGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _camera.OpenIgnoresCancellation = true;
+        var session = _camera.Session!;
+
+        var opening = _vm.OpenCameraAsync();
+        await WaitForAsync(() => _camera.Sources.Count == 1);
+        await _vm.OnNavigatedFromAsync();
+        _camera.OpenGate.SetResult();
+        await opening.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(_vm.IsCameraOpen);
+        Assert.True(session.IsDisposed);
+        Assert.Equal(0, session.Subscribers);
+        Assert.Null(_vm.GetCameraPreviewFrame(null));
+    }
+
+    [Fact]
+    public async Task No_picture_is_taken_while_the_stream_is_being_reopened()
+    {
+        await OpenAsync();
+        await _vm.OpenCameraAsync();
+        var session = _camera.Session!;
+        Assert.True(_vm.CaptureCommand.CanExecute(null));
+        var notified = 0;
+        _vm.CaptureCommand.CanExecuteChanged += (_, _) => Interlocked.Increment(ref notified);
+
+        session.SetReconnecting(true);
+        await WaitForAsync(() => _vm.Camera.IsReconnecting);
+
+        // The picture on the screen is the last one received: it must not become a dataset image.
+        Assert.False(_vm.CaptureCommand.CanExecute(null));
+        Assert.True(notified >= 1);
+        var imported = _dataset.Frames.Count;
+        await _vm.CaptureAsync();
+        Assert.Equal(imported, _dataset.Frames.Count);
+
+        session.SetReconnecting(false);
+        await WaitForAsync(() => !_vm.Camera.IsReconnecting);
+        Assert.True(_vm.CaptureCommand.CanExecute(null));
     }
 }

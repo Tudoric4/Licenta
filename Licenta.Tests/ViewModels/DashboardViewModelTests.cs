@@ -1,4 +1,5 @@
 using Licenta.Core.Auth;
+using Licenta.Core.Camera;
 using Licenta.Core.Inspection;
 using Licenta.Core.Ml;
 using Licenta.Core.Ui;
@@ -189,6 +190,10 @@ public sealed class DashboardViewModelTests : IDisposable
                 appearance,
                 new FakeSessionGuard(),
                 new InactivityMonitor(TimeProvider.System, TimeSpan.FromMinutes(5)),
+                session,
+                new NetworkCameraStore(new FakeProjectStore(), new FakeSecretProtector(), session, logs.CreateLogger<NetworkCameraStore>()),
+                new FakeCameraService(),
+                TimeProvider.System,
                 _localizer,
                 scope,
                 logs.CreateLogger<SettingsViewModel>()),

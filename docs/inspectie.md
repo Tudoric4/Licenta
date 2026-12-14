@@ -191,6 +191,10 @@ creșterea tabelului rămâne limitată de aceeași regulă de păstrare.
   este luat doar cel mai nou (`ICameraSession.GetLatestFrame`, cu același tampon refolosit).
   Cadrul devine copie de lucru direct în memorie (`ImageProcessor.TryPrepareFrame`), fără
   codare și decodare PNG a cadrului întreg.
+- **Ce cameră:** una locală (USB, după număr) sau camera de rețea a stației (RTSP, setată de
+  un Admin în Settings), la alegerea utilizatorului; o cameră care se oprește singură încheie
+  rularea cu un mesaj, iar cât fluxul de rețea este redeschis pagina spune că imaginea este
+  ultima primită și nu calculează nimic pe ea. Contractul este în `docs/camera-retea.md`.
 - **Masca primită** este decodată o singură dată, într-un tampon împrumutat de 262 144 de
   octeți (`MaskCodec.TryDecodeInto`), fără alocări pe cadru.
 - **Fereastra nu se blochează cât rulează o inspecție** (`IUserActivity.HoldActive()`,

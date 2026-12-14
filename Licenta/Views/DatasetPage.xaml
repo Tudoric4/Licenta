@@ -71,7 +71,19 @@
             <ui:Button x:Name="ImportFolderButton" Content="{loc:Loc Dataset_ImportFolder}"
                        Icon="{ui:SymbolIcon FolderAdd24}" Margin="0,0,8,4" VerticalAlignment="Bottom"
                        Command="{Binding ImportFolderCommand}" />
-            <StackPanel Margin="4,0,8,4">
+            <StackPanel Margin="4,0,12,4" IsEnabled="{Binding IsCameraOpen, Converter={StaticResource InverseBoolean}}">
+                <TextBlock Text="{loc:Loc Camera_Kind}" Margin="0,0,0,4" />
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="CameraLocalOption" GroupName="DatasetCameraKind" Content="{loc:Loc Camera_Kind_Local}"
+                                 Margin="0,0,12,0" IsChecked="{Binding Camera.IsLocal, Mode=TwoWay}" />
+                    <!-- Offered only when an administrator set one; the tooltip says so, or shows its address. -->
+                    <RadioButton x:Name="CameraNetworkOption" GroupName="DatasetCameraKind" Content="{loc:Loc Camera_Kind_Network}"
+                                 IsChecked="{Binding Camera.IsNetwork, Mode=TwoWay}"
+                                 IsEnabled="{Binding Camera.HasNetworkCamera, Mode=OneWay}"
+                                 ToolTip="{Binding Camera.NetworkText, Mode=OneWay}" ToolTipService.ShowOnDisabled="True" />
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Margin="0,0,8,4" Visibility="{Binding Camera.IsLocal, Converter={StaticResource BooleanToVisibility}}">
                 <TextBlock Text="{loc:Loc Dataset_Camera_Index}" Margin="0,0,0,4" />
                 <ui:TextBox x:Name="CameraIndexInput" MaxLength="1" Width="64" HorizontalAlignment="Left"
                             IsEnabled="{Binding IsCameraOpen, Converter={StaticResource InverseBoolean}}"
@@ -381,7 +393,16 @@
             <StackPanel>
                 <TextBlock Text="{loc:Loc Dataset_Camera_Title}" Style="{StaticResource SectionTitleStyle}" />
                 <Border Background="Black" CornerRadius="4" Height="188">
-                    <Image x:Name="CameraPreview" Stretch="Uniform" />
+                    <Grid>
+                        <Image x:Name="CameraPreview" Stretch="Uniform" />
+                        <!-- Over the picture, so the page does not move each time the stream breaks. -->
+                        <Border x:Name="CameraReconnectingNotice" VerticalAlignment="Bottom" Background="#D9000000" Padding="8,6"
+                                Visibility="{Binding Camera.IsReconnecting, Converter={StaticResource BooleanToVisibility}}">
+                            <TextBlock x:Name="CameraReconnectingText" Text="{Binding Camera.ReconnectingMessage, Mode=OneWay}"
+                                       TextWrapping="Wrap" FontSize="12" Foreground="White"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </Border>
+                    </Grid>
                 </Border>
                 <TextBlock Text="{loc:Loc Dataset_Camera_Explanation}" TextWrapping="Wrap" Margin="0,8,0,0"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

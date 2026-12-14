@@ -1,5 +1,6 @@
 using Licenta.Core.App;
 using Licenta.Core.Auth;
+using Licenta.Core.Camera;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
@@ -93,6 +94,20 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IFeedbackService, FeedbackService>();
         services.TryAddSingleton<IRetrainingService, RetrainingService>();
 
+        return services;
+    }
+
+    /// <summary>
+    /// Registers what the application keeps for this computer alone, as singletons: the network
+    /// camera of the station (<see cref="INetworkCameraStore"/>), stored encrypted below the data
+    /// root. The caller must call <see cref="AddLicentaCore"/> and <see cref="AddLicentaDataset"/>
+    /// and register an <see cref="ISecretProtector"/> (the Windows application does, over DPAPI).
+    /// </summary>
+    public static IServiceCollection AddLicentaStation(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.TryAddSingleton<INetworkCameraStore, NetworkCameraStore>();
         return services;
     }
 
