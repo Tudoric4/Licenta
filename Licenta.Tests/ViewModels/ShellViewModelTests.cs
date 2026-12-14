@@ -10,7 +10,6 @@ namespace Licenta.Tests.ViewModels;
 public sealed class ShellViewModelTests : IDisposable
 {
     private const string Password = "correct horse battery";
-    private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(5);
     private static readonly AuthenticatedUser Admin = new(1, "Admin.User", Role.Admin);
     private static readonly AuthenticatedUser Operator = new(2, "Op.User", Role.Operator);
 
@@ -20,7 +19,6 @@ public sealed class ShellViewModelTests : IDisposable
     private readonly FakeLocalizer _localizer = new();
     private readonly FakeAppearanceService _appearance;
     private readonly ManualTimeProvider _time = new();
-    private readonly InactivityMonitor _monitor;
     private readonly ViewScope _scope = new();
     private readonly ListLoggerProvider _logs = new();
     private readonly List<ShellViewModel> _created = [];
@@ -29,7 +27,6 @@ public sealed class ShellViewModelTests : IDisposable
     {
         _navigator = new FakeNavigator(_journal);
         _appearance = new FakeAppearanceService(journal: _journal);
-        _monitor = new InactivityMonitor(_time, Timeout);
     }
 
     public void Dispose()
@@ -51,7 +48,6 @@ public sealed class ShellViewModelTests : IDisposable
             _navigator,
             _appearance,
             _localizer,
-            _monitor,
             _time,
             _scope,
             _logs.CreateLogger<ShellViewModel>());
@@ -67,7 +63,6 @@ public sealed class ShellViewModelTests : IDisposable
             _navigator,
             _appearance,
             _localizer,
-            _monitor,
             _time,
             _scope,
             _logs.CreateLogger<ShellViewModel>(),
@@ -225,7 +220,6 @@ public sealed class ShellViewModelTests : IDisposable
             _navigator,
             _appearance,
             _localizer,
-            _monitor,
             _time,
             _scope,
             _logs.CreateLogger<ShellViewModel>()));
@@ -319,132 +313,14 @@ public sealed class ShellViewModelTests : IDisposable
     // ----- Locking -----
 
     [Fact]
-    public void Lock_sets_the_locked_flag_and_disables_the_lock_command()
+    public void Lock_sets_the_locked_flag()
     {
         var vm = Create();
-        Assert.True(vm.LockCommand.CanExecute(null));
 
         vm.Lock();
 
         Assert.True(vm.IsLocked);
-        Assert.False(vm.LockCommand.CanExecute(null));
         Assert.Null(vm.LockMessage);
-    }
-
-    [Fact]
-    public void LockIfIdle_does_not_lock_before_the_timeout()
-    {
-        var vm = Create();
-        _time.Advance(Timeout - TimeSpan.FromSeconds(1));
-
-        Assert.False(vm.LockIfIdle());
-        Assert.False(vm.IsLocked);
-    }
-
-    [Fact]
-    public void LockIfIdle_locks_after_the_timeout()
-    {
-        var vm = Create();
-        _time.Advance(Timeout);
-
-        Assert.True(vm.LockIfIdle());
-        Assert.True(vm.IsLocked);
-    }
-
-    [Fact]
-    public void RecordActivity_postpones_the_lock()
-    {
-        var vm = Create();
-        _time.Advance(Timeout - TimeSpan.FromSeconds(1));
-
-        vm.RecordActivity();
-        _time.Advance(Timeout - TimeSpan.FromSeconds(1));
-
-        Assert.False(vm.LockIfIdle());
-        _time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(vm.LockIfIdle());
-    }
-
-    [Fact]
-    public void RecordActivity_while_locked_is_ignored()
-    {
-        var vm = Create();
-        _time.Advance(Timeout);
-        vm.LockIfIdle();
-        Assert.True(_monitor.IsIdle);
-
-        vm.RecordActivity();
-
-        Assert.True(_monitor.IsIdle);
-        Assert.True(vm.IsLocked);
-    }
-
-    [Fact]
-    public void LockIfIdle_when_already_locked_returns_false()
-    {
-        var vm = Create();
-        vm.Lock();
-        _time.Advance(Timeout);
-
-        Assert.False(vm.LockIfIdle());
-    }
-
-    // ----- Work that counts as activity (an inspection) -----
-
-    [Fact]
-    public void HoldActive_keeps_the_window_from_locking_however_long_nobody_touches_it()
-    {
-        var vm = Create();
-        using var hold = ((IUserActivity)vm).HoldActive();
-
-        _time.Advance(Timeout * 3);
-
-        Assert.False(vm.LockIfIdle());
-        Assert.False(vm.IsLocked);
-    }
-
-    [Fact]
-    public void Releasing_the_hold_starts_the_idle_time_from_that_moment()
-    {
-        var vm = Create();
-        var hold = vm.HoldActive();
-        _time.Advance(Timeout * 3);
-
-        hold.Dispose();
-
-        Assert.False(vm.LockIfIdle());
-        _time.Advance(Timeout - TimeSpan.FromSeconds(1));
-        Assert.False(vm.LockIfIdle());
-        _time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(vm.LockIfIdle());
-    }
-
-    [Fact]
-    public void Every_hold_has_to_be_released_and_releasing_one_twice_counts_once()
-    {
-        var vm = Create();
-        var first = vm.HoldActive();
-        var second = vm.HoldActive();
-        _time.Advance(Timeout * 2);
-
-        first.Dispose();
-        first.Dispose();
-        Assert.False(vm.LockIfIdle());
-
-        second.Dispose();
-        _time.Advance(Timeout);
-        Assert.True(vm.LockIfIdle());
-    }
-
-    [Fact]
-    public void A_hold_does_not_unlock_a_window_that_was_locked_by_hand()
-    {
-        var vm = Create();
-        using var hold = vm.HoldActive();
-
-        vm.Lock();
-
-        Assert.True(vm.IsLocked);
     }
 
     // ----- Unlock -----
@@ -478,7 +354,6 @@ public sealed class ShellViewModelTests : IDisposable
         var vm = Create(Admin);
         vm.Lock();
         _auth.LoginResult = new LoginResult(LoginStatus.Success, Admin, null);
-        _time.Advance(Timeout * 2);
 
         var result = await vm.UnlockAsync(Password);
 
@@ -486,7 +361,6 @@ public sealed class ShellViewModelTests : IDisposable
         Assert.False(vm.IsLocked);
         Assert.Null(vm.LockMessage);
         Assert.Equal((Admin.Username, Password), Assert.Single(_auth.LoginCalls));
-        Assert.False(_monitor.IsIdle);
         Assert.Equal(0, _navigator.ShowShellCount);
         Assert.False(vm.IsBusy);
     }
@@ -671,12 +545,9 @@ public sealed class ShellViewModelTests : IDisposable
 
         await vm.VerifySessionAsync();
         var navigated = vm.NavigateTo(AppPage.History);
-        _time.Advance(Timeout);
-        var locked = vm.LockIfIdle();
 
         Assert.Equal(0, _auth.CheckSessionCount);
         Assert.False(navigated);
-        Assert.False(locked);
         Assert.Single(_navigator.LoginCalls);
     }
 
@@ -773,25 +644,18 @@ public sealed class ShellViewModelTests : IDisposable
     // ----- Watch loop -----
 
     [Fact]
-    public async Task RunWatchAsync_locks_the_window_once_the_user_has_been_idle_for_the_timeout()
+    public async Task RunWatchAsync_never_locks_the_window_however_long_nobody_touches_it()
     {
         var vm = Create();
-        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(ShellViewModel.IsLocked) && vm.IsLocked)
-            {
-                locked.TrySetResult();
-            }
-        };
         using var cts = new CancellationTokenSource();
-
         var run = vm.RunWatchAsync(cts.Token);
-        _time.Advance(Timeout + ShellViewModel.WatchInterval);
-        await locked.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.True(vm.IsLocked);
-        Assert.Equal(0, _auth.CheckSessionCount);
+        // Minutes of the fake clock without any input (the old lock came after 15 by default):
+        // the session is still checked, nothing locks. A timer tick may merge with the next one.
+        await WatchMinutesAsync(vm, 20);
+
+        Assert.False(vm.IsLocked);
+        Assert.InRange(_auth.CheckSessionCount, 19, 20);
 
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
@@ -808,7 +672,6 @@ public sealed class ShellViewModelTests : IDisposable
         var ticks = 0;
         while (_auth.CheckSessionCount == 0 && ticks < 400)
         {
-            vm.RecordActivity();
             _time.Advance(ShellViewModel.WatchInterval);
             ticks++;
             await Task.Delay(15);
@@ -1008,7 +871,6 @@ public sealed class ShellViewModelTests : IDisposable
         var ticks = 0;
         while (_auth.CheckSessionCount == 1 && ticks < 400)
         {
-            vm.RecordActivity();
             _time.Advance(ShellViewModel.WatchInterval);
             ticks++;
             await Task.Delay(15);
@@ -1666,16 +1528,11 @@ public sealed class ShellViewModelTests : IDisposable
 
     // ----- The automatic re-training -----
 
-    /// <summary>Lets the watch loop run for the given number of minutes of the fake clock, the user active.</summary>
-    private async Task WatchMinutesAsync(ShellViewModel vm, int minutes, bool active = true)
+    /// <summary>Lets the watch loop run for the given number of minutes of the fake clock.</summary>
+    private async Task WatchMinutesAsync(ShellViewModel vm, int minutes)
     {
         for (var i = 0; i < minutes * ShellViewModel.SessionCheckEveryTicks; i++)
         {
-            if (active)
-            {
-                vm.RecordActivity();
-            }
-
             _time.Advance(ShellViewModel.WatchInterval);
             await Task.Delay(15);
         }
@@ -1728,7 +1585,7 @@ public sealed class ShellViewModelTests : IDisposable
         vm.Lock();
         using var handle = vm.KeepSessionAlive();
 
-        await WatchMinutesAsync(vm, 2, active: false);
+        await WatchMinutesAsync(vm, 2);
 
         Assert.True(_auth.CheckSessionCount >= 1);
         Assert.Equal(0, trigger.Calls);

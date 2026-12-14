@@ -246,15 +246,18 @@ Partea C#: `IUserAdminService` (`Licenta.Core/Users`) și `IUserPreferencesServi
 aplicația nu este blocată, și scoate utilizatorul la ecranul de login când sesiunea a fost
 revocată (cont dezactivat, parolă resetată) sau a expirat.
 
-Cât timp aplicația este blocată, serverul nu este întrebat, ca o sesiune părăsită să poată
-expira după `SessionIdleMinutes`. Singura excepție este o lucrare care a cerut-o prin
-`ISessionGuard.KeepSessionAlive` (acum doar o antrenare în curs): rezultatul ei poate fi
-înregistrat doar cu o sesiune validă, iar ea poate dura mai mult decât `SessionIdleMinutes`.
-Atunci întrebarea periodică rămâne și sub blocare, deci sesiunea nu expiră ca inactivă până
-la sfârșitul lucrării. Ecranul rămâne blocat, iar durata totală a sesiunii
-(`SessionAbsoluteHours`) nu se prelungește. Un răspuns „sesiune încheiată” sosit în timp ce o
-deblocare înlocuiește sesiunea este ignorat (poate fi despre sesiunea veche); următoarea
-întrebare îl confirmă sau nu.
+**Nu există blocare la inactivitate** (scoasă pe 2026-12-14, la cererea utilizatorului: cu
+login-ul păstrat pe calculator, o repornire a aplicației o ocolea oricum). Cât fereastra este
+deschisă, serverul este întrebat o dată pe minut, deci sesiunea nu expiră ca inactivă; se
+încheie doar la durata totală (`SessionAbsoluteHours`), când login-ul păstrat deschide alta
+pentru același cont, sau revocată (cont dezactivat, parolă resetată), când login-ul păstrat a
+fost și el șters și utilizatorul ajunge la ecranul de login. Fereastra se blochează doar în
+cazul de mai jos (sesiunea încheiată sub o lucrare care o ține în viață), iar atunci serverul
+nu mai este întrebat nimic până la deblocare. `ISessionGuard.KeepSessionAlive` (acum doar o antrenare în curs) contează doar pentru ce se
+întâmplă când sesiunea se încheie: rezultatul lucrării poate fi înregistrat doar cu o sesiune
+validă, deci fereastra nu este părăsită (vezi mai jos). Un răspuns „sesiune încheiată” sosit în
+timp ce o deblocare înlocuiește sesiunea este ignorat (poate fi despre sesiunea veche);
+următoarea întrebare îl confirmă sau nu.
 
 **Sesiunea se poate încheia și sub o astfel de lucrare** (a atins durata totală sau a fost
 revocată). Regulile din bază nu se schimbă: sesiunea este încheiată și nimic nu mai trece cu
@@ -271,9 +274,8 @@ Singurul apel către bază care nu cere sesiune, în afara celor de autentificar
 `usp_TrainingRuns_Heartbeat`: reînnoiește lease-ul unei antrenări în curs și se autentifică
 prin token-ul de lease al rulării (`docs/antrenare.md`).
 
-Blocarea la inactivitate din interfață nu închide sesiunea de pe server. Deblocarea este un
-login nou cu parola utilizatorului curent (aceleași limite de încercări), care înlocuiește
-sesiunea veche.
+Blocarea din interfață nu închide sesiunea de pe server. Deblocarea este un login nou cu
+parola utilizatorului curent (aceleași limite de încercări), care înlocuiește sesiunea veche.
 
 ## Login păstrat pe calculator (migrarea 012)
 
@@ -325,9 +327,9 @@ schimbarea din `dbo.Users` (al cărei trigger șterge rânduri `RememberedLogins
 
 **Ce se pierde.** Cine poate citi token-ul (adică poate rula cod sub contul Windows care s-a
 autentificat, pe acel calculator) poate deschide contul de pe orice calculator care ajunge la
-bază, până la Sign out, schimbarea parolei, dezactivare sau 90 de zile fără folosire. Blocarea
-la inactivitate rămâne, dar o repornire a aplicației o ocolește: pe un calculator folosit de mai
-mulți oameni, fiecare trebuie să dea Sign out.
+bază, până la Sign out, schimbarea parolei, dezactivare sau 90 de zile fără folosire. Nu există
+blocare la inactivitate: pe un calculator folosit de mai mulți oameni, fiecare trebuie să dea
+Sign out.
 
 ## Partea C#
 
@@ -384,6 +386,6 @@ implementarea se face fără a le schimba semnătura.
 - **Parola pusă de un Admin îi este cunoscută acelui Admin** (la crearea contului și la
   resetare). Nu există încă obligația de a o schimba la primul login; utilizatorul o poate
   schimba din Settings.
-- Blocarea la inactivitate este făcută de interfață (implicit după 15 minute). Un client
-  modificat o poate ocoli; limita reală rămâne expirarea sesiunii pe server, după
-  `SessionIdleMinutes`.
+- Nu există blocare la inactivitate (scoasă pe 2026-12-14): o fereastră deschisă și
+  nesupravegheată rămâne autentificată. Limitele reale sunt pe server: `SessionIdleMinutes`
+  pentru o aplicație închisă sau blocată și `SessionAbsoluteHours`.

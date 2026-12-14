@@ -408,9 +408,6 @@
   <data name="Settings_Theme" xml:space="preserve">
     <value>Theme</value>
   </data>
-  <data name="Settings_AutoLockInfo" xml:space="preserve">
-    <value>The application locks after {0} minute(s) without activity.</value>
-  </data>
   <data name="Settings_PreferencesNotSaved" xml:space="preserve">
     <value>The choice was applied but could not be saved to your account.</value>
   </data>

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Threading;
 using Licenta.Core.Retraining;
 using Licenta.Core.Ui;
@@ -43,8 +42,6 @@ public partial class ShellWindow : FluentWindow
     private readonly ILogger<ShellWindow> _logger;
     private readonly CancellationTokenSource _closing = new();
     private readonly IServiceProvider _services;
-    private Point _lastMousePosition;
-    private bool _inputHooked;
     private bool _closeAllowed;
     private bool _closeRequested;
 
@@ -98,12 +95,6 @@ public partial class ShellWindow : FluentWindow
         _closing.Cancel();
         _closing.Dispose();
 
-        if (_inputHooked)
-        {
-            InputManager.Current.PreProcessInput -= OnPreProcessInput;
-            _inputHooked = false;
-        }
-
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.PageRequested -= OnPageRequested;
         Navigation.Navigating -= OnNavigating;
@@ -152,9 +143,6 @@ public partial class ShellWindow : FluentWindow
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
-
-        InputManager.Current.PreProcessInput += OnPreProcessInput;
-        _inputHooked = true;
 
         Navigation.Navigate(PageMap[_viewModel.CurrentPage].PageType);
 
@@ -235,30 +223,6 @@ public partial class ShellWindow : FluentWindow
         if (!unlocked && IsLoaded && _viewModel.IsLocked)
         {
             UnlockPasswordInput.Focus();
-        }
-    }
-
-    /// <summary>
-    /// Reports real keyboard and mouse input to the view-model. WPF also raises mouse-move events
-    /// by itself after layout changes, so a move counts only when the pointer changed position.
-    /// </summary>
-    private void OnPreProcessInput(object sender, PreProcessInputEventArgs e)
-    {
-        switch (e.StagingItem.Input)
-        {
-            case KeyEventArgs or TextCompositionEventArgs or MouseButtonEventArgs or MouseWheelEventArgs or TouchEventArgs or StylusDownEventArgs:
-                _viewModel.RecordActivity();
-                break;
-
-            case MouseEventArgs mouse when mouse.RoutedEvent == Mouse.PreviewMouseMoveEvent:
-                Point position = mouse.GetPosition(this);
-                if (position != _lastMousePosition)
-                {
-                    _lastMousePosition = position;
-                    _viewModel.RecordActivity();
-                }
-
-                break;
         }
     }
 

@@ -7,23 +7,11 @@ public sealed class UiOptions
 {
     public const string SectionName = "Ui";
 
-    public const int MinAutoLockMinutes = 1;
-
-    /// <summary>
-    /// Not above the server-side idle limit of a session (<c>SessionIdleMinutes</c>, 60 by
-    /// default): the application keeps the session alive while it is unlocked, so a longer
-    /// value would only postpone the lock, never the need to sign in again.
-    /// </summary>
-    public const int MaxAutoLockMinutes = 60;
-
     /// <summary>Language of the login screen and of users who have not chosen one: "en" or "ro".</summary>
     public string Language { get; set; } = PreferenceNames.English;
 
     /// <summary>Theme of the login screen and of users who have not chosen one: "Light" or "Dark".</summary>
     public string Theme { get; set; } = PreferenceNames.Light;
-
-    /// <summary>Minutes without keyboard or mouse input after which the application locks.</summary>
-    public int AutoLockMinutes { get; set; } = 15;
 
     /// <summary>
     /// False (the default): a second copy of the application on this computer refuses to start,
@@ -46,7 +34,7 @@ public sealed class UiOptionsValidator : IValidateOptions<UiOptions>
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var failures = new List<string>(3);
+        var failures = new List<string>(2);
         if (!PreferenceNames.TryParseLanguage(options.Language, out _))
         {
             failures.Add($"Ui:Language must be \"{PreferenceNames.English}\" or \"{PreferenceNames.Romanian}\".");
@@ -55,11 +43,6 @@ public sealed class UiOptionsValidator : IValidateOptions<UiOptions>
         if (!PreferenceNames.TryParseTheme(options.Theme, out _))
         {
             failures.Add($"Ui:Theme must be \"{PreferenceNames.Light}\" or \"{PreferenceNames.Dark}\".");
-        }
-
-        if (options.AutoLockMinutes is < UiOptions.MinAutoLockMinutes or > UiOptions.MaxAutoLockMinutes)
-        {
-            failures.Add($"Ui:AutoLockMinutes must be between {UiOptions.MinAutoLockMinutes} and {UiOptions.MaxAutoLockMinutes}.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

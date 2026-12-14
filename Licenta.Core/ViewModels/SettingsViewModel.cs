@@ -22,7 +22,6 @@ public sealed partial class SettingsViewModel : PageViewModel
     private readonly ISessionGuard _guard;
     private readonly ViewScope _scope;
     private readonly ILogger<SettingsViewModel> _logger;
-    private readonly int _autoLockMinutes;
     private readonly IRememberedLoginService? _remembered;
     private readonly IShellCommands? _shell;
 
@@ -34,7 +33,6 @@ public sealed partial class SettingsViewModel : PageViewModel
         IUserPreferencesService preferences,
         IAppearanceService appearance,
         ISessionGuard guard,
-        InactivityMonitor inactivity,
         ILocalizer localizer,
         ViewScope scope,
         ILogger<SettingsViewModel> logger,
@@ -49,14 +47,12 @@ public sealed partial class SettingsViewModel : PageViewModel
 
         // The ML environment is a concern of administrators only.
         MlEnvironment = session?.IsInRole(Role.Admin) == true ? mlEnvironment : null;
-        ArgumentNullException.ThrowIfNull(inactivity);
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
         _appearance = appearance ?? throw new ArgumentNullException(nameof(appearance));
         _guard = guard ?? throw new ArgumentNullException(nameof(guard));
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _autoLockMinutes = (int)Math.Round(inactivity.Timeout.TotalMinutes);
 
         Languages =
         [
@@ -98,8 +94,6 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     [ObservableProperty]
     public partial string? PasswordInfo { get; private set; }
-
-    public string AutoLockText => Localizer.Format(TextKeys.SettingsAutoLockInfo, _autoLockMinutes);
 
     /// <summary>The ML environment card; null for a user who is not an administrator.</summary>
     public MlEnvironmentViewModel? MlEnvironment { get; }
@@ -214,7 +208,6 @@ public sealed partial class SettingsViewModel : PageViewModel
             theme.Name = Localizer[TextKeys.ForTheme(theme.Value)];
         }
 
-        OnPropertyChanged(nameof(AutoLockText));
         PasswordError = null;
         PasswordInfo = null;
     }

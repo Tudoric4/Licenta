@@ -160,15 +160,11 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
 
         services.TryAddScoped<ViewScope>();
-        services.TryAddScoped(static sp => new InactivityMonitor(
-            sp.GetRequiredService<TimeProvider>(),
-            TimeSpan.FromMinutes(sp.GetRequiredService<IOptions<UiOptions>>().Value.AutoLockMinutes)));
 
         services.TryAddScoped<LoginViewModel>();
         services.TryAddScoped<FirstAdminViewModel>();
         services.TryAddScoped<ShellViewModel>();
         services.TryAddScoped<ISessionGuard>(static sp => sp.GetRequiredService<ShellViewModel>());
-        services.TryAddScoped<IUserActivity>(static sp => sp.GetRequiredService<ShellViewModel>());
         services.TryAddSingleton<StartupSignIn>();
         services.TryAddScoped<IShellCommands>(static sp => sp.GetRequiredService<ShellViewModel>());
         services.TryAddScoped<DashboardViewModel>();

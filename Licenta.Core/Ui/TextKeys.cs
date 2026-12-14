@@ -254,7 +254,6 @@ public static class TextKeys
     public const string ThemeLight = "Theme_Light";
     public const string ThemeDark = "Theme_Dark";
 
-    public const string SettingsAutoLockInfo = "Settings_AutoLockInfo";
     public const string SettingsPreferencesNotSaved = "Settings_PreferencesNotSaved";
     public const string SettingsPasswordChanged = "Settings_Password_Changed";
     public const string SettingsPasswordWrongCurrent = "Settings_Password_WrongCurrent";

@@ -379,34 +379,3 @@ internal sealed class FakeSaveFilePicker : ISaveFilePicker
         return Task.FromResult(Path);
     }
 }
-
-/// <summary>Counts the handles of <see cref="IUserActivity"/> that are held, and how many were ever taken.</summary>
-internal sealed class FakeUserActivity : IUserActivity
-{
-    private int _held;
-    private int _requests;
-
-    public int Held => Volatile.Read(ref _held);
-
-    public int Requests => Volatile.Read(ref _requests);
-
-    public IDisposable HoldActive()
-    {
-        Interlocked.Increment(ref _requests);
-        Interlocked.Increment(ref _held);
-        return new Handle(this);
-    }
-
-    private sealed class Handle(FakeUserActivity owner) : IDisposable
-    {
-        private int _disposed;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            {
-                Interlocked.Decrement(ref owner._held);
-            }
-        }
-    }
-}

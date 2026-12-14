@@ -198,7 +198,9 @@ două limbi.
 - Limba și tema alese se păstrează în baza de date (`dbo.UserPreferences`), deci urmează
   utilizatorul pe orice calculator. Ecranul de login folosește valorile din `appsettings.json`.
 - Blocarea ascunde conținutul și cere din nou parola; deblocarea este un login nou pentru
-  același cont. Durata se configurează între 1 și 60 de minute (`Ui:AutoLockMinutes`). Cât
+  același cont. Durata se configura între 1 și 60 de minute (`Ui:AutoLockMinutes`); pe
+  2026-12-14, la cererea utilizatorului, blocarea la inactivitate a fost scoasă (cu login-ul
+  păstrat pe calculator o repornire o ocolea), împreună cu setarea. Cât
   timp nu este blocată, aplicația întreabă serverul o dată pe minut dacă sesiunea mai este
   validă; dacă nu mai este (cont dezactivat, parolă resetată, expirare), revine la login.
 - Formularele cu parole (cont nou, resetare) sunt panouri în pagină, nu ferestre separate.

@@ -22,7 +22,6 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     private readonly FakeMlServerHost _server = new();
     private readonly FakeSessionGuard _guard = new();
     private readonly FakeSystemAwake _awake = new();
-    private readonly FakeUserActivity _activity = new();
     private readonly InspectionActivity _inspecting = new();
     private readonly ManualTimeProvider _time = new();
     private readonly FakeLocalizer _localizer = new();
@@ -33,7 +32,7 @@ public sealed class InspectionViewModelFeedbackTests : IDisposable
     public InspectionViewModelFeedbackTests()
     {
         _service.Projects.Add(new InspectionProject(1, Guid.NewGuid(), "Line A", null, 3, DateTime.UtcNow));
-        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, _activity, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        _vm = new InspectionViewModel(_service, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
     }
 
     public void Dispose()

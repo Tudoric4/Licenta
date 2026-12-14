@@ -408,9 +408,6 @@
   <data name="Settings_Theme" xml:space="preserve">
     <value>Temă</value>
   </data>
-  <data name="Settings_AutoLockInfo" xml:space="preserve">
-    <value>Aplicația se blochează după {0} minut(e) fără activitate.</value>
-  </data>
   <data name="Settings_PreferencesNotSaved" xml:space="preserve">
     <value>Alegerea a fost aplicată, dar nu a putut fi salvată în contul tău.</value>
   </data>

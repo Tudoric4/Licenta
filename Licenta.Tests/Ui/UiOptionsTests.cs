@@ -15,13 +15,12 @@ public sealed class UiOptionsTests
     }
 
     [Fact]
-    public void Defaults_are_english_light_and_fifteen_minutes()
+    public void Defaults_are_english_and_light()
     {
         var options = new UiOptions();
 
         Assert.Equal("en", options.Language);
         Assert.Equal("Light", options.Theme);
-        Assert.Equal(15, options.AutoLockMinutes);
     }
 
     [Theory]
@@ -71,30 +70,13 @@ public sealed class UiOptionsTests
         Assert.Contains(result.Failures!, f => f.Contains("Ui:Theme", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(0, false)]
-    [InlineData(1, true)]
-    [InlineData(60, true)]
-    [InlineData(61, false)]
-    [InlineData(-5, false)]
-    public void AutoLockMinutes_is_valid_between_one_and_sixty(int minutes, bool valid)
-    {
-        var result = _validator.Validate(null, new UiOptions { AutoLockMinutes = minutes });
-
-        Assert.Equal(valid, result.Succeeded);
-        if (!valid)
-        {
-            Assert.Contains(result.Failures!, f => f.Contains("Ui:AutoLockMinutes", StringComparison.Ordinal));
-        }
-    }
-
     [Fact]
     public void Validate_reports_every_failure_at_once()
     {
-        var result = _validator.Validate(null, new UiOptions { Language = "xx", Theme = "yy", AutoLockMinutes = 0 });
+        var result = _validator.Validate(null, new UiOptions { Language = "xx", Theme = "yy" });
 
         Assert.True(result.Failed);
-        Assert.Equal(3, result.Failures!.Count());
+        Assert.Equal(2, result.Failures!.Count());
     }
 
     [Fact]

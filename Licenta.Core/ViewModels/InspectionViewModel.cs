@@ -200,7 +200,6 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private readonly ICameraService _camera;
     private readonly IMlServerHost _server;
     private readonly ISystemAwake _awake;
-    private readonly IUserActivity _activity;
     private readonly InspectionActivity _inspecting;
     private readonly TimeProvider _time;
     private readonly ProjectSelection _selection;
@@ -232,7 +231,6 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         IMlServerHost server,
         ISessionGuard guard,
         ISystemAwake awake,
-        IUserActivity activity,
         InspectionActivity inspecting,
         TimeProvider time,
         ILocalizer localizer,
@@ -253,7 +251,6 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         Camera.PropertyChanged += OnCameraChoiceChanged;
         _server = server ?? throw new ArgumentNullException(nameof(server));
         _awake = awake ?? throw new ArgumentNullException(nameof(awake));
-        _activity = activity ?? throw new ArgumentNullException(nameof(activity));
         _inspecting = inspecting ?? throw new ArgumentNullException(nameof(inspecting));
     }
 
@@ -521,9 +518,6 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         var ended = new TaskCompletionSource();
         _runEnded = ended.Task;
         var folder = FolderPath;
-
-        // An inspection nobody touches for a while is still being watched: no locking, no sleep.
-        using var active = _activity.HoldActive();
 
         // Marked from the first step, not only once the session opens: an automatic re-training
         // asked for while the run is still starting must find the graphics card taken.
@@ -829,8 +823,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         var ended = new TaskCompletionSource();
         _runEnded = ended.Task;
 
-        // Somebody watching the camera is using the window: no locking, no sleep.
-        using var active = _activity.HoldActive();
+        // Somebody watching the camera is using the computer: no sleep.
         using var awake = _awake.KeepAwake();
         ICameraSession? camera = null;
         try

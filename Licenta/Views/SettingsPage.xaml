@@ -154,8 +154,5 @@
                                Margin="0,16,0,0" Command="{Binding SignOutCommand}" />
                 </StackPanel>
             </ui:Card>
-
-            <views:MessageBar Severity="Informational"
-                        Message="{Binding AutoLockText, Mode=OneWay}" />
     </StackPanel>
 </Page>

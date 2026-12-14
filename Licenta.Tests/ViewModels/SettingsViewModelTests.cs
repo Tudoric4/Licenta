@@ -37,14 +37,13 @@ public sealed class SettingsViewModelTests : IDisposable
         _logs.Dispose();
     }
 
-    private SettingsViewModel Create(int autoLockMinutes = 15)
+    private SettingsViewModel Create()
     {
         var vm = new SettingsViewModel(
             _auth,
             _preferences,
             _appearance,
             _guard,
-            new InactivityMonitor(_time, TimeSpan.FromMinutes(autoLockMinutes)),
             _localizer,
             _scope,
             _logs.CreateLogger<SettingsViewModel>());
@@ -59,7 +58,6 @@ public sealed class SettingsViewModelTests : IDisposable
             _preferences,
             _appearance,
             _guard,
-            new InactivityMonitor(_time, TimeSpan.FromMinutes(15)),
             _localizer,
             _scope,
             _logs.CreateLogger<SettingsViewModel>(),
@@ -159,17 +157,6 @@ public sealed class SettingsViewModelTests : IDisposable
         Assert.Equal([TextKeys.LanguageEnglish, TextKeys.LanguageRomanian], vm.Languages.Select(l => l.Name));
         Assert.Equal([AppTheme.Light, AppTheme.Dark], vm.Themes.Select(t => t.Value));
         Assert.Equal([TextKeys.ThemeLight, TextKeys.ThemeDark], vm.Themes.Select(t => t.Name));
-    }
-
-    [Theory]
-    [InlineData(5)]
-    [InlineData(15)]
-    [InlineData(60)]
-    public void AutoLockText_uses_the_monitor_timeout_in_minutes(int minutes)
-    {
-        var vm = Create(minutes);
-
-        Assert.Equal($"Settings_AutoLockInfo|{minutes}", vm.AutoLockText);
     }
 
     // ----- Choosing language and theme -----
@@ -364,19 +351,16 @@ public sealed class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Language_change_clears_the_password_messages_and_refreshes_the_auto_lock_text()
+    public async Task Language_change_clears_the_password_messages()
     {
         var vm = Create();
         await vm.ChangePasswordAsync(Current, New, New);
         Assert.NotNull(vm.PasswordInfo);
-        var changed = new List<string?>();
-        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
         _localizer.RaiseLanguageChanged();
 
         Assert.Null(vm.PasswordInfo);
         Assert.Null(vm.PasswordError);
-        Assert.Contains(nameof(SettingsViewModel.AutoLockText), changed);
     }
 
     // ----- Changing the password -----

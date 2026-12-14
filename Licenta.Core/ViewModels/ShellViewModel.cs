@@ -10,13 +10,11 @@ using Microsoft.Extensions.Logging;
 namespace Licenta.Core.ViewModels;
 
 /// <summary>
-/// The main window: which pages the signed-in user may open, the lock after inactivity, the
-/// periodic check that the session is still valid on the server, and sign-out.
+/// The main window: which pages the signed-in user may open, the periodic check that the
+/// session is still valid on the server, and sign-out. There is no lock after inactivity: the
+/// login is kept on the computer, so a restart would get past it anyway (docs/auth.md).
 /// </summary>
 /// <remarks>
-/// Locking is an interface feature: it hides the content and asks for the password again, but
-/// the session stays open on the server (docs/auth.md). Unlocking is a fresh login with the same
-/// username, subject to the same attempt limits, and it replaces the old session.
 /// <para>
 /// A session that ends (its absolute lifetime, or it was revoked) takes the user back to the
 /// login screen, which cancels everything the window was doing. The exception is work that holds
@@ -29,9 +27,9 @@ namespace Licenta.Core.ViewModels;
 /// disposed from anywhere.
 /// </para>
 /// </remarks>
-public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IUserActivity, IShellCommands, IDisposable
+public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IShellCommands, IDisposable
 {
-    /// <summary>How often the inactivity is evaluated.</summary>
+    /// <summary>How often the session watch wakes up.</summary>
     internal static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(5);
 
     /// <summary>The server is asked about the session every this many watch ticks (once a minute).</summary>
@@ -43,7 +41,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
     private readonly IAppNavigator _navigator;
     private readonly IAppearanceService _appearance;
     private readonly ILocalizer _localizer;
-    private readonly InactivityMonitor _inactivity;
     private readonly TimeProvider _timeProvider;
     private readonly ViewScope _scope;
     private readonly ILogger<ShellViewModel> _logger;
@@ -55,9 +52,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
 
     /// <summary>How many callers of <see cref="KeepSessionAlive"/> have not disposed their handle yet.</summary>
     private int _keepAlive;
-
-    /// <summary>How many callers of <see cref="HoldActive"/> have not disposed their handle yet.</summary>
-    private int _activeHolds;
 
     /// <summary>Counts the unlocks begun; lets a session check know that one overlapped it.</summary>
     private int _unlocks;
@@ -96,7 +90,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         IAppNavigator navigator,
         IAppearanceService appearance,
         ILocalizer localizer,
-        InactivityMonitor inactivity,
         TimeProvider timeProvider,
         ViewScope scope,
         ILogger<ShellViewModel> logger,
@@ -108,7 +101,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         _navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         _appearance = appearance ?? throw new ArgumentNullException(nameof(appearance));
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
-        _inactivity = inactivity ?? throw new ArgumentNullException(nameof(inactivity));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _scope = scope ?? throw new ArgumentNullException(nameof(scope));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -116,7 +108,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         _user = session.CurrentUser ?? throw new InvalidOperationException("The main window needs a signed-in user.");
         Pages = NavigationPolicy.PagesFor(_user.Role);
         CurrentPage = NavigationPolicy.StartPage;
-        _inactivity.RecordActivity();
         _localizer.LanguageChanged += OnLanguageChanged;
     }
 
@@ -134,7 +125,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
     public partial AppPage CurrentPage { get; private set; }
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(LockCommand))]
     public partial bool IsLocked { get; private set; }
 
     /// <summary>True while unlocking or signing out.</summary>
@@ -173,19 +163,14 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         return true;
     }
 
-    /// <summary>Called by the view for every real keyboard or mouse input.</summary>
-    public void RecordActivity()
+    /// <summary>
+    /// Shows the lock screen; unlocking it is a fresh login. The application locks only when the
+    /// session ended during work that keeps it alive (a training); tests use this to reach the
+    /// lock screen directly.
+    /// </summary>
+    internal void Lock()
     {
-        if (!IsLocked)
-        {
-            _inactivity.RecordActivity();
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanLock))]
-    public void Lock()
-    {
-        if (!CanLock())
+        if (IsLocked || _leaving)
         {
             return;
         }
@@ -193,25 +178,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         LockMessage = null;
         IsLocked = true;
         _logger.ShellLocked(_user.UserId);
-    }
-
-    /// <summary>Locks when there was no input for the configured time. Returns true if it locked.</summary>
-    public bool LockIfIdle()
-    {
-        // Work the user is watching (an inspection) counts as activity.
-        if (IsLocked || _leaving || Volatile.Read(ref _activeHolds) > 0 || !_inactivity.IsIdle)
-        {
-            return false;
-        }
-
-        Lock();
-        return IsLocked;
-    }
-
-    public IDisposable HoldActive()
-    {
-        Interlocked.Increment(ref _activeHolds);
-        return new ActiveHold(this);
     }
 
     /// <summary>Returns true when the window was unlocked (or rebuilt for changed account data).</summary>
@@ -250,7 +216,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
             switch (result.Status)
             {
                 case LoginStatus.Success when result.User == _user:
-                    _inactivity.RecordActivity();
                     IsLocked = false;
                     _logger.ShellUnlocked(_user.UserId);
 
@@ -343,8 +308,8 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
     }
 
     /// <summary>
-    /// Runs until cancelled: locks after inactivity and, once a minute while unlocked, asks the
-    /// server whether the session is still valid (which also keeps it alive while the user works).
+    /// Runs until cancelled: once a minute while unlocked, asks the server whether the session is
+    /// still valid (which also keeps it alive while the window is open).
     /// While locked it asks only as long as some work asked for it (<see cref="KeepSessionAlive"/>),
     /// and not at all once the session has ended under such work: there is no session to ask about
     /// until the user unlocks the window.
@@ -367,10 +332,11 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
                 continue;
             }
 
-            // While locked the server is not contacted: an abandoned session must be able to expire.
-            // The exception is work that asked to keep it alive: a training left to run with the
-            // window locked would otherwise find its session expired when it has a model to record.
-            if ((IsLocked || LockIfIdle()) && Volatile.Read(ref _keepAlive) == 0)
+            // Defensive: the application locks only together with _renewal (handled above), since
+            // there is no lock after inactivity. Should the window be locked otherwise, the server
+            // is not contacted, so an abandoned session can expire, except while work asked to keep
+            // it alive (a training that still has a model to record).
+            if (IsLocked && Volatile.Read(ref _keepAlive) == 0)
             {
                 continue;
             }
@@ -490,8 +456,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         EndRenewal(renewed: false);
         _gone.TrySetResult();
     }
-
-    private bool CanLock() => !IsLocked && !_leaving;
 
     private bool CanSignOut() => !IsBusy && !_leaving;
 
@@ -762,23 +726,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
 
         /// <summary>The window is being left (or was already): nothing else to do here.</summary>
         WindowRebuilt,
-    }
-
-    /// <summary>One request not to lock for inactivity; releasing it counts as activity, and disposing it twice counts once.</summary>
-    private sealed class ActiveHold(ShellViewModel owner) : IDisposable
-    {
-        private int _disposed;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            {
-                Interlocked.Decrement(ref owner._activeHolds);
-
-                // The idle time starts when the watched work ends, not when the user last touched anything.
-                owner._inactivity.RecordActivity();
-            }
-        }
     }
 
     /// <summary>One request to keep the session alive; disposing it twice counts once.</summary>

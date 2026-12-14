@@ -20,7 +20,6 @@ public sealed class InspectionViewModelTests : IDisposable
     private readonly FakeMlServerHost _server = new();
     private readonly FakeSessionGuard _guard = new();
     private readonly FakeSystemAwake _awake = new();
-    private readonly FakeUserActivity _activity = new();
     private readonly InspectionActivity _inspecting = new();
     private readonly ManualTimeProvider _time = new();
     private readonly FakeLocalizer _localizer = new();
@@ -36,7 +35,7 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     private InspectionViewModel Create() =>
-        new(_service, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, _activity, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
+        new(_service, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, _inspecting, _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>());
 
     public void Dispose()
     {
@@ -153,7 +152,7 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.True(_vm.IsRunning);
         Assert.False(_vm.StartCommand.CanExecute(null));
         Assert.StartsWith(TextKeys.InspectionPreviewNoModel, _vm.InfoMessage, StringComparison.Ordinal);
-        Assert.Equal(1, _activity.Held);
+        Assert.Equal(1, _awake.Held);
         _camera.Session!.RaiseFrameAvailable();
         Assert.Equal(1, frames);
         Assert.NotNull(_vm.GetCameraPreviewFrame(null));
@@ -169,8 +168,8 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.Null(_vm.GetCameraPreviewFrame(null));
         Assert.True(_camera.Session.IsDisposed);
         Assert.Equal(0, _camera.Session.Subscribers);
-        Assert.Equal(0, _activity.Held);
         Assert.True(_vm.StartCommand.CanExecute(null));
+        Assert.Equal(0, _awake.Held);
     }
 
     [Fact]
@@ -204,7 +203,7 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.NotNull(_vm.ErrorMessage);
         Assert.False(_vm.IsPreviewOnly);
         Assert.False(_vm.IsRunning);
-        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
     }
 
     [Fact]
@@ -283,14 +282,13 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task While_a_run_is_going_the_window_counts_as_active_and_the_computer_stays_awake()
+    public async Task While_a_run_is_going_the_computer_stays_awake()
     {
         var running = await StartFolderAsync(held: true);
 
         Assert.True(_vm.IsRunning);
         Assert.True(_vm.IsFolderRunning);
         Assert.False(_vm.CanChangeSettings);
-        Assert.Equal(1, _activity.Held);
         Assert.Equal(1, _awake.Held);
         Assert.False(_vm.StartCommand.CanExecute(null));
         Assert.False(_vm.ChooseFolderCommand.CanExecute(null));
@@ -299,9 +297,7 @@ public sealed class InspectionViewModelTests : IDisposable
         _service.Session.FolderGate!.SetResult();
         await Within(running);
 
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
-        Assert.Equal(1, _activity.Requests);
         Assert.Equal(1, _awake.Requests);
         Assert.True(_vm.CanChangeSettings);
     }
@@ -318,7 +314,6 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.False(_vm.IsRunning);
         Assert.Single(_vm.Results);
         Assert.StartsWith(TextKeys.InspectionStopped, _vm.InfoMessage, StringComparison.Ordinal);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
         Assert.Equal(1, _service.Session.Disposed);
     }
@@ -348,7 +343,6 @@ public sealed class InspectionViewModelTests : IDisposable
 
         Assert.Equal(key, _vm.ErrorMessage);
         Assert.False(_vm.IsRunning);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
         Assert.Empty(_service.Session.InspectedFolders);
     }
@@ -379,7 +373,6 @@ public sealed class InspectionViewModelTests : IDisposable
 
         Assert.Equal(TextKeys.ForMlError(kind), _vm.ErrorMessage);
         Assert.False(_vm.IsRunning);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
         Assert.Contains(_logs.Entries, e => e.EventId.Id == 6114);
     }
@@ -559,7 +552,6 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.True(_camera.Session!.IsDisposed);
         Assert.Equal(0, _camera.Session.Subscribers);
         Assert.Equal(1, _service.Session.Disposed);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
     }
 
@@ -742,7 +734,6 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.Equal(TextKeys.ErrorNotAuthorized, _vm.ErrorMessage);
         Assert.Equal(0, _service.OpenCalls);
         Assert.False(_vm.IsRunning);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
     }
 
@@ -766,7 +757,6 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.False(_vm.IsRunning);
         Assert.False(_inspecting.IsInspecting);
         Assert.Null(_vm.ErrorMessage);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
     }
 
@@ -797,7 +787,6 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.Equal(key, _vm.ErrorMessage);
         Assert.Equal(0, _service.OpenCalls);
         Assert.False(_vm.IsRunning);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
 
         // Nothing was stored, so the next start tries again.
@@ -986,7 +975,7 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.False(_vm.IsRunning);
         Assert.True(_camera.Session!.IsDisposed);
         Assert.Equal(1, _service.Session.Disposed);
-        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
     }
 
     [Fact]
@@ -1120,19 +1109,17 @@ public sealed class InspectionViewModelTests : IDisposable
         await Within(running);
 
         Assert.Equal(1, _service.Session.Disposed);
-        Assert.Equal(0, _activity.Held);
         Assert.Equal(0, _awake.Held);
     }
 
     [Fact]
     public void Missing_parts_are_rejected()
     {
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, null!, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, null!, _files, _dialogs, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, null!, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, null!, _camera, _server, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
-        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _dialogs, _camera, null!, _guard, _awake, _activity, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(null!, _feedback, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, null!, _trigger, _files, _dialogs, _camera, _server, _guard, _awake, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, null!, _files, _dialogs, _camera, _server, _guard, _awake, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, null!, _camera, _server, _guard, _awake, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
+        Assert.Throws<ArgumentNullException>(() => new InspectionViewModel(_service, _feedback, _trigger, _files, _dialogs, _camera, null!, _guard, _awake, new InspectionActivity(), _time, _localizer, _scope, _logs.CreateLogger<InspectionViewModel>()));
     }
 
     // ===== the network camera =====
@@ -1204,7 +1191,7 @@ public sealed class InspectionViewModelTests : IDisposable
         Assert.True(session.IsDisposed);
         Assert.Equal(0, session.Subscribers);
         Assert.Equal(1, _service.Session.Disposed);
-        Assert.Equal(0, _activity.Held);
+        Assert.Equal(0, _awake.Held);
     }
 
     [Fact]

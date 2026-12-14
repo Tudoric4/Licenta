@@ -197,10 +197,8 @@ creșterea tabelului rămâne limitată de aceeași regulă de păstrare.
   ultima primită și nu calculează nimic pe ea. Contractul este în `docs/camera-retea.md`.
 - **Masca primită** este decodată o singură dată, într-un tampon împrumutat de 262 144 de
   octeți (`MaskCodec.TryDecodeInto`), fără alocări pe cadru.
-- **Fereastra nu se blochează cât rulează o inspecție** (`IUserActivity.HoldActive()`,
-  implementat de `ShellViewModel`: cât există o reținere, `LockIfIdle` nu blochează; la
-  eliberare timpul de inactivitate pornește din acel moment) și calculatorul nu adoarme
-  (`ISystemAwake`). Dialogul de salvare al exportului este `ISaveFilePicker`.
+- **Calculatorul nu adoarme cât rulează o inspecție** (`ISystemAwake`). Fereastra nu are blocare
+  la inactivitate (scoasă pe 2026-12-14). Dialogul de salvare al exportului este `ISaveFilePicker`.
 - **Export CSV** (`InspectionCsv`): UTF-8 cu BOM, separator `,`, RFC 4180, numere și date în
   format invariant (ISO 8601 UTC), antet în engleză. O celulă de text care începe cu `=`, `+`,
   `-`, `@`, tab sau CR primește un apostrof în față (formule în Excel). Exportă rândurile

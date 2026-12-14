@@ -1,7 +1,7 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-14: **ajustări de login și de pagini** (orice parolă, login păstrat pe calculator, Sign out și ML Environment în Settings, pagina Home cu proiectele, proiectul ales păstrat, camera fără model în Inspection; schema 12) și repararea ferestrei de login goale după Sign out. Înainte, în aceeași zi: **Pasul 9b, mai multe camere** (camere de rețea cu nume, pagina
+Ultima actualizare: 2026-12-14: scoaterea blocării automate la inactivitate; înainte, **ajustări de login și de pagini** (orice parolă, login păstrat pe calculator, Sign out și ML Environment în Settings, pagina Home cu proiectele, proiectul ales păstrat, camera fără model în Inspection; schema 12) și repararea ferestrei de login goale după Sign out. Înainte, în aceeași zi: **Pasul 9b, mai multe camere** (camere de rețea cu nume, pagina
 Cameras, camerele locale după nume), cerut după proba camerei cu un telefon. Înainte, în aceeași
 zi: **Pasul 9, camera de rețea (RTSP)**, cerut de utilizator ca prim pas din „integrarea IoT”. În aceeași zi, înainte: a doua antrenare reală pe MetalParts (făcută de utilizator) și
 datele adunate pentru analiza ei, în `docs/analize/`. Înainte: 2026-12-13: pragul automat, repetarea înregistrării unei antrenări,
@@ -81,8 +81,12 @@ Cerute de utilizator într-un singur mesaj (nu sunt un pas din plan; branch `aju
 
 - **Orice parolă:** nevidă, cel mult 128 de caractere (`PasswordRules`); fără lungime minimă și
   fără refuzul parolei egale cu numele. Regula este în `docs/auth.md`.
-- **Fără butonul de blocare din bara de titlu.** Blocarea automată la inactivitate a rămas
-  (setarea din Settings); utilizatorul n-a cerut scoaterea ei.
+- **Fără butonul de blocare din bara de titlu.** Apoi, la întrebarea sesiunii, utilizatorul a
+  cerut și **scoaterea blocării automate la inactivitate** (cu login-ul păstrat, o repornire o
+  ocolea): au dispărut `InactivityMonitor`, `IUserActivity`, setarea `Ui:AutoLockMinutes` și
+  mesajul din Settings. Fereastra se mai blochează doar când sesiunea se încheie sub o antrenare;
+  cât e deschisă, sesiunea e ținută în viață (verificarea de o dată pe minut) până la durata
+  totală, apoi reluată din login-ul păstrat. Branch `dezactivare-blocare-inactivitate`.
 - **Sign out în Settings** (nu mai e în bara de titlu); pe ecranul de blocare a rămas.
 - **Login păstrat pe calculator** (migrarea **012**, schema **12**): după un login (sau o
   deblocare, sau o schimbare de parolă) aplicația păstrează un token de 32 de octeți, criptat cu
@@ -93,7 +97,7 @@ Cerute de utilizator într-un singur mesaj (nu sunt un pas din plan; branch `aju
   dezactivarea contului, la schimbarea sau resetarea parolei, după 90 de zile nefolosit; cel mult
   10 pe cont; e mereu doar al ultimului cont autentificat pe calculator. Un login păstrat al
   altui cont nu preia niciodată o fereastră deschisă (se cere login). Consecință documentată: o
-  repornire a aplicației ocolește blocarea la inactivitate. Detalii: `docs/auth.md`, secțiunea
+  repornire a aplicației ocolea blocarea la inactivitate (de aceea a fost scoasă). Detalii: `docs/auth.md`, secțiunea
   „Login păstrat pe calculator (migrarea 012)”.
 - **Proiectul ales e păstrat** pentru fiecare utilizator, pe calculator
   (`station/last-project-{userId}.txt`, `LastProjectStore`, `ProjectSelection`), și preselectat
@@ -2462,7 +2466,7 @@ Toate sunt închise, cu o precizare la a cincea:
 | Pe un calculator rulează o singură copie a aplicației (cerut de utilizator pe 2026-12-05) | Două copii ar porni două servere ML pe aceeași placă video, fără să știe una de alta |
 | O antrenare cerută cât rulează o inspecție este refuzată de aplicație înainte de a înregistra rularea (cerut de utilizator pe 2026-12-05) | Refuzul serverului venea după ce rularea era în bază și lăsa o rulare eșuată în istoric |
 | Sesiunea de inspecție de pe server există doar cât rulează o inspecție și se exclude cu joburile (evaluare, antrenare) | Placa video are 8 GB; modelele se antrenează pe rând, fără un model de inspecție lângă ele |
-| O inspecție în curs contează ca activitate: fereastra nu se blochează singură, calculatorul nu intră singur în repaus | O inspecție live rulează fără tastatură și mouse; blocarea manuală rămâne posibilă |
+| O inspecție în curs ține calculatorul treaz (nu intră singur în repaus). Până pe 2026-12-14 conta și ca activitate pentru blocarea la inactivitate, scoasă atunci împreună cu blocarea manuală | O inspecție live rulează fără tastatură și mouse |
 | Inspecția se oprește când sesiunea utilizatorului se încheie | Fiecare inspecție se înregistrează pe contul care o face; fără sesiune nu se poate înregistra |
 | Operatorul vede toate proiectele nearhivate și tot istoricul, pe care îl poate și exporta (confirmat de utilizator pe 2026-12-05) | Inspecția este munca Operatorului; istoricul nu conține date ale conturilor în afară de nume |
 | Intervalul de înregistrare automată al camerei se păstrează pe proiect, în baza de date, și îl poate schimba orice utilizator activ (cerut de utilizator pe 2026-12-05; rolul este alegerea sesiunii) | Linia unui proiect are ritmul ei, același pentru toți cei care o inspectează; cel care inspectează este de obicei Operatorul |

@@ -181,14 +181,13 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Ui/IUserPreferencesService.cs`, `Ui/UserPreferencesService.cs` | Limba și tema utilizatorului, păstrate în baza de date |
 | `Ui/UserPreferences.cs`, `Ui/PreferenceNames.cs` | `AppLanguage`, `AppTheme` și valorile lor din bază și din configurare |
 | `Ui/NavigationPolicy.cs` | **Singurul loc** care spune ce rol vede ce pagină; enum-ul `AppPage` |
-| `Ui/UiOptions.cs` | Secțiunea `Ui` din configurare (limbă, temă, minute până la blocare, `AllowMultipleInstances`) și validarea ei |
+| `Ui/UiOptions.cs` | Secțiunea `Ui` din configurare (limbă, temă, `AllowMultipleInstances`) și validarea ei |
 | `Ui/SingleInstance.cs` | O singură copie a aplicației pe calculator (obiect de sistem cu nume) |
-| `Ui/InactivityMonitor.cs` | Timpul de la ultima acțiune a utilizatorului |
 | `Ui/TextKeys.cs` | Cheile de text folosite din C# |
-| `Ui/UiAbstractions.cs` | Ce cer view-model-urile de la interfață: `ILocalizer`, `IAppearanceService`, `IAppNavigator`, `IDialogService`, `ISessionGuard` (verificarea sesiunii la cerere, `KeepSessionAlive` pentru o lucrare lungă și `RenewSessionAsync`, care așteaptă o autentificare nouă), `ISystemAwake` (calculatorul nu intră singur în repaus), `IUserActivity` (`HoldActive`: fereastra nu se blochează singură cât cineva îl ține), `ISaveFilePicker` (numele fișierului de export), `ViewScope` |
+| `Ui/UiAbstractions.cs` | Ce cer view-model-urile de la interfață: `ILocalizer`, `IAppearanceService`, `IAppNavigator`, `IDialogService`, `ISessionGuard` (verificarea sesiunii la cerere, `KeepSessionAlive` pentru o lucrare lungă și `RenewSessionAsync`, care așteaptă o autentificare nouă), `ISystemAwake` (calculatorul nu intră singur în repaus), `ISaveFilePicker` (numele fișierului de export), `ViewScope` |
 | `ViewModels/LoginViewModel.cs`, `ViewModels/FirstAdminViewModel.cs` | Ecranele de login și de prim administrator |
 | `ViewModels/StartupSignIn.cs` | La pornire: sesiune din login-ul păstrat, apoi limba și tema utilizatorului (`App.xaml.cs` deschide atunci direct fereastra principală) |
-| `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii (și sub blocare, cât o antrenare a cerut `KeepSessionAlive`), deconectarea (`SignOutAsync`, apelată din Settings; uită și login-ul păstrat); o sesiune încheiată este întâi înlocuită din login-ul păstrat (`TryResumeAsync`), apoi, cât cineva ține `KeepSessionAlive`, blochează fereastra în loc să o părăsească (`AskSessionAsync`, `RenewSessionAsync`); implementează `IShellCommands` (`OpenPage`, `SignOutAsync`) pentru pagini |
+| `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, verificarea periodică a sesiunii (fără blocare la inactivitate), deconectarea (`SignOutAsync`, apelată din Settings; uită și login-ul păstrat); o sesiune încheiată este întâi înlocuită din login-ul păstrat (`TryResumeAsync`), apoi, cât cineva ține `KeepSessionAlive`, blochează fereastra în loc să o părăsească (`AskSessionAsync`, `RenewSessionAsync`); implementează `IShellCommands` (`OpenPage`, `SignOutAsync`) pentru pagini |
 | `ViewModels/UsersViewModel.cs` | Pagina Users |
 | `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii, cardul Account cu **Sign out**, cardul ML environment (doar Admin, `MlEnvironment`) |
 | `ViewModels/CamerasViewModel.cs` | Pagina **Cameras** (doar Admin). Fila Network: lista camerelor de rețea, editorul (nume, adresă, utilizator, „Remove the saved password”), `AddCameraCommand`, `SaveCameraAsync`, `TestCameraCommand` (doar pentru ce e salvat; `TestHint` spune de ce nu), `RemoveCameraCommand` (cu confirmare), `CancelEditCommand`. Fila Local: camerele Windows, `RefreshLocalCommand`, `TestLocalCommand`; testul așteaptă primul cadru cel mult `TestTimeout` |
@@ -301,7 +300,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Views/Converters.cs` | Convertoarele folosite în XAML |
 | `Resources/Strings.resx`, `Strings.ro.resx` | Textele din interfață, engleză și română |
 | `Resources/Texts.cs`, `Resources/LocExtension.cs` | `Texts.Get("Cheie")` în C#, `{loc:Loc Cheie}` în XAML; limba curentă |
-| `appsettings.json` | Configurarea: connection string, limbă, temă, minute până la blocare, serverul ML (`Ml`), rădăcina de date (`Storage`) |
+| `appsettings.json` | Configurarea: connection string, limbă, temă, serverul ML (`Ml`), rădăcina de date (`Storage`) |
 | `Licenta.csproj` | Pachetele proiectului (fără versiuni; ele sunt în `Directory.Packages.props`) |
 | `AssemblyInfo.cs` | Tema WPF și limba neutră a resurselor |
 
@@ -321,7 +320,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `ViewModels/CameraChoiceViewModelTests.cs` | Alegerea camerei: listele după nume, alegerea ținută pe fel, camera nou adăugată, camera ștearsă, numele camerelor locale, reconectarea |
 | `Camera/StationRegistrationTests.cs` | `AddLicentaStation` peste fișiere reale: două camere, un singur fișier sub rădăcina de date, supraviețuiește unei reporniri, fișier modificat pe disc |
 | `Ui/ResourceFilesTests.cs` | Textele: aceleași chei în ambele limbi, cheile folosite există, niciun text scris direct în XAML |
-| `Ui/` (restul) | Setările de interfață, preferințele, monitorul de inactivitate, cheile de text |
+| `Ui/` (restul) | Setările de interfață, preferințele, cheile de text |
 | `ViewModels/` | Câte un fișier de teste per view-model |
 | `Security/BCryptPasswordHasherTests.cs` | BCrypt real, limitele de cost |
 | `Data/DatabaseOptionsTests.cs` | Validarea conexiunii; verificările stricte ale depozitului |
@@ -375,7 +374,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Ce pagini vede un rol | `Licenta.Core/Ui/NavigationPolicy.cs` (și testul lui) |
 | O pagină nouă în meniu | `AppPage` și `NavigationPolicy` în `Ui/NavigationPolicy.cs`, cheia `Nav_…` în `Ui/TextKeys.cs` și în resurse, view-model în `Licenta.Core/ViewModels/`, pagina în `Licenta/Views/`, `PageMap` din `Views/ShellWindow.xaml.cs`, înregistrările din `ServiceCollectionExtensions.cs` și `App.xaml.cs` |
 | Ce face pagina Users | `Licenta.Core/ViewModels/UsersViewModel.cs`, `Licenta.Core/Users/UserAdminService.cs`; aspectul în `Licenta/Views/UsersPage.xaml` |
-| Blocarea la inactivitate | Durata: `Ui:AutoLockMinutes` în `appsettings.json` (1–60). Logica: `ShellViewModel` (`LockIfIdle`, `UnlockAsync`, `RunWatchAsync`). Ce se consideră activitate: `OnPreProcessInput` din `Views/ShellWindow.xaml.cs` |
+| Blocarea la inactivitate | **Nu mai există** (scoasă pe 2026-12-14, la cererea utilizatorului). Fereastra se blochează doar când sesiunea se încheie sub o antrenare: `ShellViewModel` (`RunWatchAsync`, `AskSessionAsync`, `UnlockAsync`) |
 | Cât de des se verifică sesiunea pe server | `ShellViewModel.WatchInterval` și `SessionCheckEveryTicks` |
 | O lucrare lungă care nu trebuie să-și piardă sesiunea cu ecranul blocat | `ISessionGuard.KeepSessionAlive` (`ShellViewModel`); folosit în `TrainingViewModel.StartTrainingAsync`; regula este în `docs/auth.md` |
 | Ce se întâmplă când sesiunea se încheie în timpul unei antrenări (blocare în loc de ieșire, înregistrarea după deblocare) | `ShellViewModel.AskSessionAsync` și `RenewSessionAsync`; `TrainingService.CloseCallAsync` / `AwaitSessionAsync`; regula este în `docs/antrenare.md`, „O antrenare nu este oprită de nicio limită de timp”, și în `docs/auth.md` |
@@ -435,7 +434,6 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Cum arată harta de defecte peste poză | `Licenta/Views/InspectionOverlay.cs`; culorile: `DefectPalette` din `Views/MaskCanvas.cs` |
 | Filtrele și paginarea istoricului | `ViewModels/HistoryViewModel.cs`, `usp_Inspections_List` din `db/migrations/007_inspections.sql` |
 | Coloanele exportului CSV | `Licenta.Core/Inspection/InspectionCsv.cs` |
-| Când nu se blochează singură fereastra | `IUserActivity.HoldActive()` (`Ui/UiAbstractions.cs`), numărat în `ViewModels/ShellViewModel.cs`; acum îl cere doar inspecția |
 | Când se poate schimba zona de interes a unui proiect | `usp_Projects_SetRoi` din `db/migrations/007_inspections.sql` (migrare nouă) |
 | Ce se întâmplă la un feedback OK / NOK (verificări, fișiere, ce face cu masca) | `Licenta.Core/Feedback/FeedbackService.cs`; întâi `docs/feedback.md` |
 | Când este refuzată o poză confirmată (aceeași poză, aproape identică cu una de test), limitele, câte rânduri de feedback se păstrează | `usp_Feedback_Add` din `db/migrations/009_feedback_retraining.sql` (migrare nouă), `FeedbackDbRules` din `Data/IFeedbackRepository.cs` |
