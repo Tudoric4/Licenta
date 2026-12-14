@@ -1,25 +1,31 @@
-# Camera de rețea (Pasul 9)
+# Camere de rețea și camere locale (Pasul 9 și 9b)
 
-Contractul pasului: ce face aplicația cu o cameră IP, unde îi păstrează setările, ce verifică
-și ce limite are. Specificația este în `docs/plan.md`, „Pasul 9 — Camera de rețea (RTSP)”.
+Contractul: ce face aplicația cu camerele IP și cu camerele calculatorului, unde păstrează
+setările, ce verifică și ce limite are. Specificația este în `docs/plan.md`, „Pasul 9 — Camera
+de rețea (RTSP)” și „Pasul 9b — Mai multe camere”.
 
-Pe scurt: pe lângă camera locală (USB, după număr), aplicația poate citi o cameră IP prin
+Pe scurt: pe lângă camerele locale (USB sau integrate), aplicația poate citi camere IP prin
 **RTSP**, la fel în pagina Dataset (poze pentru dataset) și în pagina Inspection (inspecție
-live). Aplicația este doar **client**: deschide ea conexiunea spre cameră și nu ascultă pe
-niciun port.
+live). O stație păstrează **cel mult 16 camere de rețea**, fiecare cu un **nume** după care este
+aleasă. În pagini se alege întâi felul („Local” sau „Network”), apoi camera, dintr-o listă cu
+numele lor. Se folosește o singură cameră o dată în fiecare pagină. Aplicația este doar
+**client**: deschide ea conexiunea spre cameră și nu ascultă pe niciun port.
 
 ## Decizii
 
 | Decizie | Motiv |
 |---|---|
-| O singură cameră de rețea **pe stație** (calculator + cont Windows), nu pe proiect; fără migrare | Camera ține de locul în care stă calculatorul, iar parola ei nu are ce căuta în baza de date |
+| Camerele de rețea sunt **ale stației** (calculator + cont Windows), nu ale proiectului; cel mult 16; fără migrare în bază | Camerele țin de locul în care stă calculatorul, iar parolele lor nu au ce căuta în baza de date; 16 acoperă o linie, iar fișierul rămâne mic |
+| Fiecare cameră de rețea are un **nume obligatoriu**, unic pe stație (fără deosebire între litere mari și mici), de cel mult 64 de caractere, fără caractere de control sau invizibile | Camera este aleasă după nume; două camere cu același nume nu ar putea fi deosebite |
+| Camerele locale sunt arătate cu numele dat de Windows (DirectShow), în ordinea în care le deschide aplicația; o cameră fără nume apare ca „Camera N”, două cu același nume primesc „(N)” după nume | Numărul camerei (0, 1, 2…) nu spunea care cameră este; ordinea DirectShow este aceeași cu a deschiderii, deci numele arătat este al camerei deschise |
+| Alegerea din listă este ținută în memorie, separat pentru fiecare fel, cât rulează aplicația; nu se salvează | Pentru o stație cu o singură cameră nu e nimic de ales; o alegere salvată ar putea indica o cameră care nu mai există |
 | Setările stau în `station/network-camera.bin`, sub rădăcina de date, cu tot conținutul criptat cu DPAPI pentru contul Windows curent | Niciun secret în repo, în bază sau în log; rădăcina de date are deja drepturi doar pentru contul curent |
-| Doar un **Admin** setează, schimbă sau șterge camera (pagina Settings); un Operator doar alege între „Local” și „Network” | Operatorul nu trimite aplicația spre o adresă aleasă de el |
+| Doar un **Admin** adaugă, schimbă sau șterge camere, în pagina **Cameras** (doar pentru Admin); un Operator doar alege felul și camera | Operatorul nu trimite aplicația spre o adresă aleasă de el |
 | Se acceptă doar `rtsp://` și `rtsps://`; utilizatorul și parola se introduc în câmpuri separate, niciodată în adresă | OpenCV ar deschide cu același apel și fișiere sau alte protocoale; o parolă în adresă ar ajunge afișată în pagini |
 | Parola păstrată se refolosește doar dacă schema, gazda, portul și utilizatorul rămân aceleași | O adresă schimbată nu primește parola altei camere |
 | Fluxul se citește prin FFmpeg-ul livrat cu OpenCvSharp, prin TCP, cu limită de timp la deschidere (8 s) și la citirea unui cadru (5 s) | Fără pachet nou; un flux mort nu ține un fir blocat la nesfârșit |
 | Un flux întrerupt este redeschis de cel mult 3 ori de la ultimul cadru primit, cu pauză de 2 s înaintea fiecărei încercări; apoi camera este închisă cu un mesaj. Cât durează reconectarea, un avertisment desenat peste imagine (nu o bară care mută pagina) spune că imaginea afișată este ultima primită, iar pagina Dataset nu mai lasă să fie luată o poză | O poză înghețată fără niciun mesaj ar putea fi luată drept imagine live |
-| Cu o cameră de rețea setată, ea este alegerea implicită în pagini, până când utilizatorul alege altceva; o cameră setată din nou sau cu altă adresă redevine alegerea implicită | Adminul a setat-o ca să fie folosită |
+| Cu măcar o cameră de rețea, felul „Network” este alegerea implicită în pagini, până când utilizatorul alege altceva; o cameră **adăugată** între timp redevine alegerea implicită și este selectată | Adminul a adăugat-o ca să fie folosită |
 
 ## Adresa
 
@@ -51,34 +57,57 @@ Adresa de conectare ajunge doar la OpenCV; nu este păstrată, afișată sau scr
 
 | Cale (sub rădăcina de date) | Conținut |
 |---|---|
-| `station/network-camera.bin` | JSON `{ "v": 1, "address", "user", "password" }`, criptat în întregime cu DPAPI (`DataProtectionScope.CurrentUser`, cu o entropie proprie aplicației). Cel mult 16 KiB |
+| `station/network-camera.bin` | JSON `{ "v": 2, "cameras": [ { "id", "name", "address", "user", "password" } ] }`, criptat în întregime cu DPAPI (`DataProtectionScope.CurrentUser`, cu o entropie proprie aplicației). Cel mult 64 KiB (16 camere încap în mai puțin de jumătate) |
+| `station/network-camera.next.bin` | Același conținut, scris înaintea fișierului de mai sus la fiecare schimbare și șters după; există doar dacă o scriere s-a oprit la jumătate |
 
 - Fișierul este scris și citit prin `IProjectStore`, deci cu aceleași verificări de cale și de
   mărime ca orice alt fișier al aplicației.
 - La citire, tot ce nu este exact ce a scris aplicația înseamnă „nicio cameră setată”: fișier
   prea mare, care nu poate fi decriptat (alt cont Windows, alt calculator, fișier modificat),
-  JSON cu altă versiune, adresă care nu mai trece validarea, parolă fără utilizator.
-- Octeții în clar sunt șterși din memorie imediat după criptare sau decriptare. Parola devine
-  șir în memorie doar la deschiderea camerei și la o salvare care o păstrează; citirea pentru
-  pagini (`GetInfoAsync`, la fiecare vizită) află doar **dacă** există o parolă, fără să o
-  scoată din document.
-- Pagina Settings nu primește niciodată parola înapoi (`NetworkCameraInfo.HasPassword`). Caseta
-  de parolă este golită după fiecare salvare. O casetă goală păstrează parola salvată; pentru a
-  salva camera **fără** parolă se bifează „Remove the saved password”.
-- La salvare, fișierul vechi este șters înaintea scrierii celui nou (depozitul de fișiere scrie
-  doar nume libere). O anulare este luată în seamă doar înainte de ștergere; un disc care refuză
-  scrierea lasă stația fără cameră setată, iar pagina o spune.
+  JSON cu altă versiune, mai mult de 16 camere, un identificator lipsă sau dublat, un nume
+  lipsă, dublat sau care nu este în forma în care l-ar fi scris aplicația, o adresă care nu mai
+  trece validarea, o parolă fără utilizator.
+- Un fișier care **există, dar nu poate fi citit acum** (blocat de un antivirus sau de o copie
+  de siguranță, eroare de disc) nu înseamnă „nicio cameră”: o salvare sau o ștergere este
+  refuzată („could not be stored”) și fișierul rămâne neatins, ca să nu fie înlocuit cu o listă
+  fără celelalte camere. Doar un fișier care nu este al aplicației (alt cont, conținut străin,
+  prea mare) este înlocuit la prima salvare.
+- **Fișierul primei versiuni** (`"v": 1`, o singură cameră, scris de Pasul 9) este citit ca o
+  cameră cu numele gazdei din adresă (de exemplu `192.168.1.102`; primele 64 de caractere ale
+  unui nume de gazdă mai lung) și cu un identificator fix;
+  prima schimbare scrie fișierul în forma nouă, cu tot cu parola ei. Numele poate fi schimbat
+  apoi din pagina Cameras.
+- Octeții în clar sunt șterși din memorie imediat după criptare sau decriptare. Parolele sunt
+  verificate la fiecare citire (ca lista din pagini și o salvare să vadă exact aceleași camere),
+  dar sunt păstrate ca șir doar la deschiderea unei camere (doar parola ei) și la o salvare;
+  lista pentru pagini (`ListAsync`, la fiecare vizită) spune doar **dacă** o cameră are parolă.
+- Pagina Cameras nu primește niciodată parola înapoi (`NetworkCameraInfo.HasPassword`). Caseta
+  de parolă este golită ori de câte ori editorul se umple din nou (altă cameră aleasă în listă,
+  „Add camera”, „Cancel”, după o salvare), la plecarea din pagină și când pagina este ascunsă:
+  o parolă tastată pentru o cameră nu poate fi salvată la alta. O casetă goală
+  păstrează parola salvată a **aceleiași** camere; pentru a o salva **fără** parolă se bifează
+  „Remove the saved password”. O cameră nouă nu primește niciodată parola alteia, nici cu
+  aceeași adresă și același utilizator.
+- La fiecare schimbare se scrie din nou tot fișierul (depozitul de fișiere scrie doar nume
+  libere): întâi conținutul complet în `network-camera.next.bin`, apoi fișierul vechi este șters
+  și cel nou scris, apoi `next` este șters. Citirea ia fișierul principal, iar dacă lipsește,
+  `next`. Dacă scrierea se oprește după ștergerea fișierului vechi, schimbarea este deja cea
+  citită (și raportată ca salvată, cu o linie în log); schimbarea următoare scrie **întâi**
+  fișierul principal și abia apoi șterge `next`, deci singura copie nu este ștearsă niciodată
+  înaintea scrierii alteia, nici pe un disc care refuză toate scrierile. O anulare este luată în
+  seamă doar înainte de prima ștergere; după aceea scrierea merge până la capăt.
 
 ## Cine ce poate
 
 | Acțiune | Admin | Operator |
 |---|---|---|
-| Vede cardul „Network camera” din Settings | da | nu |
-| Salvează, testează, șterge camera | da | nu (depozitul răspunde `NotAuthorized`) |
-| Alege „Local” sau „Network” în Dataset și Inspection | da | da |
-| Vede adresa camerei (fără utilizator și parolă) | da | da |
+| Vede pagina „Cameras” în meniu | da | nu |
+| Adaugă, schimbă, testează, șterge camere de rețea; testează o cameră locală | da | nu (depozitul răspunde `NotAuthorized`) |
+| Alege felul și camera în Dataset și Inspection | da | da |
+| Vede numele camerelor și adresa celei alese (fără utilizator și parolă) | da | da |
 
-Înainte de o salvare sau de o ștergere, pagina Settings verifică sesiunea în baza de date
+Ștergerea unei camere cere confirmare. Înainte de o salvare sau de o ștergere, pagina Cameras
+verifică sesiunea în baza de date
 (`ISessionGuard.VerifySessionAsync`): un cont dezactivat, cu rolul schimbat sau cu sesiunea
 revocată între timp este deconectat acolo, iar depozitul refuză apoi.
 
@@ -91,8 +120,15 @@ poate însă citi din alt cont și nu poate afla parola din el fără a rula cod
 
 `Licenta/Services/OpenCvCameraService.cs`:
 
+- `CameraSource` este fie `Local(index)`, fie `Network(id)`: o cameră de rețea este deschisă
+  după identificatorul ei, deci o cameră ștearsă între timp nu este înlocuită cu alta.
+- `ListNetworkCamerasAsync` dă camerele de rețea (fără parole), ordonate după nume;
+  `ListLocalCamerasAsync` dă camerele calculatorului, cu numele din Windows
+  (`Licenta/Services/LocalCameraList.cs`, enumerarea DirectShow pe un fir de fundal, cel mult
+  10 camere, numele curățat de caractere de control și tăiat la 128 de caractere). Dacă Windows
+  nu poate fi întrebat, răspunsul este „necunoscut”, iar paginile oferă totuși prima cameră.
 - `OpenAsync(CameraSource)` răspunde cu o stare: `Opened`, `NotFound` (cameră locală),
-  `NotConfigured` (nicio cameră de rețea setată) sau `Unreachable` (camera de rețea nu a
+  `NotConfigured` (camera de rețea cerută nu mai este salvată) sau `Unreachable` (camera de rețea nu a
   răspuns, a refuzat autentificarea sau nu trimite un flux video). Deschiderea rulează pe un fir
   de fundal și poate fi anulată: apelul se întoarce imediat, iar o conexiune care se deschide
   totuși mai târziu este închisă.
@@ -127,10 +163,11 @@ gazdă și un DNS care nu răspunde, deschiderea poate dura mai mult (anularea r
 ## Mesaje și log
 
 Utilizatorul vede doar mesaje generice („camera de rețea nu a putut fi contactată…”). În log
-ajung: faptul că o cameră a fost salvată sau ștearsă (fără adresă; doar dacă are utilizator și
-parolă), refuzurile, o deschidere eșuată (fără motiv: FFmpeg nu spune lui OpenCV dacă parola a
+ajung: faptul că o cameră a fost adăugată, schimbată sau ștearsă și câte sunt (fără nume și
+fără adresă; doar dacă are utilizator și parolă), refuzurile, o listă de camere locale pe care
+Windows nu a dat-o (doar tipul excepției), o deschidere eșuată (fără motiv: FFmpeg nu spune lui OpenCV dacă parola a
 fost greșită, dacă nu a răspuns nimeni sau dacă nu a venit un flux video), numele tipului de
-excepție la o citire eșuată, reconectările și pierderea camerei. **Nu** ajung în log adresa, utilizatorul, parola și nici mesajele de eroare ale
+excepție la o citire eșuată, reconectările și pierderea camerei. **Nu** ajung în log numele camerei, adresa, utilizatorul, parola și nici mesajele de eroare ale
 bibliotecii video, care pot conține adresa de conectare.
 
 ## Limite acceptate
@@ -147,9 +184,13 @@ bibliotecii video, care pot conține adresa de conectare.
 - Transportul TCP este cerut de OpenCV cât timp variabila de mediu
   `OPENCV_FFMPEG_CAPTURE_OPTIONS` nu este setată pentru procesul aplicației; aplicația nu o
   setează și nu o poate anula.
-- O singură cameră de rețea pe stație; pentru alta, Adminul o înlocuiește în Settings.
+- Cel mult 16 camere de rețea pe stație și o singură cameră deschisă o dată în fiecare pagină
+  (nu se inspectează mai multe camere în paralel).
 - Fișierul este legat de contul Windows și de calculator: pe alt calculator sau în alt cont,
-  camera trebuie setată din nou.
+  camerele trebuie adăugate din nou.
+- Numele camerelor locale vin de la Windows; o cameră scoasă și pusă în alt port USB poate
+  primi alt loc în listă. Lista se citește la fiecare vizită a paginii (și cu „Refresh” în
+  pagina Cameras).
 - Parola camerei există în memoria aplicației ca șir cât durează deschiderea; .NET nu poate
   garanta ștergerea unui șir.
 - Probat doar cu fluxul generat de `tools/rtsp-test/server.py` (Motion JPEG, 640×480, TCP,
@@ -171,5 +212,5 @@ bibliotecii video, care pot conține adresa de conectare.
 dotnet run --project .\tools\rtsp-test\probe -- (Resolve-Path .\ml\.venv\Scripts\python.exe).Path (Resolve-Path .\tools\rtsp-test\server.py).Path
 ```
 
-Cu o cameră reală sau cu un telefon care are o aplicație de tip „IP camera”: adresa RTSP a
-dispozitivului se introduce în Settings → Network camera, apoi „Test connection”.
+Cu o cameră reală sau cu un telefon care are o aplicație de tip „IP camera”: Cameras → Network
+→ „Add camera”, numele și adresa RTSP a dispozitivului, „Save”, apoi „Test connection”.

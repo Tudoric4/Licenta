@@ -271,11 +271,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
     [NotifyCanExecuteChangedFor(nameof(CaptureCommand), nameof(OpenCameraCommand))]
     public partial bool IsCameraOpen { get; private set; }
 
-    /// <summary>Index of the local camera to open; 0 is the first one.</summary>
-    [ObservableProperty]
-    public partial int CameraIndex { get; set; }
-
-    /// <summary>Local camera or the network camera of the station.</summary>
+    /// <summary>The camera to open: a local or a network one, picked from a list of names.</summary>
     public CameraChoiceViewModel Camera { get; }
 
     /// <summary>The most recent picture of the open camera, for the preview; <paramref name="buffer"/> is reused when it fits.</summary>
@@ -360,12 +356,18 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         ClearMessages();
         await RunAsync(nameof(OpenCameraAsync), async token =>
         {
+            if (Camera.ToSource() is not { } source)
+            {
+                return;
+            }
+
             using var opening = CancellationTokenSource.CreateLinkedTokenSource(token);
             _cameraOpening = opening;
             Licenta.Core.Camera.CameraOpenResult opened;
+
             try
             {
-                opened = await _camera.OpenAsync(Camera.ToSource(CameraIndex), opening.Token);
+                opened = await _camera.OpenAsync(source, opening.Token);
             }
             finally
             {
@@ -621,7 +623,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
 
     private bool CanImport() => !IsBusy && !IsImporting && CanChangeProject;
 
-    private bool CanOpenCamera() => CanImport() && !IsCameraOpen;
+    private bool CanOpenCamera() => CanImport() && !IsCameraOpen && Camera.SelectedOption is not null;
 
     // Not while the stream is being reopened: the picture shown then is an old one.
     private bool CanCapture() => CanImport() && IsCameraOpen && !Camera.IsReconnecting;
@@ -631,6 +633,10 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
         if (e.PropertyName == nameof(CameraChoiceViewModel.IsReconnecting))
         {
             CaptureCommand.NotifyCanExecuteChanged();
+        }
+        else if (e.PropertyName == nameof(CameraChoiceViewModel.SelectedOption))
+        {
+            OpenCameraCommand.NotifyCanExecuteChanged();
         }
     }
 

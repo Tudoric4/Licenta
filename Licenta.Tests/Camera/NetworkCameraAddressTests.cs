@@ -196,9 +196,14 @@ public sealed class NetworkCameraAddressTests
         Assert.Equal(3, CameraSource.Local(3).DeviceIndex);
         Assert.Equal(CameraSource.MaxDeviceIndex, CameraSource.Local(int.MaxValue).DeviceIndex);
         Assert.Equal(CameraKind.Local, CameraSource.Local(1).Kind);
-        Assert.Equal(CameraKind.Network, CameraSource.Network.Kind);
+        var id = Guid.NewGuid();
+        Assert.Equal(CameraKind.Network, CameraSource.Network(id).Kind);
+        Assert.Equal(id, CameraSource.Network(id).NetworkId);
+        Assert.Equal(Guid.Empty, CameraSource.Local(1).NetworkId);
         Assert.Equal(CameraSource.Local(2), CameraSource.Local(2));
-        Assert.NotEqual(CameraSource.Local(0), CameraSource.Network);
+        Assert.Equal(CameraSource.Network(id), CameraSource.Network(id));
+        Assert.NotEqual(CameraSource.Network(id), CameraSource.Network(Guid.NewGuid()));
+        Assert.NotEqual(CameraSource.Local(0), CameraSource.Network(id));
     }
 
     [Fact]

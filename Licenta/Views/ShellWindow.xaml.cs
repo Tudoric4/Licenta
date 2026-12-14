@@ -33,6 +33,7 @@ public partial class ShellWindow : FluentWindow
         [AppPage.Training] = (typeof(TrainingPage), SymbolRegular.BrainCircuit24),
         [AppPage.Inspection] = (typeof(InspectionPage), SymbolRegular.ScanCamera24),
         [AppPage.History] = (typeof(HistoryPage), SymbolRegular.History24),
+        [AppPage.Cameras] = (typeof(CamerasPage), SymbolRegular.Video24),
         [AppPage.Users] = (typeof(UsersPage), SymbolRegular.People24),
         [AppPage.Settings] = (typeof(SettingsPage), SymbolRegular.Settings24),
     };

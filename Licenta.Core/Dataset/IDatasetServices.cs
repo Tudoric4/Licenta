@@ -132,18 +132,25 @@ public interface ICameraService
 {
     /// <summary>
     /// Opens the camera and starts reading pictures on a background thread. A local camera is
-    /// opened by its index; the network camera is the one stored for this station
-    /// (<see cref="INetworkCameraStore"/>), opened within a time limit. The status says why
-    /// no session is returned. Cancelling returns at once; whatever was being opened is closed
-    /// in the background.
+    /// opened by its index; a network camera is one stored for this station
+    /// (<see cref="INetworkCameraStore"/>), by its identifier, opened within a time limit. The
+    /// status says why no session is returned. Cancelling returns at once; whatever was being
+    /// opened is closed in the background.
     /// </summary>
     Task<CameraOpenResult> OpenAsync(CameraSource source, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The network camera set on this station, without its password; null when none is set (or
-    /// what is stored cannot be read by this Windows account). Pages use it to offer the choice.
+    /// The network cameras set on this station, without passwords, ordered by name; empty when
+    /// none is set (or what is stored cannot be read by this Windows account).
     /// </summary>
-    Task<NetworkCameraInfo?> GetNetworkCameraAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<NetworkCameraInfo>> ListNetworkCamerasAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The cameras of this computer as Windows names them, in the order of their index; empty
+    /// when there is none. Null when Windows could not be asked: the pages then offer the first
+    /// index under a generic name.
+    /// </summary>
+    Task<IReadOnlyList<LocalCameraInfo>?> ListLocalCamerasAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>An open camera. Disposing it stops the capture and releases the device.</summary>

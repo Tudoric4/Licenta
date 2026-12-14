@@ -49,22 +49,8 @@ public partial class SettingsPage : Page
         }
     }
 
-    private async void OnSaveCameraClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await _viewModel.SaveCameraAsync(CameraPasswordInput.Password);
-        }
-        finally
-        {
-            // Never kept in the box: a saved password is shown only as "a password is saved".
-            CameraPasswordInput.Clear();
-        }
-    }
-
     private void ClearPasswords()
     {
-        CameraPasswordInput.Clear();
         CurrentPasswordInput.Clear();
         NewPasswordInput.Clear();
         ConfirmPasswordInput.Clear();

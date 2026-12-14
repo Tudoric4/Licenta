@@ -1,0 +1,167 @@
+<Page x:Class="Licenta.Views.CamerasPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:loc="clr-namespace:Licenta.Resources"
+      xmlns:views="clr-namespace:Licenta.Views"
+      Title="{loc:Loc Nav_Cameras}"
+      Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <!-- No ScrollViewer of its own: the navigation view scrolls the page (see SettingsPage). -->
+    <StackPanel Margin="32,16,32,24">
+        <TextBlock Text="{loc:Loc Nav_Cameras}" Style="{StaticResource PageTitleStyle}" />
+        <TextBlock Text="{loc:Loc Cameras_Description}" Style="{StaticResource PageDescriptionStyle}" />
+
+        <TabControl x:Name="CameraTabs">
+            <!-- Network cameras: the list on the left, the camera picked (or a new one) on the right. -->
+            <TabItem x:Name="NetworkTab" Header="{loc:Loc Cameras_Tab_Network}">
+                <StackPanel Margin="0,12,0,0">
+                    <TextBlock Text="{loc:Loc Cameras_Network_Description}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                    <views:MessageBar x:Name="NetworkErrorBar" Severity="Error" Margin="0,12,0,0"
+                                      Message="{Binding NetworkError}" />
+                    <views:MessageBar x:Name="NetworkInfoBar" Severity="Success" Margin="0,12,0,0"
+                                      Message="{Binding NetworkInfo}" />
+
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="300" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0">
+                            <DockPanel Margin="0,0,0,8">
+                                <ui:Button x:Name="AddCameraButton" DockPanel.Dock="Left" Content="{loc:Loc Cameras_Add}"
+                                           Appearance="Primary" Icon="{ui:SymbolIcon Add24}"
+                                           Command="{Binding AddCameraCommand}" />
+                                <TextBlock x:Name="CameraCountText" Text="{Binding CountText, Mode=OneWay}" Margin="12,0,0,0"
+                                           VerticalAlignment="Center" HorizontalAlignment="Right"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </DockPanel>
+                            <TextBlock x:Name="NoNetworkCameraText" Text="{loc:Loc Cameras_None}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Visibility="{Binding HasNoNetworkCamera, Converter={StaticResource BooleanToVisibility}}" />
+                            <ListBox x:Name="NetworkCameraList" ItemsSource="{Binding NetworkCameras}"
+                                     AutomationProperties.Name="{loc:Loc Cameras_Tab_Network}"
+                                     SelectedItem="{Binding SelectedNetworkCamera, Mode=TwoWay}" SelectionMode="Single"
+                                     IsEnabled="{Binding CanEdit, Mode=OneWay}"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     Visibility="{Binding HasNoNetworkCamera, Converter={StaticResource InverseBooleanToVisibility}}">
+                                <!-- Read out by name, not as the record it is. -->
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding Name, Mode=OneWay}" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,4">
+                                            <TextBlock Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Address, Mode=OneWay}" Style="{StaticResource ListSecondaryText}"
+                                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </StackPanel>
+
+                        <ui:Card x:Name="CameraEditorCard" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Top" MaxWidth="640"
+                                 HorizontalAlignment="Left"
+                                 Visibility="{Binding IsEditorOpen, Converter={StaticResource BooleanToVisibility}}">
+                            <StackPanel>
+                                <TextBlock x:Name="CameraEditorTitle" Text="{Binding EditorTitle, Mode=OneWay}" Style="{StaticResource SectionTitleStyle}" />
+
+                                <TextBlock Text="{loc:Loc Cameras_Name}" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox x:Name="CameraNameInput" MaxLength="64"
+                                            IsEnabled="{Binding CanEdit, Mode=OneWay}"
+                                            Text="{Binding CameraName, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock Text="{loc:Loc Cameras_NameHelp}" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                                <TextBlock Text="{loc:Loc Cameras_Address}" Style="{StaticResource FieldLabelStyle}" />
+                                <ui:TextBox x:Name="CameraAddressInput" MaxLength="512"
+                                            IsEnabled="{Binding CanEdit, Mode=OneWay}"
+                                            Text="{Binding CameraAddress, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock Text="{loc:Loc Cameras_AddressHelp}" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                                <!-- The fixed width is on the panel: the boxes stretch inside it. -->
+                                <StackPanel Width="320" HorizontalAlignment="Left">
+                                    <TextBlock Text="{loc:Loc Cameras_UserName}" Style="{StaticResource FieldLabelStyle}" />
+                                    <ui:TextBox x:Name="CameraUserNameInput" MaxLength="64"
+                                                IsEnabled="{Binding CanEdit, Mode=OneWay}"
+                                                Text="{Binding CameraUserName, UpdateSourceTrigger=PropertyChanged}" />
+
+                                    <TextBlock Text="{loc:Loc Cameras_Password}" Style="{StaticResource FieldLabelStyle}" />
+                                    <PasswordBox x:Name="CameraPasswordInput" MaxLength="128"
+                                                 IsEnabled="{Binding CanEdit, Mode=OneWay}" />
+                                </StackPanel>
+                                <TextBlock x:Name="CameraPasswordHintText" Text="{Binding CameraPasswordHint, Mode=OneWay}"
+                                           TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <!-- An empty box keeps the saved password; this is the way to store the camera without it. -->
+                                <CheckBox x:Name="CameraClearPasswordOption" Content="{loc:Loc Cameras_ClearPassword}"
+                                          Margin="0,8,0,0"
+                                          IsChecked="{Binding ClearCameraPassword, Mode=TwoWay}"
+                                          IsEnabled="{Binding CanEdit, Mode=OneWay}"
+                                          Visibility="{Binding CameraHasPassword, Converter={StaticResource BooleanToVisibility}}" />
+
+                                <WrapPanel Margin="0,20,0,0">
+                                    <ui:Button x:Name="SaveCameraButton" Content="{loc:Loc Cameras_Save}" Appearance="Primary"
+                                               Margin="0,0,8,4"
+                                               IsEnabled="{Binding CanEdit, Mode=OneWay}"
+                                               Click="OnSaveCameraClick" />
+                                    <ui:Button x:Name="TestCameraButton" Content="{loc:Loc Cameras_Test}" Margin="0,0,8,4"
+                                               Command="{Binding TestCameraCommand}" />
+                                    <ui:Button x:Name="RemoveCameraButton" Content="{loc:Loc Cameras_Remove}" Margin="0,0,8,4"
+                                               Command="{Binding RemoveCameraCommand}" />
+                                    <ui:Button x:Name="CancelEditButton" Content="{loc:Loc Cameras_Cancel}" Margin="0,0,8,4"
+                                               IsEnabled="{Binding CanEdit, Mode=OneWay}"
+                                               Command="{Binding CancelEditCommand}" />
+                                </WrapPanel>
+                                <views:MessageBar x:Name="TestHintBar" Severity="Informational" Margin="0,8,0,0"
+                                                  Message="{Binding TestHint, Mode=OneWay}" />
+                                <ProgressBar IsIndeterminate="True" Margin="0,12,0,0" Width="320" HorizontalAlignment="Left"
+                                             Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibility}}" />
+
+                                <TextBlock Text="{loc:Loc Cameras_Note}" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </ui:Card>
+                    </Grid>
+                </StackPanel>
+            </TabItem>
+
+            <!-- Local cameras: what Windows lists, by the names the other pages show. -->
+            <TabItem x:Name="LocalTab" Header="{loc:Loc Cameras_Tab_Local}">
+                <StackPanel Margin="0,12,0,0" MaxWidth="640" HorizontalAlignment="Left">
+                    <TextBlock Text="{loc:Loc Cameras_Local_Description}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                    <WrapPanel Margin="0,12,0,8">
+                        <ui:Button x:Name="RefreshLocalButton" Content="{loc:Loc Cameras_Local_Refresh}"
+                                   Icon="{ui:SymbolIcon ArrowClockwise24}" Margin="0,0,8,4"
+                                   Command="{Binding RefreshLocalCommand}" />
+                        <ui:Button x:Name="TestLocalButton" Content="{loc:Loc Cameras_Local_Test}"
+                                   Icon="{ui:SymbolIcon Camera24}" Margin="0,0,8,4"
+                                   Command="{Binding TestLocalCommand}" />
+                    </WrapPanel>
+
+                    <views:MessageBar x:Name="LocalEmptyBar" Severity="Informational" Margin="0,0,0,8"
+                                      Message="{Binding LocalEmptyText, Mode=OneWay}" />
+                    <views:MessageBar x:Name="LocalErrorBar" Severity="Error" Margin="0,0,0,8"
+                                      Message="{Binding LocalError}" />
+                    <views:MessageBar x:Name="LocalInfoBar" Severity="Success" Margin="0,0,0,8"
+                                      Message="{Binding LocalInfo}" />
+
+                    <ListBox x:Name="LocalCameraList" ItemsSource="{Binding LocalCameras}" DisplayMemberPath="Name"
+                             AutomationProperties.Name="{loc:Loc Cameras_Tab_Local}"
+                             SelectedItem="{Binding SelectedLocalCamera, Mode=TwoWay}" SelectionMode="Single"
+                             IsEnabled="{Binding CanEdit, Mode=OneWay}" Width="400" HorizontalAlignment="Left" />
+                    <ProgressBar IsIndeterminate="True" Margin="0,12,0,0" Width="320" HorizontalAlignment="Left"
+                                 Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibility}}" />
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </StackPanel>
+</Page>

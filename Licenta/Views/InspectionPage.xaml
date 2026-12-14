@@ -84,26 +84,36 @@
                 <StackPanel Orientation="Horizontal">
                     <RadioButton x:Name="InspectionCameraLocalOption" GroupName="InspectionCameraKind" Content="{loc:Loc Camera_Kind_Local}"
                                  Margin="0,0,12,0" IsChecked="{Binding Camera.IsLocal, Mode=TwoWay}" />
-                    <!-- Offered only when an administrator set one; the tooltip says so, or shows its address. -->
+                    <!-- Offered only when an administrator set some; the tooltip says why not. -->
                     <RadioButton x:Name="InspectionCameraNetworkOption" GroupName="InspectionCameraKind" Content="{loc:Loc Camera_Kind_Network}"
                                  IsChecked="{Binding Camera.IsNetwork, Mode=TwoWay}"
                                  IsEnabled="{Binding Camera.HasNetworkCamera, Mode=OneWay}"
-                                 ToolTip="{Binding Camera.NetworkText, Mode=OneWay}" ToolTipService.ShowOnDisabled="True" />
+                                 ToolTip="{Binding Camera.NetworkHint, Mode=OneWay}" ToolTipService.ShowOnDisabled="True" />
                 </StackPanel>
-                <!-- Right under the two options: the camera the network one means. -->
-                <TextBlock x:Name="InspectionNetworkCameraText" Text="{Binding Camera.NetworkText, Mode=OneWay}"
-                           MaxWidth="260" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" FontSize="12"
-                           ToolTip="{Binding Camera.NetworkText, Mode=OneWay}"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Visibility="{Binding Camera.IsNetwork, Converter={StaticResource BooleanToVisibility}}" />
             </StackPanel>
-            <StackPanel Margin="0,0,16,4" Visibility="{Binding IsCameraSource, Converter={StaticResource BooleanToVisibility}}">
-                <StackPanel Visibility="{Binding Camera.IsLocal, Converter={StaticResource BooleanToVisibility}}">
-                    <TextBlock Text="{loc:Loc Inspection_CameraIndex}" Margin="0,0,0,4" />
-                    <ui:TextBox x:Name="InspectionCameraIndexInput" MaxLength="1" Width="64" HorizontalAlignment="Left"
-                                IsEnabled="{Binding CanChangeSettings, Mode=OneWay}"
-                                Text="{Binding CameraIndex, UpdateSourceTrigger=PropertyChanged}" />
-                </StackPanel>
+            <!-- The cameras of the kind chosen, by name; the tooltip shows the address of a network one. -->
+            <StackPanel Margin="0,0,16,4" IsEnabled="{Binding CanChangeSettings, Mode=OneWay}"
+                        Visibility="{Binding IsCameraSource, Converter={StaticResource BooleanToVisibility}}">
+                <TextBlock Text="{loc:Loc Camera_Pick}" Margin="0,0,0,4" />
+                <!-- One list per kind: switching the kind never replaces the items of a list,
+                     which would make WPF clear the pick shown. -->
+                <Grid Visibility="{Binding Camera.HasOptions, Converter={StaticResource BooleanToVisibility}}">
+                    <ComboBox x:Name="InspectionCameraPickInput" Width="240" HorizontalAlignment="Left"
+                              AutomationProperties.Name="{loc:Loc Camera_Pick}"
+                              ItemsSource="{Binding Camera.LocalCameras, Mode=OneWay}" DisplayMemberPath="Name"
+                              SelectedItem="{Binding Camera.SelectedLocalOption, Mode=TwoWay}"
+                              Visibility="{Binding Camera.IsLocal, Converter={StaticResource BooleanToVisibility}}" />
+                    <ComboBox x:Name="InspectionNetworkCameraPickInput" Width="240" HorizontalAlignment="Left"
+                              AutomationProperties.Name="{loc:Loc Camera_Pick}"
+                              ItemsSource="{Binding Camera.NetworkCameras, Mode=OneWay}" DisplayMemberPath="Name"
+                              SelectedItem="{Binding Camera.SelectedNetworkOption, Mode=TwoWay}"
+                              ToolTip="{Binding Camera.SelectedDetail, Mode=OneWay}"
+                              Visibility="{Binding Camera.IsNetwork, Converter={StaticResource BooleanToVisibility}}" />
+                </Grid>
+                <TextBlock x:Name="InspectionNoCameraText" Text="{Binding Camera.NoOptionsText, Mode=OneWay}"
+                           Width="240" TextWrapping="Wrap" FontSize="12"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Visibility="{Binding Camera.HasOptions, Converter={StaticResource InverseBooleanToVisibility}}" />
             </StackPanel>
             <StackPanel Margin="0,0,16,4" Visibility="{Binding IsCameraSource, Converter={StaticResource BooleanToVisibility}}"
                         ToolTip="{loc:Loc Inspection_AutoRecordHint}">

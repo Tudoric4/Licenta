@@ -290,6 +290,7 @@ public partial class App : Application
         services.AddScoped<InspectionPage>();
         services.AddScoped<HistoryPage>();
         services.AddScoped<UsersPage>();
+        services.AddScoped<CamerasPage>();
         services.AddScoped<SettingsPage>();
 
         builder.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions

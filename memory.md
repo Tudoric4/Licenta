@@ -1,18 +1,21 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-14: **Pasul 9, camera de rețea (RTSP)**, cerut de utilizator ca
-prim pas din „integrarea IoT”. În aceeași zi, înainte: a doua antrenare reală pe MetalParts (făcută de utilizator) și
+Ultima actualizare: 2026-12-14: **Pasul 9b, mai multe camere** (camere de rețea cu nume, pagina
+Cameras, camerele locale după nume), cerut după proba camerei cu un telefon. Înainte, în aceeași
+zi: **Pasul 9, camera de rețea (RTSP)**, cerut de utilizator ca prim pas din „integrarea IoT”. În aceeași zi, înainte: a doua antrenare reală pe MetalParts (făcută de utilizator) și
 datele adunate pentru analiza ei, în `docs/analize/`. Înainte: 2026-12-13: pragul automat, repetarea înregistrării unei antrenări,
 retragerea unui feedback, reparația SegFormer și mărunțișurile de după prima antrenare reală
 (schema 11, serverul ML 0.10.0). Înainte: 2026-12-12, harta comună și tabelul pragului (0.9.0).
 
 ## Unde suntem
 
-**Pașii 0, 1, 2, 3, 4, 5, 6, 7, 8 și 9 sunt terminați.** Pasul 9 este unul nou, adăugat pe
+**Pașii 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 și 9b sunt terminați.** Pasul 9 este unul nou, adăugat pe
 2026-12-14 la cererea utilizatorului: pe lângă camera locală, aplicația poate citi o **cameră IP
-prin RTSP**, setată de un Admin în Settings și păstrată criptat pe stație (vezi „Ce s-a făcut la
-Pasul 9”). Vechiul Pas 9 (teste cap-coadă, ghid de instalare, documentație) a devenit **Pasul
+prin RTSP**, păstrată criptat pe stație (vezi „Ce s-a făcut la Pasul 9”). Pasul 9b (aceeași zi):
+**până la 16 camere de rețea cu nume**, administrate de un Admin în pagina nouă **Cameras**
+(file Network și Local); în Dataset și Inspection se alege felul, apoi camera dintr-o listă
+(vezi „Ce s-a făcut la Pasul 9b”). Vechiul Pas 9 (teste cap-coadă, ghid de instalare, documentație) a devenit **Pasul
 10** și pornește când utilizatorul spune „fă pasul 10”. Publicarea rezultatelor prin MQTT și un
 server web propriu (broker + pagină) au fost doar discutate; nu sunt în plan și nu se încep
 fără o cerere nouă.
@@ -71,6 +74,85 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
 | 9 | Camera de rețea (RTSP): cameră IP setată de Admin, păstrată criptat pe stație, folosită în Dataset și Inspection | gata; verificat pe Windows cu un flux RTSP generat pe `127.0.0.1` (neverificat cu o cameră IP reală) |
 | 10 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ce s-a făcut la Pasul 9b — mai multe camere (2026-12-14)
+
+Cererea utilizatorului (după ce camera de rețea a mers cu un telefon): mai multe camere conectate
+și salvate, la „Local” sau „Network” o listă cu numele lor din care se alege, nume obligatoriu la
+o cameră de rețea, un tab special în panoul din stânga pentru camere, cu Network și Local.
+Branch `pas-9b-camere-multiple`. Contractul: `docs/camera-retea.md`; planul: `docs/plan.md`,
+„Pasul 9b”.
+
+**Interpretarea (de confirmat cu utilizatorul dacă voia altceva):** mai multe camere *salvate*,
+dintre care se folosește **una o dată** în fiecare pagină (nu inspecție pe mai multe camere în
+paralel). Pagina Cameras este doar pentru Admin. Cel mult 16 camere de rețea. Alegerea din
+listă nu se salvează (se ține cât rulează aplicația, pe fel de cameră).
+
+- `NetworkCameraStore`: listă de camere (`id`, `name`, adresă, utilizator, parolă) într-un
+  singur fișier criptat, forma `v2`; fișierul `v1` al Pasului 9 este citit ca o cameră cu numele
+  gazdei (camera telefonului apare ca `192.168.1.102` și poate fi redenumită). Nume obligatoriu,
+  unic fără deosebire de litere mari/mici, ≤ 64 de caractere (`NetworkCameraNames`). Parola
+  păstrată doar pentru aceeași cameră (același id, gazdă, port, utilizator). Scriere în doi pași
+  prin `network-camera.next.bin`; un fișier care există dar nu poate fi citit acum nu este
+  niciodată înlocuit.
+- `CameraSource.Network(id)`; `ICameraService.ListNetworkCamerasAsync` / `ListLocalCamerasAsync`;
+  `Licenta/Services/LocalCameraList.cs` (numele din Windows, DirectShow prin COM).
+- Pagina nouă `CamerasPage` + `CamerasViewModel` (după History, doar Admin): fila Network (listă,
+  Add camera, editor cu nume, Save, Test connection doar pe ce e salvat, cu mesaj „salvează
+  întâi”, Remove cu confirmare, Cancel) și fila Local (lista Windows, Refresh, Test). Cardul
+  camerei a fost scos din Settings (Settings a revenit la forma de dinainte de Pasul 9, cu
+  reparația derulării păstrată).
+- Dataset și Inspection: „Which camera” / „Care cameră”, câte o listă pe fel (o singură listă
+  care își schimba elementele la schimbarea felului rămânea goală în WPF).
+- Texte noi în engleză și română; fără migrare în bază, fără pachete noi.
+
+### Verificat (pe Windows, 2026-12-14)
+
+- Build: 0 erori, 0 avertismente. `dotnet list … --vulnerable --include-transitive`: nimic.
+- Testele C#: 4762 trecute, 0 picate, 3 sărite (aceleași 3 ca înainte), cu testele de integrare
+  pe LocalDB (`LICENTA_TEST_SQL`) și cele cu serverul ML real (`LICENTA_TEST_ML`).
+- Proba pe flux real (`tools/rtsp-test/probe`, adusă la API-ul nou): 48 de verificări, toate
+  trec, între care camera listată după nume fără parolă, o cameră care nu mai e salvată dă „not
+  configured” (nu se deschide alta în locul ei) și lista reală a camerelor Windows
+  (`0:USB2.0 HD UVC WebCam`).
+- Review independent (Opus): trei constatări importante, toate reparate și acoperite de teste:
+  parola tastată rămânea în casetă la alegerea altei camere (putea fi salvată la alta); o
+  salvare după o citire eșuată (fișier blocat) sau cu o parolă invalidă în fișier putea șterge
+  celelalte camere; două scrieri eșuate la rând puteau șterge singura copie. Plus: excepții COM
+  care puteau scăpa din lista camerelor locale, o sursă de anulare rămasă în Dataset, alegerea
+  pierdută după o listă goală o clipă, sarcina listei locale neobservată, numele `Camera`
+  scris în cod la migrare. Lăsate: „Test connection” cu o parolă tastată nesalvată testează
+  parola salvată (mesajul „salvează întâi” apare doar la nume/adresă/utilizator schimbate).
+- Două teste vechi (`No_picture_is_taken_while_the_stream_is_being_reopened`,
+  `A_watched_camera_shows_when_its_stream_is_being_reopened_and_when_it_is_back`) au picat câte o
+  dată în rulări complete făcute în paralel cu proba din aplicație: cursă în test (fără fir de
+  interfață, notificarea vine pe alt fir, o clipă după steag); testele așteaptă acum ambele.
+- Cu `. .\tools\test-sql.ps1 start` în aceeași fereastră, `$ErrorActionPreference` rămâne
+  `Stop`: un `dotnet test` cu ieșire pe stderr se oprește la prima linie `[FAIL]`. Pentru o
+  rulare completă de citit la sfârșit: `$ErrorActionPreference = 'Continue'` după pornire.
+- Proba din aplicație (subagent, UI Automation, bază de probă `LicentaVerify9c`, ștearsă;
+  `LicentaDb` neatinsă): A–L trec — meniul și filele, editorul (nume lipsă, nume dublat,
+  salvare, test 640 × 480), caseta de parolă golită la altă cameră / Add / Cancel, ștergerea cu
+  confirmare, camera locală după nume (test 640 × 480), Dataset și Inspection cu lista după
+  nume, textele în română, Operatorul fără Cameras, logul fără nume, adresă sau parolă. A găsit
+  lista „Which camera” goală după schimbarea felului (reparat cu câte o listă pe fel) și
+  elementele listei citite de UI Automation ca înregistrare (reparat: numele camerei).
+- A doua probă din aplicație (`LicentaVerify9d`, ștearsă), pe build-ul cu reparația: lista
+  „Which camera” arată camera aleasă la fiecare schimbare Local ↔ Network (de trei ori, în
+  Dataset și Inspection), după plecarea din pagină și după schimbarea limbii; „Open camera”
+  deschide camera aleasă (conexiune doar pe portul ei); elementele listei din Cameras sunt
+  citite ca „Line 1” / „Line 2”. Rămas (doar accesibilitate): după ce lista de rețea este
+  reîncărcată (întoarcerea din Cameras, schimbarea limbii), UI Automation nu raportează
+  selecția până la prima deschidere a listei, deși pe ecran camera aleasă apare.
+- Proba pe flux real rulată din nou pe codul final: toate cele 48 de verificări trec.
+
+**Neverificat:** citirea fișierului `v1` din aplicație (criptat pe cont; acoperită de teste),
+o cameră cu utilizator și parolă salvată din pagina Cameras (acoperită de teste și de proba pe
+flux), o cameră IP reală.
+
+**De făcut de utilizator:** la prima pornire, camera telefonului apare în Cameras → Network cu
+numele `192.168.1.102`; poate fi redenumită acolo. Fără migrare: `LicentaDb` nu are nimic de
+adus la zi.
 
 ## Ce s-a făcut la Pasul 9 — camera de rețea (RTSP), 2026-12-14
 

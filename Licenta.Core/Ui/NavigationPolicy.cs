@@ -11,6 +11,7 @@ public enum AppPage
     Training,
     Inspection,
     History,
+    Cameras,
     Users,
     Settings,
 }
@@ -30,6 +31,7 @@ public static class NavigationPolicy
         AppPage.Training,
         AppPage.Inspection,
         AppPage.History,
+        AppPage.Cameras,
         AppPage.Users,
         AppPage.Settings,
     ];

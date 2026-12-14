@@ -243,6 +243,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _camera = camera ?? throw new ArgumentNullException(nameof(camera));
         Camera = new CameraChoiceViewModel(_camera, localizer);
+        Camera.PropertyChanged += OnCameraChoiceChanged;
         _server = server ?? throw new ArgumentNullException(nameof(server));
         _awake = awake ?? throw new ArgumentNullException(nameof(awake));
         _activity = activity ?? throw new ArgumentNullException(nameof(activity));
@@ -295,11 +296,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     public string FolderText => HasFolder ? FolderPath! : Localizer[TextKeys.InspectionNoFolder];
 
-    /// <summary>Index of the local camera to open; 0 is the first one.</summary>
-    [ObservableProperty]
-    public partial int CameraIndex { get; set; }
-
-    /// <summary>Local camera or the network camera of the station.</summary>
+    /// <summary>The camera to inspect from: a local or a network one, picked from a list of names.</summary>
     public CameraChoiceViewModel Camera { get; }
 
     /// <summary>
@@ -658,9 +655,18 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         if (disposing)
         {
             _run?.Cancel();
+            Camera.PropertyChanged -= OnCameraChoiceChanged;
         }
 
         base.Dispose(disposing);
+    }
+
+    private void OnCameraChoiceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CameraChoiceViewModel.SelectedOption))
+        {
+            StartCommand.NotifyCanExecuteChanged();
+        }
     }
 
     partial void OnShowMaskChanged(bool value) => OnPropertyChanged(nameof(OverlayMask));
@@ -679,7 +685,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private bool CanChooseFolder() => !IsRunning && !IsBusy && IsFolderSource;
 
     private bool CanStart() =>
-        !IsRunning && !IsBusy && SelectedProject is { HasChampion: true } && (IsCameraSource || HasFolder);
+        !IsRunning && !IsBusy && SelectedProject is { HasChampion: true } && (IsCameraSource ? Camera.SelectedOption is not null : HasFolder);
 
     private bool CanStop() => IsRunning;
 
@@ -781,7 +787,12 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     private async Task RunCameraAsync(IInspectionSession session, int autoRecordSeconds, CancellationToken token)
     {
-        var opened = await _camera.OpenAsync(Camera.ToSource(CameraIndex), token);
+        if (Camera.ToSource() is not { } source)
+        {
+            return;
+        }
+
+        var opened = await _camera.OpenAsync(source, token);
         if (opened.Session is not { } camera)
         {
             ErrorMessage = Camera.ErrorText(opened.Status);

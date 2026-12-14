@@ -56,8 +56,27 @@ internal sealed class FakeCameraService : ICameraService
     /// <summary>What a failed open answers; null: NotFound for a local camera, Unreachable for the network one.</summary>
     public CameraOpenStatus? FailureStatus { get; set; }
 
-    /// <summary>The network camera of the station, as the pages see it; null: none is set.</summary>
-    public NetworkCameraInfo? NetworkCamera { get; set; }
+    /// <summary>The network cameras of the station, as the pages see them (in this order).</summary>
+    public List<NetworkCameraInfo> NetworkCameras { get; } = [];
+
+    /// <summary>The cameras of the computer; null: Windows could not be asked.</summary>
+    public List<LocalCameraInfo>? LocalCameras { get; set; } = [new(0, "USB camera"), new(1, "Integrated camera")];
+
+    /// <summary>Sets the only network camera of the station (null: none) and returns it.</summary>
+    public NetworkCameraInfo? SetNetworkCamera(NetworkCameraInfo? camera)
+    {
+        NetworkCameras.Clear();
+        if (camera is not null)
+        {
+            NetworkCameras.Add(camera);
+        }
+
+        return camera;
+    }
+
+    /// <summary>A network camera as the store would list it.</summary>
+    public static NetworkCameraInfo Network(string name, string address = "rtsp://192.168.1.50:554/live", string? userName = null, bool hasPassword = false) =>
+        new(Guid.NewGuid(), name, address, userName, hasPassword);
 
     /// <summary>When set, <see cref="OpenAsync"/> answers only once the test completes it: a camera that takes its time.</summary>
     public TaskCompletionSource? OpenGate { get; set; }
@@ -93,5 +112,19 @@ internal sealed class FakeCameraService : ICameraService
         return CameraOpenResult.Failed(status);
     }
 
-    public Task<NetworkCameraInfo?> GetNetworkCameraAsync(CancellationToken cancellationToken = default) => Task.FromResult(NetworkCamera);
+    public Task<IReadOnlyList<NetworkCameraInfo>> ListNetworkCamerasAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<NetworkCameraInfo>>([.. NetworkCameras]);
+
+    public Task<IReadOnlyList<LocalCameraInfo>?> ListLocalCamerasAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<LocalCameraInfo>?>(LocalCameras is null ? null : [.. LocalCameras]);
+}
+
+internal static class CameraListExtensions
+{
+    /// <summary>Adds the camera and returns it, for a test that needs its identifier.</summary>
+    public static NetworkCameraInfo AddAndReturn(this List<NetworkCameraInfo> cameras, NetworkCameraInfo camera)
+    {
+        cameras.Add(camera);
+        return camera;
+    }
 }

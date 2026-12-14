@@ -76,18 +76,35 @@
                 <StackPanel Orientation="Horizontal">
                     <RadioButton x:Name="CameraLocalOption" GroupName="DatasetCameraKind" Content="{loc:Loc Camera_Kind_Local}"
                                  Margin="0,0,12,0" IsChecked="{Binding Camera.IsLocal, Mode=TwoWay}" />
-                    <!-- Offered only when an administrator set one; the tooltip says so, or shows its address. -->
+                    <!-- Offered only when an administrator set some; the tooltip says why not. -->
                     <RadioButton x:Name="CameraNetworkOption" GroupName="DatasetCameraKind" Content="{loc:Loc Camera_Kind_Network}"
                                  IsChecked="{Binding Camera.IsNetwork, Mode=TwoWay}"
                                  IsEnabled="{Binding Camera.HasNetworkCamera, Mode=OneWay}"
-                                 ToolTip="{Binding Camera.NetworkText, Mode=OneWay}" ToolTipService.ShowOnDisabled="True" />
+                                 ToolTip="{Binding Camera.NetworkHint, Mode=OneWay}" ToolTipService.ShowOnDisabled="True" />
                 </StackPanel>
             </StackPanel>
-            <StackPanel Margin="0,0,8,4" Visibility="{Binding Camera.IsLocal, Converter={StaticResource BooleanToVisibility}}">
-                <TextBlock Text="{loc:Loc Dataset_Camera_Index}" Margin="0,0,0,4" />
-                <ui:TextBox x:Name="CameraIndexInput" MaxLength="1" Width="64" HorizontalAlignment="Left"
-                            IsEnabled="{Binding IsCameraOpen, Converter={StaticResource InverseBoolean}}"
-                            Text="{Binding CameraIndex, UpdateSourceTrigger=PropertyChanged}" />
+            <!-- The cameras of the kind chosen, by name; the tooltip shows the address of a network one. -->
+            <StackPanel Margin="0,0,8,4" IsEnabled="{Binding IsCameraOpen, Converter={StaticResource InverseBoolean}}">
+                <TextBlock Text="{loc:Loc Camera_Pick}" Margin="0,0,0,4" />
+                <!-- One list per kind: switching the kind never replaces the items of a list,
+                     which would make WPF clear the pick shown. -->
+                <Grid Visibility="{Binding Camera.HasOptions, Converter={StaticResource BooleanToVisibility}}">
+                    <ComboBox x:Name="CameraPickInput" Width="240" HorizontalAlignment="Left"
+                              AutomationProperties.Name="{loc:Loc Camera_Pick}"
+                              ItemsSource="{Binding Camera.LocalCameras, Mode=OneWay}" DisplayMemberPath="Name"
+                              SelectedItem="{Binding Camera.SelectedLocalOption, Mode=TwoWay}"
+                              Visibility="{Binding Camera.IsLocal, Converter={StaticResource BooleanToVisibility}}" />
+                    <ComboBox x:Name="NetworkCameraPickInput" Width="240" HorizontalAlignment="Left"
+                              AutomationProperties.Name="{loc:Loc Camera_Pick}"
+                              ItemsSource="{Binding Camera.NetworkCameras, Mode=OneWay}" DisplayMemberPath="Name"
+                              SelectedItem="{Binding Camera.SelectedNetworkOption, Mode=TwoWay}"
+                              ToolTip="{Binding Camera.SelectedDetail, Mode=OneWay}"
+                              Visibility="{Binding Camera.IsNetwork, Converter={StaticResource BooleanToVisibility}}" />
+                </Grid>
+                <TextBlock x:Name="NoCameraText" Text="{Binding Camera.NoOptionsText, Mode=OneWay}"
+                           Width="240" TextWrapping="Wrap" FontSize="12"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Visibility="{Binding Camera.HasOptions, Converter={StaticResource InverseBooleanToVisibility}}" />
             </StackPanel>
             <ui:Button x:Name="OpenCameraButton" Content="{loc:Loc Dataset_Camera_Open}"
                        Icon="{ui:SymbolIcon Camera24}" Margin="0,0,8,4" VerticalAlignment="Bottom"

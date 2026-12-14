@@ -711,6 +711,51 @@ RTSP, la fel în pagina Dataset (poze pentru dataset) și în pagina Inspection 
 - Parola nu apare în fișierul de pe disc în clar, în log sau în vreo proprietate afișată.
 - Testele trec, inclusiv proba cu un flux RTSP real pe `127.0.0.1` (cu și fără parolă).
 
+## Pasul 9b — Mai multe camere
+
+Pas adăugat pe 2026-12-14, la cererea utilizatorului, după ce camera de rețea a fost probată cu
+un telefon: mai multe camere salvate deodată, alese după nume, și o pagină proprie pentru ele.
+Contractul complet este în `docs/camera-retea.md`.
+
+**Scop.** O stație păstrează mai multe camere de rețea, fiecare cu un nume obligatoriu. În
+paginile Dataset și Inspection se alege felul („Local” sau „Network”), apoi camera, dintr-o
+listă cu numele lor. Camerele se administrează într-o pagină nouă, „Cameras”, cu două file:
+Network și Local.
+
+**Decizii.**
+
+| Decizie | Motiv |
+|---|---|
+| Cel mult **16** camere de rețea pe stație, într-un singur fișier criptat (forma `v2`); fișierul Pasului 9 este citit ca o cameră cu numele gazdei | Interpretarea cererii: „mai multe camere salvate”, nu inspecție pe mai multe camere deodată; vechea cameră nu se pierde |
+| Se folosește **o singură cameră o dată** în fiecare pagină, aleasă din listă | Cererea: „să poți da click pe cea care îți trebuie” |
+| Numele este obligatoriu, unic pe stație (fără deosebire între litere mari și mici), cel mult 64 de caractere | Camera este aleasă după nume |
+| Pagina „Cameras” este doar pentru **Admin**, după History în meniu; cardul din Settings a fost mutat acolo | Cererea: un tab special în panoul din stânga; doar Adminul schimbă camere |
+| Camerele locale apar cu numele din Windows (DirectShow), în ordinea în care le deschide OpenCV | Numărul camerei nu spunea care este |
+| Alegerea din listă se ține în memorie, pe fel de cameră; nu se salvează | O alegere salvată ar putea indica o cameră care nu mai există |
+| Ștergerea unei camere cere confirmare; „Test connection” este oferit doar pentru ce este salvat, iar un mesaj spune când trebuie salvat întâi | Cerut după proba Pasului 9 (butonul de test fără explicație) |
+
+**Livrabile.**
+
+- `NetworkCameraStore`: listă, nume, identificator, limita de 16, migrarea fișierului vechi,
+  scrierea în doi pași (`network-camera.next.bin`); `CameraSource.Network(id)`.
+- `ICameraService.ListNetworkCamerasAsync` și `ListLocalCamerasAsync`;
+  `Licenta/Services/LocalCameraList.cs` (enumerarea DirectShow).
+- `CamerasViewModel` și pagina `CamerasPage` (file Network și Local: listă, editor, Save, Test
+  connection, Remove cu confirmare, Cancel; lista camerelor locale cu Refresh și Test).
+- `CameraChoiceViewModel`: listele, alegerea pe fel, camera nou adăugată devine implicită.
+- Paginile Dataset și Inspection: lista „Which camera” în locul numărului camerei.
+- Texte în engleză și română; `docs/camera-retea.md` adus la zi.
+
+**Gata când.**
+
+- Adminul adaugă câteva camere cu nume, le schimbă, le testează și le șterge (cu confirmare);
+  un nume lipsă sau dublat și a 17-a cameră sunt refuzate cu mesaj.
+- Dataset și Inspection arată camerele de felul ales, după nume, și o deschid pe cea aleasă.
+- Camera salvată de Pasul 9 apare după actualizare, cu parola ei.
+- Un Operator nu vede pagina Cameras, iar depozitul îi refuză orice schimbare.
+- Nimic din nume, adresă, utilizator sau parolă nu ajunge în log; parola nu apare în fișier în
+  clar și nu trece de la o cameră la alta.
+
 ## Pasul 10 — Finalizare
 
 **Scop.** Proiectul poate fi instalat, prezentat și predat.

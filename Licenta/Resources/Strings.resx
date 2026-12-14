@@ -780,9 +780,6 @@
   <data name="Dataset_Camera_Open" xml:space="preserve">
     <value>Camera</value>
   </data>
-  <data name="Dataset_Camera_Index" xml:space="preserve">
-    <value>Camera no.</value>
-  </data>
   <data name="Dataset_Camera_Title" xml:space="preserve">
     <value>Camera</value>
   </data>
@@ -1596,9 +1593,6 @@
   <data name="Inspection_NoFolder" xml:space="preserve">
     <value>No folder chosen.</value>
   </data>
-  <data name="Inspection_CameraIndex" xml:space="preserve">
-    <value>Camera number</value>
-  </data>
   <data name="Inspection_Start" xml:space="preserve">
     <value>Start inspection</value>
   </data>
@@ -2038,10 +2032,10 @@
     <value>Network</value>
   </data>
   <data name="Camera_Network_NotSet" xml:space="preserve">
-    <value>No network camera is set. An administrator sets it in Settings.</value>
+    <value>No network camera is set. An administrator adds them on the Cameras page.</value>
   </data>
   <data name="Camera_Err_NotConfigured" xml:space="preserve">
-    <value>No network camera is set on this computer. An administrator sets it in Settings.</value>
+    <value>This network camera is no longer set on this computer. An administrator sets the cameras on the Cameras page.</value>
   </data>
   <data name="Camera_Err_Unreachable" xml:space="preserve">
     <value>The network camera could not be reached. Check that it is on, that the address and the credentials are right, and that the network works.</value>
@@ -2052,67 +2046,142 @@
   <data name="Camera_Reconnecting" xml:space="preserve">
     <value>The camera stopped sending pictures; the one shown is the last received. Reconnecting…</value>
   </data>
-  <data name="Settings_Camera_Title" xml:space="preserve">
-    <value>Network camera</value>
-  </data>
-  <data name="Settings_Camera_Description" xml:space="preserve">
-    <value>An IP camera that this computer reads over RTSP, for the Dataset and Inspection pages. It is kept for this computer and this Windows account only.</value>
-  </data>
-  <data name="Settings_Camera_Address" xml:space="preserve">
+  <data name="Cameras_Address" xml:space="preserve">
     <value>Address</value>
   </data>
-  <data name="Settings_Camera_AddressHelp" xml:space="preserve">
+  <data name="Cameras_AddressHelp" xml:space="preserve">
     <value>For example rtsp://192.168.1.50:554/stream. Only rtsp:// or rtsps:// addresses. The user name and the password go in the fields below, never in the address.</value>
   </data>
-  <data name="Settings_Camera_UserName" xml:space="preserve">
+  <data name="Cameras_UserName" xml:space="preserve">
     <value>User name (optional)</value>
   </data>
-  <data name="Settings_Camera_Password" xml:space="preserve">
+  <data name="Cameras_Password" xml:space="preserve">
     <value>Password (optional)</value>
   </data>
-  <data name="Settings_Camera_PasswordKept" xml:space="preserve">
+  <data name="Cameras_PasswordKept" xml:space="preserve">
     <value>A password is saved. Leave the field empty to keep it; it is kept only for the same camera and user name.</value>
   </data>
-  <data name="Settings_Camera_PasswordNone" xml:space="preserve">
+  <data name="Cameras_PasswordNone" xml:space="preserve">
     <value>No password is saved.</value>
   </data>
-  <data name="Settings_Camera_ClearPassword" xml:space="preserve">
+  <data name="Cameras_ClearPassword" xml:space="preserve">
     <value>Remove the saved password</value>
   </data>
-  <data name="Settings_Camera_Save" xml:space="preserve">
+  <data name="Cameras_Save" xml:space="preserve">
     <value>Save camera</value>
   </data>
-  <data name="Settings_Camera_Test" xml:space="preserve">
+  <data name="Cameras_Test" xml:space="preserve">
     <value>Test connection</value>
   </data>
-  <data name="Settings_Camera_Remove" xml:space="preserve">
+  <data name="Cameras_Remove" xml:space="preserve">
     <value>Remove camera</value>
   </data>
-  <data name="Settings_Camera_Note" xml:space="preserve">
+  <data name="Cameras_Note" xml:space="preserve">
     <value>RTSP is not encrypted: keep the camera on the production line's own network.</value>
   </data>
-  <data name="Settings_Camera_Saved" xml:space="preserve">
-    <value>The network camera was saved.</value>
+  <data name="Cameras_Saved" xml:space="preserve">
+    <value>The camera was saved.</value>
   </data>
-  <data name="Settings_Camera_SavedPasswordDropped" xml:space="preserve">
+  <data name="Cameras_SavedPasswordDropped" xml:space="preserve">
     <value>The network camera was saved without a password: the address or the user name changed, so the saved password was not kept. Type the password again if the camera needs one.</value>
   </data>
-  <data name="Settings_Camera_Removed" xml:space="preserve">
-    <value>The network camera was removed.</value>
-  </data>
-  <data name="Settings_Camera_Err_Address" xml:space="preserve">
+  <data name="Cameras_Err_Address" xml:space="preserve">
     <value>The address is not valid. It must look like rtsp://host:port/path, without a user name or a password in it.</value>
   </data>
-  <data name="Settings_Camera_Err_Credentials" xml:space="preserve">
+  <data name="Cameras_Err_Credentials" xml:space="preserve">
     <value>The user name or the password cannot be used. A password needs a user name; the user name has at most 64 characters and no spaces, the password at most 128.</value>
   </data>
-  <data name="Settings_Camera_Err_Storage" xml:space="preserve">
+  <data name="Cameras_Err_Storage" xml:space="preserve">
     <value>The network camera could not be saved on this computer.</value>
   </data>
-  <data name="Settings_Camera_TestOk" xml:space="preserve">
+  <data name="Cameras_TestOk" xml:space="preserve">
     <value>The camera answered: {0} × {1} pixels.</value>
   </data>
-  <data name="Settings_Camera_TestNoPicture" xml:space="preserve">
+  <data name="Cameras_TestNoPicture" xml:space="preserve">
     <value>The camera accepted the connection but sent no usable picture.</value>
+  </data>
+  <data name="Nav_Cameras" xml:space="preserve">
+    <value>Cameras</value>
+  </data>
+  <data name="Cameras_Description" xml:space="preserve">
+    <value>The cameras this computer can use. The Dataset and Inspection pages show them by name: pick the kind (local or network), then the camera.</value>
+  </data>
+  <data name="Cameras_Tab_Network" xml:space="preserve">
+    <value>Network cameras</value>
+  </data>
+  <data name="Cameras_Tab_Local" xml:space="preserve">
+    <value>Local cameras</value>
+  </data>
+  <data name="Cameras_Network_Description" xml:space="preserve">
+    <value>IP cameras read over RTSP. They are kept for this computer and this Windows account only.</value>
+  </data>
+  <data name="Cameras_Count" xml:space="preserve">
+    <value>Saved: {0} of {1}</value>
+  </data>
+  <data name="Cameras_Add" xml:space="preserve">
+    <value>Add camera</value>
+  </data>
+  <data name="Cameras_None" xml:space="preserve">
+    <value>No network camera is set yet. Add one with its name and its RTSP address.</value>
+  </data>
+  <data name="Cameras_NewTitle" xml:space="preserve">
+    <value>New network camera</value>
+  </data>
+  <data name="Cameras_EditTitle" xml:space="preserve">
+    <value>Network camera</value>
+  </data>
+  <data name="Cameras_Name" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="Cameras_NameHelp" xml:space="preserve">
+    <value>Required. The other pages show the cameras by this name, for example "Line 1 - end of belt".</value>
+  </data>
+  <data name="Cameras_Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="Cameras_TestSaveFirst" xml:space="preserve">
+    <value>Save the changes first: Test connection works on the saved camera.</value>
+  </data>
+  <data name="Cameras_Removed" xml:space="preserve">
+    <value>The camera "{0}" was removed.</value>
+  </data>
+  <data name="Cameras_RemoveConfirmTitle" xml:space="preserve">
+    <value>Remove the camera?</value>
+  </data>
+  <data name="Cameras_RemoveConfirmMessage" xml:space="preserve">
+    <value>The camera "{0}" and its credentials will be removed from this computer.</value>
+  </data>
+  <data name="Cameras_Err_Name" xml:space="preserve">
+    <value>Give the camera a name of at most 64 characters, without line breaks.</value>
+  </data>
+  <data name="Cameras_Err_DuplicateName" xml:space="preserve">
+    <value>Another camera already has this name. Choose a different one.</value>
+  </data>
+  <data name="Cameras_Err_TooMany" xml:space="preserve">
+    <value>This computer already has the most network cameras it can keep. Remove one to add another.</value>
+  </data>
+  <data name="Cameras_Err_NotFound" xml:space="preserve">
+    <value>The camera was removed meanwhile. The list was read again.</value>
+  </data>
+  <data name="Cameras_Local_Description" xml:space="preserve">
+    <value>The cameras of this computer, as Windows names them. After plugging one in, refresh the list.</value>
+  </data>
+  <data name="Cameras_Local_Refresh" xml:space="preserve">
+    <value>Refresh list</value>
+  </data>
+  <data name="Cameras_Local_Test" xml:space="preserve">
+    <value>Test camera</value>
+  </data>
+  <data name="Cameras_Local_ListFailed" xml:space="preserve">
+    <value>Windows did not list the cameras of this computer. The other pages offer the first camera under a generic name.</value>
+  </data>
+  <data name="Camera_Local_None" xml:space="preserve">
+    <value>No camera was found on this computer.</value>
+  </data>
+  <data name="Camera_Local_Generic" xml:space="preserve">
+    <value>Camera {0}</value>
+  </data>
+  <data name="Camera_Pick" xml:space="preserve">
+    <value>Which camera</value>
   </data>
 </root>

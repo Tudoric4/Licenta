@@ -5,9 +5,17 @@ using Licenta.Core.Ui;
 
 namespace Licenta.Core.ViewModels;
 
+/// <summary>One camera the user can pick: a local one by its index, or a network one by its identifier.</summary>
+/// <param name="Detail">The address of a network camera (never with credentials); null for a local one.</param>
+public sealed record CameraOption(CameraSource Source, string Name, string? Detail)
+{
+    public override string ToString() => Name;
+}
+
 /// <summary>
-/// The choice between a local camera and the network camera of the station, as the Dataset and
-/// the Inspection pages offer it. The address shown never contains credentials.
+/// The choice of camera on the Dataset and the Inspection pages: first the kind (local or
+/// network), then one camera of that kind from a list of names. The lists are read again at every
+/// visit of the page; what the user picked stays picked while it still exists.
 /// </summary>
 public sealed partial class CameraChoiceViewModel : ObservableObject
 {
@@ -18,6 +26,18 @@ public sealed partial class CameraChoiceViewModel : ObservableObject
     private bool _chosen;
     private bool _synchronizing;
 
+    /// <summary>False until the first refresh: before it, every network camera is "new".</summary>
+    private bool _loaded;
+
+    private CameraOption? _selectedLocal;
+    private CameraOption? _selectedNetwork;
+
+    /// <summary>The network camera last picked; kept while the list is empty for a moment.</summary>
+    private CameraSource? _networkPick;
+    private IReadOnlyList<LocalCameraInfo>? _localInfo = [];
+    /// <summary>Every network camera seen by this page; identifiers are never reused.</summary>
+    private readonly HashSet<Guid> _seenNetwork = [];
+
     /// <summary>The open camera whose state is shown; null when none is open.</summary>
     private ICameraSession? _watched;
 
@@ -27,9 +47,9 @@ public sealed partial class CameraChoiceViewModel : ObservableObject
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
     }
 
-    /// <summary>True: the network camera of the station; false: a local camera, by its number.</summary>
+    /// <summary>True: a network camera of the station; false: a camera of this computer.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsLocal))]
+    [NotifyPropertyChangedFor(nameof(IsLocal), nameof(Options), nameof(SelectedOption), nameof(SelectedDetail), nameof(HasOptions), nameof(NoOptionsText))]
     public partial bool IsNetwork { get; set; }
 
     public bool IsLocal
@@ -38,15 +58,97 @@ public sealed partial class CameraChoiceViewModel : ObservableObject
         set => IsNetwork = !value;
     }
 
-    /// <summary>The address of the network camera set on this station, without credentials; null when none is set.</summary>
+    /// <summary>The cameras of this computer, in index order.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNetworkCamera), nameof(NetworkText))]
-    public partial string? NetworkAddress { get; private set; }
+    [NotifyPropertyChangedFor(nameof(Options), nameof(HasOptions), nameof(NoOptionsText))]
+    public partial IReadOnlyList<CameraOption> LocalCameras { get; private set; } = [];
 
-    public bool HasNetworkCamera => NetworkAddress is not null;
+    /// <summary>The network cameras of the station, ordered by name.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Options), nameof(HasNetworkCamera), nameof(NetworkHint), nameof(HasOptions), nameof(NoOptionsText))]
+    public partial IReadOnlyList<CameraOption> NetworkCameras { get; private set; } = [];
 
-    /// <summary>The address, or the text that says no network camera is set.</summary>
-    public string NetworkText => NetworkAddress ?? _localizer[TextKeys.CameraNetworkNotSet];
+    /// <summary>The cameras of the kind chosen: the list the user picks from.</summary>
+    public IReadOnlyList<CameraOption> Options => IsNetwork ? NetworkCameras : LocalCameras;
+
+    public bool HasOptions => Options.Count > 0;
+
+    public bool HasNetworkCamera => NetworkCameras.Count > 0;
+
+    /// <summary>Why the network kind cannot be chosen; null when it can.</summary>
+    public string? NetworkHint => HasNetworkCamera ? null : _localizer[TextKeys.CameraNetworkNotSet];
+
+    /// <summary>Shown instead of the list when it is empty; null otherwise.</summary>
+    public string? NoOptionsText => HasOptions ? null : _localizer[IsNetwork ? TextKeys.CameraNetworkNotSet : TextKeys.CameraLocalNone];
+
+    /// <summary>The camera picked in the list of the kind chosen.</summary>
+    public CameraOption? SelectedOption
+    {
+        get => IsNetwork ? _selectedNetwork : _selectedLocal;
+        set => Pick(value, IsNetwork);
+    }
+
+    /// <summary>
+    /// The local camera picked. The pages bind one list per kind, so a change of kind never
+    /// replaces the items of a list: a WPF list whose items are replaced clears its selection
+    /// after the new value was shown, and the pick would look lost.
+    /// </summary>
+    public CameraOption? SelectedLocalOption
+    {
+        get => _selectedLocal;
+        set => Pick(value, network: false);
+    }
+
+    /// <summary>The network camera picked; see <see cref="SelectedLocalOption"/>.</summary>
+    public CameraOption? SelectedNetworkOption
+    {
+        get => _selectedNetwork;
+        set => Pick(value, network: true);
+    }
+
+    /// <summary>
+    /// A list control may set null while its items are replaced; that is not a choice of the user
+    /// and is ignored, as is a camera of another list.
+    /// </summary>
+    private void Pick(CameraOption? value, bool network)
+    {
+        var list = network ? NetworkCameras : LocalCameras;
+        var current = network ? _selectedNetwork : _selectedLocal;
+        if (value is null && current is not null && SynchronizationContext.Current is { } ui)
+        {
+            // The list cleared itself while its items were replaced (new names after a language
+            // change, for example): the pick is shown again once it has finished.
+            ui.Post(_ => NotifyPicks(), null);
+        }
+
+        if (value is null || !list.Contains(value) || Equals(value, current))
+        {
+            return;
+        }
+
+        if (network)
+        {
+            _selectedNetwork = value;
+            _networkPick = value.Source;
+        }
+        else
+        {
+            _selectedLocal = value;
+        }
+
+        NotifyPicks();
+    }
+
+    private void NotifyPicks()
+    {
+        OnPropertyChanged(nameof(SelectedLocalOption));
+        OnPropertyChanged(nameof(SelectedNetworkOption));
+        OnPropertyChanged(nameof(SelectedOption));
+        OnPropertyChanged(nameof(SelectedDetail));
+    }
+
+    /// <summary>The address of the network camera picked; null for a local one.</summary>
+    public string? SelectedDetail => SelectedOption?.Detail;
 
     /// <summary>
     /// True while the open camera's stream is broken and is being opened again: the picture on
@@ -59,40 +161,67 @@ public sealed partial class CameraChoiceViewModel : ObservableObject
     /// <summary>The notice shown while <see cref="IsReconnecting"/>; null otherwise.</summary>
     public string? ReconnectingMessage => IsReconnecting ? _localizer[TextKeys.CameraReconnecting] : null;
 
-    /// <summary>The camera to open for the choice shown, with the number the page holds for a local one.</summary>
-    public CameraSource ToSource(int localIndex) => IsNetwork ? CameraSource.Network : CameraSource.Local(localIndex);
+    /// <summary>The camera to open for the choice shown; null when the list is empty.</summary>
+    public CameraSource? ToSource() => SelectedOption?.Source;
 
     /// <summary>
-    /// Reads what is set on the station. Until the user chooses, the network camera is offered
-    /// first when one is set, and again whenever it is set anew or to another address; without
-    /// one, the choice goes back to the local camera.
+    /// Reads the cameras of this computer and of the station. Until the user chooses a kind, a
+    /// network camera is offered first when there is one, and again whenever one is added: the
+    /// new one is then the one picked. Without network cameras the choice goes back to the local
+    /// ones.
     /// </summary>
     public async Task RefreshAsync(CancellationToken cancellationToken = default)
     {
-        NetworkCameraInfo? info;
+        IReadOnlyList<LocalCameraInfo>? local;
+        IReadOnlyList<NetworkCameraInfo> network;
         try
         {
-            info = await _camera.GetNetworkCameraAsync(cancellationToken);
+            var localTask = _camera.ListLocalCamerasAsync(cancellationToken);
+            network = await _camera.ListNetworkCamerasAsync(cancellationToken);
+            local = await localTask;
         }
         catch (OperationCanceledException)
         {
             return;
         }
 
-        // A camera that was just set, or set to another address, is offered first again: the
-        // earlier choice was made without it.
-        if (!string.Equals(NetworkAddress, info?.Address, StringComparison.Ordinal))
+        // Compared with every camera seen so far, not only the last list: a list that came back
+        // empty once (a file that could not be read) does not make all cameras look new.
+        var added = _loaded
+            ? network.FirstOrDefault(camera => !_seenNetwork.Contains(camera.Id))
+            : null;
+        _loaded = true;
+        _localInfo = local;
+        foreach (var camera in network)
         {
+            _seenNetwork.Add(camera.Id);
+        }
+
+        var previousLocal = _selectedLocal?.Source;
+        var previousNetwork = added is not null ? CameraSource.Network(added.Id) : _selectedNetwork?.Source ?? _networkPick;
+        LocalCameras = BuildLocal(local, _localizer);
+        NetworkCameras = BuildNetwork(network);
+        _selectedLocal = LocalCameras.FirstOrDefault(option => option.Source == previousLocal) ?? (LocalCameras.Count > 0 ? LocalCameras[0] : null);
+        _selectedNetwork = NetworkCameras.FirstOrDefault(option => option.Source == previousNetwork) ?? (NetworkCameras.Count > 0 ? NetworkCameras[0] : null);
+        if (_selectedNetwork is not null)
+        {
+            _networkPick = _selectedNetwork.Source;
+        }
+
+        if (added is not null)
+        {
+            // The earlier choice was made without this camera.
             _chosen = false;
         }
 
-        NetworkAddress = info?.Address;
-        if (!_chosen || info is null)
+        if (!_chosen || !HasNetworkCamera)
         {
             _synchronizing = true;
-            IsNetwork = info is not null;
+            IsNetwork = HasNetworkCamera;
             _synchronizing = false;
         }
+
+        NotifyPicks();
     }
 
     /// <summary>The message for a camera that was not opened.</summary>
@@ -106,10 +235,15 @@ public sealed partial class CameraChoiceViewModel : ObservableObject
     /// <summary>The message for a camera that stopped delivering pictures while it was in use.</summary>
     public string LostText => _localizer[TextKeys.CameraErrorLost];
 
-    /// <summary>After the interface language changed.</summary>
+    /// <summary>After the interface language changed: the generic names of local cameras are texts too.</summary>
     public void RefreshTexts()
     {
-        OnPropertyChanged(nameof(NetworkText));
+        var previousLocal = _selectedLocal?.Source;
+        LocalCameras = BuildLocal(_localInfo, _localizer);
+        _selectedLocal = LocalCameras.FirstOrDefault(option => option.Source == previousLocal) ?? (LocalCameras.Count > 0 ? LocalCameras[0] : null);
+        NotifyPicks();
+        OnPropertyChanged(nameof(NetworkHint));
+        OnPropertyChanged(nameof(NoOptionsText));
         OnPropertyChanged(nameof(ReconnectingMessage));
     }
 
@@ -130,6 +264,32 @@ public sealed partial class CameraChoiceViewModel : ObservableObject
         _watched = null;
         IsReconnecting = false;
     }
+
+    /// <summary>
+    /// One option per camera Windows lists. A camera without a name, and the only option offered
+    /// when Windows could not be asked, get a generic one; two cameras with the same name are told
+    /// apart by their number.
+    /// </summary>
+    internal static CameraOption[] BuildLocal(IReadOnlyList<LocalCameraInfo>? cameras, ILocalizer localizer)
+    {
+        cameras ??= [new LocalCameraInfo(0, string.Empty)];
+        return cameras
+            .Select(camera =>
+            {
+                var generic = localizer.Format(TextKeys.CameraLocalGeneric, camera.Index + 1);
+                if (camera.Name.Length == 0)
+                {
+                    return new CameraOption(CameraSource.Local(camera.Index), generic, null);
+                }
+
+                var shared = cameras.Count(other => string.Equals(other.Name, camera.Name, StringComparison.OrdinalIgnoreCase)) > 1;
+                return new CameraOption(CameraSource.Local(camera.Index), shared ? $"{camera.Name} ({camera.Index + 1})" : camera.Name, null);
+            })
+            .ToArray();
+    }
+
+    private static CameraOption[] BuildNetwork(IReadOnlyList<NetworkCameraInfo> cameras) =>
+        cameras.Select(static camera => new CameraOption(CameraSource.Network(camera.Id), camera.Name, camera.Address)).ToArray();
 
     private async Task FollowAsync(ICameraSession session)
     {

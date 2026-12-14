@@ -64,65 +64,6 @@
                 </StackPanel>
             </ui:Card>
 
-            <!-- Administrators only: the network camera of this computer (docs/camera-retea.md). -->
-            <ui:Card x:Name="NetworkCameraCard" Margin="0,0,0,16"
-                     Visibility="{Binding IsAdministrator, Converter={StaticResource BooleanToVisibility}}">
-                <StackPanel>
-                    <TextBlock Text="{loc:Loc Settings_Camera_Title}" Style="{StaticResource SectionTitleStyle}" />
-                    <TextBlock Text="{loc:Loc Settings_Camera_Description}" TextWrapping="Wrap"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-
-                    <TextBlock Text="{loc:Loc Settings_Camera_Address}" Style="{StaticResource FieldLabelStyle}" />
-                    <ui:TextBox x:Name="CameraAddressInput" MaxLength="512"
-                                IsEnabled="{Binding CanEditCamera, Mode=OneWay}"
-                                Text="{Binding CameraAddress, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBlock Text="{loc:Loc Settings_Camera_AddressHelp}" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-
-                    <!-- The fixed width is on the panel: the boxes stretch inside it. -->
-                    <StackPanel Width="320" HorizontalAlignment="Left">
-                        <TextBlock Text="{loc:Loc Settings_Camera_UserName}" Style="{StaticResource FieldLabelStyle}" />
-                        <ui:TextBox x:Name="CameraUserNameInput" MaxLength="64"
-                                    IsEnabled="{Binding CanEditCamera, Mode=OneWay}"
-                                    Text="{Binding CameraUserName, UpdateSourceTrigger=PropertyChanged}" />
-
-                        <TextBlock Text="{loc:Loc Settings_Camera_Password}" Style="{StaticResource FieldLabelStyle}" />
-                        <PasswordBox x:Name="CameraPasswordInput" MaxLength="128"
-                                     IsEnabled="{Binding CanEditCamera, Mode=OneWay}" />
-                    </StackPanel>
-                    <TextBlock x:Name="CameraPasswordHintText" Text="{Binding CameraPasswordHint, Mode=OneWay}"
-                               TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <!-- An empty box keeps the saved password; this is the way to store the camera without it. -->
-                    <CheckBox x:Name="CameraClearPasswordOption" Content="{loc:Loc Settings_Camera_ClearPassword}"
-                              Margin="0,8,0,0"
-                              IsChecked="{Binding ClearCameraPassword, Mode=TwoWay}"
-                              IsEnabled="{Binding CanEditCamera, Mode=OneWay}"
-                              Visibility="{Binding CameraHasPassword, Converter={StaticResource BooleanToVisibility}}" />
-
-                    <views:MessageBar x:Name="CameraErrorBar" Severity="Error" Margin="0,16,0,0"
-                                Message="{Binding CameraError}" />
-                    <views:MessageBar x:Name="CameraInfoBar" Severity="Success" Margin="0,16,0,0"
-                                Message="{Binding CameraInfo}" />
-
-                    <WrapPanel Margin="0,20,0,0">
-                        <ui:Button x:Name="SaveCameraButton" Content="{loc:Loc Settings_Camera_Save}" Appearance="Primary"
-                                   Margin="0,0,8,4"
-                                   IsEnabled="{Binding CanEditCamera, Mode=OneWay}"
-                                   Click="OnSaveCameraClick" />
-                        <ui:Button x:Name="TestCameraButton" Content="{loc:Loc Settings_Camera_Test}" Margin="0,0,8,4"
-                                   Command="{Binding TestCameraCommand}" />
-                        <ui:Button x:Name="RemoveCameraButton" Content="{loc:Loc Settings_Camera_Remove}" Margin="0,0,8,4"
-                                   Command="{Binding RemoveCameraCommand}" />
-                    </WrapPanel>
-                    <ProgressBar IsIndeterminate="True" Margin="0,12,0,0" Width="320" HorizontalAlignment="Left"
-                                 Visibility="{Binding IsCameraBusy, Converter={StaticResource BooleanToVisibility}}" />
-
-                    <TextBlock Text="{loc:Loc Settings_Camera_Note}" TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-            </ui:Card>
-
             <views:MessageBar Severity="Informational"
                         Message="{Binding AutoLockText, Mode=OneWay}" />
     </StackPanel>

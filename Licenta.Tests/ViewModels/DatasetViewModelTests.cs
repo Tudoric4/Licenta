@@ -706,8 +706,9 @@ public sealed class DatasetViewModelTests : IDisposable
     [Fact]
     public async Task Opening_the_camera_starts_the_preview_and_allows_taking_pictures()
     {
+        _camera.LocalCameras = [new(0, "A"), new(1, "B"), new(2, "C")];
         await OpenAsync();
-        _vm.CameraIndex = 2;
+        _vm.Camera.SelectedOption = _vm.Camera.Options[2];
 
         await _vm.OpenCameraAsync();
 
@@ -719,20 +720,18 @@ public sealed class DatasetViewModelTests : IDisposable
         Assert.Same(_camera.Session.Frame, _vm.GetCameraPreviewFrame(null));
     }
 
-    [Theory]
-    [InlineData(-3, 0)]
-    [InlineData(0, 0)]
-    [InlineData(5, 5)]
-    [InlineData(99, 9)]
-    [InlineData(int.MaxValue, 9)]
-    public async Task The_camera_index_is_kept_in_range(int typed, int opened)
+    [Fact]
+    public async Task Without_a_camera_to_pick_nothing_can_be_opened()
     {
+        _camera.LocalCameras = [];
         await OpenAsync();
-        _vm.CameraIndex = typed;
 
+        Assert.Null(_vm.Camera.SelectedOption);
+        Assert.False(_vm.OpenCameraCommand.CanExecute(null));
         await _vm.OpenCameraAsync();
 
-        Assert.Equal([opened], _camera.Opened);
+        Assert.Empty(_camera.Sources);
+        Assert.False(_vm.IsCameraOpen);
     }
 
     [Fact]
@@ -1633,22 +1632,24 @@ public sealed class DatasetViewModelTests : IDisposable
         Assert.True(_vm.Camera.IsLocal);
         Assert.False(_vm.Camera.IsNetwork);
         Assert.False(_vm.Camera.HasNetworkCamera);
-        Assert.Equal(TextKeys.CameraNetworkNotSet, _vm.Camera.NetworkText);
+        Assert.Equal(TextKeys.CameraNetworkNotSet, _vm.Camera.NetworkHint);
     }
 
     [Fact]
     public async Task A_network_camera_set_on_the_station_is_offered_first_and_opened_as_such()
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", "operator1", HasPassword: true);
+        _camera.NetworkCameras.Add(FakeCameraService.Network("Line 1", "rtsp://192.168.1.50:554/live", "operator1", hasPassword: true));
+        var line2 = _camera.NetworkCameras.AddAndReturn(FakeCameraService.Network("Line 2", "rtsp://192.168.1.51:554/live"));
         await OpenAsync();
-        _vm.CameraIndex = 4;
 
         Assert.True(_vm.Camera.IsNetwork);
-        Assert.Equal("rtsp://192.168.1.50:554/live", _vm.Camera.NetworkText);
+        Assert.Equal(["Line 1", "Line 2"], _vm.Camera.Options.Select(option => option.Name));
+        _vm.Camera.SelectedOption = _vm.Camera.Options[1];
+        Assert.Equal("rtsp://192.168.1.51:554/live", _vm.Camera.SelectedDetail);
 
         await _vm.OpenCameraAsync();
 
-        Assert.Equal([CameraSource.Network], _camera.Sources);
+        Assert.Equal([CameraSource.Network(line2.Id)], _camera.Sources);
         Assert.Empty(_camera.Opened);
         Assert.True(_vm.IsCameraOpen);
     }
@@ -1656,10 +1657,10 @@ public sealed class DatasetViewModelTests : IDisposable
     [Fact]
     public async Task The_users_choice_of_the_local_camera_survives_coming_back_to_the_page()
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        _camera.SetNetworkCamera(FakeCameraService.Network("Line 1"));
         await OpenAsync();
         _vm.Camera.IsLocal = true;
-        _vm.CameraIndex = 1;
+        _vm.Camera.SelectedOption = _vm.Camera.Options[1];
 
         await _vm.OnNavigatedToAsync();
         await _vm.OpenCameraAsync();
@@ -1671,10 +1672,10 @@ public sealed class DatasetViewModelTests : IDisposable
     [Fact]
     public async Task A_network_camera_that_was_removed_sends_the_choice_back_to_the_local_one()
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        _camera.SetNetworkCamera(FakeCameraService.Network("Line 1"));
         await OpenAsync();
         _vm.Camera.IsNetwork = true;
-        _camera.NetworkCamera = null;
+        _camera.SetNetworkCamera(null);
 
         await _vm.OnNavigatedToAsync();
 
@@ -1688,7 +1689,7 @@ public sealed class DatasetViewModelTests : IDisposable
     [InlineData(CameraOpenStatus.NotFound, TextKeys.DatasetErrorCamera)]
     public async Task A_camera_that_is_not_opened_says_why(CameraOpenStatus status, string message)
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        _camera.SetNetworkCamera(FakeCameraService.Network("Line 1"));
         await OpenAsync();
         _camera.Session = null;
         _camera.FailureStatus = status;
@@ -1744,8 +1745,8 @@ public sealed class DatasetViewModelTests : IDisposable
 
         _localizer.RaiseLanguageChanged();
 
-        Assert.Contains(nameof(CameraChoiceViewModel.NetworkText), changed);
-        Assert.Equal(TextKeys.CameraNetworkNotSet + "!", _vm.Camera.NetworkText);
+        Assert.Contains(nameof(CameraChoiceViewModel.NetworkHint), changed);
+        Assert.Equal(TextKeys.CameraNetworkNotSet + "!", _vm.Camera.NetworkHint);
     }
 
     private static async Task WaitForAsync(Func<bool> condition)
@@ -1799,7 +1800,7 @@ public sealed class DatasetViewModelTests : IDisposable
     [Fact]
     public async Task Leaving_the_page_while_the_camera_is_still_answering_gives_the_open_up()
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        _camera.SetNetworkCamera(FakeCameraService.Network("Line 1"));
         await OpenAsync();
         _camera.OpenGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1850,7 +1851,10 @@ public sealed class DatasetViewModelTests : IDisposable
         _vm.CaptureCommand.CanExecuteChanged += (_, _) => Interlocked.Increment(ref notified);
 
         session.SetReconnecting(true);
-        await WaitForAsync(() => _vm.Camera.IsReconnecting);
+
+        // Without a UI thread the change arrives on a pool thread: the notification may follow the
+        // flag by a moment, so both are waited for.
+        await WaitForAsync(() => _vm.Camera.IsReconnecting && Volatile.Read(ref notified) >= 1);
 
         // The picture on the screen is the last one received: it must not become a dataset image.
         Assert.False(_vm.CaptureCommand.CanExecute(null));

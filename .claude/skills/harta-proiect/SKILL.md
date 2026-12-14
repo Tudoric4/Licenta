@@ -32,7 +32,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `docs/antrenare.md` | Antrenarea: ce vede fiecare model, drumul unui job, rețeta, pragul, fișierele unui model, tabelele și procedurile din migrările 005, 006 (lease-ul unei rulări) și 010 (regula automată a pragului, `_Complete` trimis din nou), partea C#, „O antrenare nu este oprită de nicio limită de timp” |
 | `docs/inspectie.md` | Inspecția și istoricul: deciziile pasului, fișierele pe disc, tabelul `Inspections` și procedurile din migrarea 007, ce face serviciul, paginile Inspection și History |
 | `docs/feedback.md` | Feedback-ul și re-antrenarea: deciziile pasului, fișierele pe disc, tabelele `FeedbackItems` și `Retrainings` și procedurile din migrarea 009, **retragerea unui feedback** (migrarea 011: cine, până când, ce se șterge), jobul `model_evaluation`, ce fac `IFeedbackService` și `IRetrainingService`, cardurile din paginile Inspection și Training, pornirea automată |
-| `docs/camera-retea.md` | Camera de rețea (RTSP): deciziile pasului, regulile adresei, fișierul criptat de pe disc, cine ce poate, deschiderea, reconectarea și pierderea camerei, ce ajunge în log, limitele acceptate, cum se probează fără o cameră IP |
+| `docs/camera-retea.md` | Camerele de rețea (RTSP) și locale (Pașii 9 și 9b): deciziile, numele și limita de 16 camere, regulile adresei, fișierul criptat de pe disc, cine ce poate, deschiderea, reconectarea și pierderea camerei, ce ajunge în log, limitele acceptate, cum se probează fără o cameră IP |
 | `docs/flux-aplicatie.md` | Schema completă a aplicației (Mermaid) |
 | `docs/analize/` | Date adunate după antrenări reale, câte un folder pe rulare (`<data>-<proiect>-…/note.md`: rezultate, diagnostic pe fiecare poză, telemetrie, întrebări pentru analiză; alături rapoartele, `meta.json`, CSV-urile și scripturile care le-au produs). Nu este cod al aplicației |
 | `tools/test-sql.sh` | Pornește SQL Server Express de test în container (doar în cloud) |
@@ -186,8 +186,9 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `ViewModels/LoginViewModel.cs`, `ViewModels/FirstAdminViewModel.cs` | Ecranele de login și de prim administrator |
 | `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii (și sub blocare, cât o antrenare a cerut `KeepSessionAlive`), deconectarea; o sesiune încheiată cât cineva ține `KeepSessionAlive` blochează fereastra în loc să o părăsească (`AskSessionAsync`, `RenewSessionAsync`) |
 | `ViewModels/UsersViewModel.cs` | Pagina Users |
-| `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii; **cardul camerei de rețea** (doar Admin): `SaveCameraAsync`, `TestCameraCommand` (deschide camera salvată și așteaptă primul cadru, cel mult `CameraTestTimeout`), `RemoveCameraCommand` |
-| `ViewModels/CameraChoiceViewModel.cs` | Alegerea „Local” / „Network” din paginile Dataset și Inspection: camera de rețea a stației (doar adresa), alegerea implicită, mesajele pentru o cameră nedeschisă sau pierdută, avertismentul de reconectare (`Watch` / `Unwatch`, `IsReconnecting`) |
+| `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii (camera de rețea s-a mutat în pagina Cameras) |
+| `ViewModels/CamerasViewModel.cs` | Pagina **Cameras** (doar Admin). Fila Network: lista camerelor de rețea, editorul (nume, adresă, utilizator, „Remove the saved password”), `AddCameraCommand`, `SaveCameraAsync`, `TestCameraCommand` (doar pentru ce e salvat; `TestHint` spune de ce nu), `RemoveCameraCommand` (cu confirmare), `CancelEditCommand`. Fila Local: camerele Windows, `RefreshLocalCommand`, `TestLocalCommand`; testul așteaptă primul cadru cel mult `TestTimeout` |
+| `ViewModels/CameraChoiceViewModel.cs` | Alegerea camerei din paginile Dataset și Inspection: felul („Local” / „Network”), apoi camera din `Options` (`CameraOption`, după nume; `SelectedOption` ținut pe fel), `ToSource()`, camera nou adăugată devine implicită, numele camerelor locale (`BuildLocal`), mesajele pentru o cameră nedeschisă sau pierdută, avertismentul de reconectare (`Watch` / `Unwatch`, `IsReconnecting`) |
 | `ViewModels/DashboardViewModel.cs` | Pagina Dashboard: starea serverului ML și verificarea mediului ML (placa grafică prin NVML, PyTorch prin jobul `environment_check`) |
 | `ViewModels/ProjectsViewModel.cs` | Pagina Projects (proiecte, ROI, tipuri de defecte); `DatasetPageViewModel` (baza comună a paginilor Projects, Dataset și Training: `RunAsync` cu steagul „ocupat”, `WhenIdleAsync`) și `ProjectSelection` (proiectul curent, comun celor două pagini) |
 | `ViewModels/DatasetViewModel.cs` | Pagina Dataset: alegerea proiectului, import, filtrul listei, editorul Brush (masca, tipul de defect, salvare), eticheta, ștergerea, camera |
@@ -235,10 +236,10 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Training/TrainingReportJson.cs` | Citirea strictă a rezultatului jobului `training` și forma păstrată în bază |
 | `Training/TrainingService.cs` | **Antrenarea cap-coadă în aplicație**: poarta, citirea datasetului, rândul din bază, jobul, validarea raportului, hash-ul fișierelor, înregistrarea modelului, curățenia la eșec și a folderelor de model rămase fără rând în bază (`SweepModelFoldersAsync`); listele de modele și de rulări; `SetChampionAsync`; lease-ul rulării (`RunLease`: reînnoire la 15 s, oprirea jobului când lease-ul este pierdut) și repetarea înregistrării după o autentificare nouă (`CloseCallAsync`) |
 | `Dataset/DatasetSnapshotReader.cs` | Citește datasetul între două ștampile egale (folosit de evaluare și de antrenare) |
-| `Dataset/IDatasetServices.cs` | `IProjectService`, `IDatasetService`, `ICameraService` (`OpenAsync(CameraSource)`, `GetNetworkCameraAsync`) / `ICameraSession` (`Lost`, `IsReconnecting`, `ReconnectingChanged`), `DatasetStatus` și tipurile de rezultat |
-| `Camera/CameraSource.cs` | `CameraSource` (locală cu număr 0–9, sau de rețea), `CameraOpenStatus`, `CameraOpenResult` |
+| `Dataset/IDatasetServices.cs` | `IProjectService`, `IDatasetService`, `ICameraService` (`OpenAsync(CameraSource)`, `ListNetworkCamerasAsync`, `ListLocalCamerasAsync`) / `ICameraSession` (`Lost`, `IsReconnecting`, `ReconnectingChanged`), `DatasetStatus` și tipurile de rezultat |
+| `Camera/CameraSource.cs` | `CameraSource` (`Local(index 0–9)` sau `Network(id)`), `LocalCameraInfo` (index + numele din Windows), `CameraOpenStatus`, `CameraOpenResult` |
 | `Camera/NetworkCameraAddress.cs` | **Validarea adresei** camerei de rețea (doar `rtsp://` / `rtsps://`, fără utilizator și parolă în ea), forma canonică, regulile pentru utilizator și parolă, adresa de conectare (`ToConnectionAddress`), `HasSameEndpoint` |
-| `Camera/NetworkCameraStore.cs` | `INetworkCameraStore` și `NetworkCameraStore`: camera stației în `station/network-camera.bin` (JSON criptat prin `ISecretProtector`), doar Admin scrie, regula de păstrare a parolei; `NetworkCameraInfo` (fără parolă, pentru pagini) și `NetworkCameraSettings` (cu parolă, doar pentru deschidere) |
+| `Camera/NetworkCameraStore.cs` | `INetworkCameraStore` și `NetworkCameraStore`: cel mult 16 camere ale stației în `station/network-camera.bin` (JSON `v2` criptat prin `ISecretProtector`; citește și fișierul `v1` al Pasului 9; scriere în doi pași prin `network-camera.next.bin`), doar Admin scrie, regula de păstrare a parolei (doar pentru aceeași cameră); `NetworkCameraNames` (regulile numelui), `NetworkCameraInfo` (fără parolă, pentru pagini), `NetworkCameraSettings` (cu parolă, doar pentru deschidere), `NetworkCameraSaveResult` |
 | `Security/ISecretProtector.cs` | Criptarea unui secret pentru contul curent; implementarea reală este `Licenta/Services/DpapiSecretProtector.cs` |
 | `Dataset/ProjectService.cs` | Proiecte și tipuri de defecte: validare locală, apelul către bază, maparea stărilor |
 | `Dataset/DatasetService.cs` | **Importul** (fișiere, folder, cadru de cameră), eticheta, ștergerea, citirea copiei de lucru, încărcarea și salvarea măștii; ordinea „fișier înaintea rândului, rând înaintea ștergerii” |
@@ -255,8 +256,8 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Dataset/SplitPlanner.cs` | **Setul fix de test**: decide o singură dată partea unei imagini noi (grupuri de aproape-duplicate, proporție pe etichetă) |
 | `Dataset/MaskDocument.cs` | Masca din editorul Brush (desen, radieră, anulare / refacere, „modificat față de ce e salvat”), `MaskCodec` (PNG cu un canal), `OriginalNames` (curățarea numelui de fișier) |
 | `Logging/CoreLog.cs` | Toate mesajele de log din Core |
-| `Logging/CoreLog.Camera.cs` | Mesajele de log ale camerei de rețea (8100–8104); niciunul nu conține adresa, utilizatorul sau parola |
-| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii), `AddLicentaMl` (serverul ML, singleton), `AddLicentaDataset` (proiecte, dataset, fișiere, evaluarea datasetului, antrenarea), `AddLicentaStation` (camera de rețea a stației; cere un `ISecretProtector` înregistrat de aplicație) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
+| `Logging/CoreLog.Camera.cs` | Mesajele de log ale camerei de rețea (8100–8104); niciunul nu conține numele, adresa, utilizatorul sau parola |
+| `ServiceCollectionExtensions.cs` | `AddLicentaCore` (servicii), `AddLicentaMl` (serverul ML, singleton), `AddLicentaDataset` (proiecte, dataset, fișiere, evaluarea datasetului, antrenarea), `AddLicentaStation` (camerele de rețea ale stației; cere un `ISecretProtector` înregistrat de aplicație) și `AddLicentaViewModels` (view-model-uri, câte un set per fereastră) |
 
 ## Aplicația WPF (`Licenta/`)
 
@@ -273,7 +274,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Services/MlServerShutdown.cs` | Oprește serverul ML când se oprește hostul aplicației |
 | `Services/SystemAwake.cs` | `ISystemAwake`: cere Windows-ului să nu intre singur în repaus cât rulează o antrenare (`PowerCreateRequest` / `PowerSetRequest`) |
 | `Services/FilePicker.cs` | Dialogurile Windows pentru alegerea fișierelor și a folderului de importat sau de inspectat și pentru numele fișierului de export |
-| `Services/OpenCvCameraService.cs` | Camera (OpenCvSharp4): locală prin DirectShow, de rețea prin FFmpeg (RTSP peste TCP, limite de timp `NetworkOpenTimeout` / `NetworkReadTimeout`); citire pe fir de fundal, doar ultimul cadru, cadre validate ca mărime; reconectarea (`MaxReconnects`, `ReconnectPause`), `Lost`, `IsReconnecting` |
+| `Services/LocalCameraList.cs` | Camerele locale cu numele din Windows (enumerarea DirectShow prin COM, pe un fir de fundal; ordinea este indexul OpenCV); eșecul înseamnă `null` și o linie în log (8110) |
+| `Services/OpenCvCameraService.cs` | Camera (OpenCvSharp4): listele de camere (de rețea din depozit, locale prin `LocalCameraList`); locală prin DirectShow, de rețea prin FFmpeg (RTSP peste TCP, limite de timp `NetworkOpenTimeout` / `NetworkReadTimeout`); citire pe fir de fundal, doar ultimul cadru, cadre validate ca mărime; reconectarea (`MaxReconnects`, `ReconnectPause`), `Lost`, `IsReconnecting` |
 | `Services/DpapiSecretProtector.cs` | `ISecretProtector` cu DPAPI, pentru contul Windows curent |
 | `Views/LoginWindow.xaml` | Login |
 | `Views/FirstAdminWindow.xaml` | Crearea primului administrator |
@@ -286,6 +288,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Views/InspectionPage.xaml`, `.xaml.cs` | Pagina Inspection: sursa, verdictul, scorurile, timpul, lista rezultatelor; codul arată doar previzualizarea camerei |
 | `Views/HistoryPage.xaml` | Pagina History: filtrele, lista, detaliul, exportul |
 | `Views/InspectionOverlay.cs` | Poza inspectată cu harta de defecte desenată peste ea (culorile din `DefectPalette`); decodarea se face pe fir de fundal, după verificarea `StoredPng` |
+| `Views/CamerasPage.xaml`, `.xaml.cs` | Pagina Cameras (file Network și Local); codul ia doar parola din casetă (`OnSaveCameraClick`) și golește caseta la salvare, la ascundere și la plecare |
 | `Views/UsersPage.xaml`, `Views/SettingsPage.xaml` | Paginile Users și Settings (Settings fără `ScrollViewer` propriu: o derulează navigația; unul interior ar lua rotița mouse-ului) |
 | `Views/MessageWindow.xaml` | Mesajele de la pornire și de eroare neașteptată (primește doar chei de resurse) |
 | `Views/MessageBar.cs` | Bara de mesaj din pagini, vizibilă și pentru cititoarele de ecran |
@@ -305,8 +308,10 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Users/UserAdminServiceTests.cs` | Serviciul paginii Users |
 | `Ui/NavigationPolicyTests.cs` | Ce pagini vede fiecare rol |
 | `Camera/NetworkCameraAddressTests.cs` | Ce adrese sunt acceptate și refuzate, forma canonică, utilizatorul și parola, adresa de conectare cu caractere ostile, `CameraSource`, `CameraOpenResult` |
-| `Camera/NetworkCameraStoreTests.cs` | Depozitul camerei: salvare și citire, nimic în clar pe disc sau în log, doar Admin, păstrarea parolei, fișier străin / stricat / prea mare, eșecuri de disc, apeluri simultane |
-| `Camera/StationRegistrationTests.cs` | `AddLicentaStation` peste fișiere reale: un singur fișier sub rădăcina de date, supraviețuiește unei reporniri, fișier modificat pe disc |
+| `Camera/NetworkCameraStoreTests.cs` | Depozitul camerelor: mai multe camere, nume (obligatoriu, unic, reguli), limita de 16, nimic în clar pe disc sau în log, doar Admin, păstrarea parolei doar pentru aceeași cameră, fișierul `v1`, scrierea oprită la jumătate, fișier străin / stricat / prea mare, eșecuri de disc, apeluri simultane |
+| `ViewModels/CamerasViewModelTests.cs` | Pagina Cameras: adăugare cu nume obligatoriu, nume dublat, stația plină, schimbare, ștergere cu confirmare, testul (doar pentru ce e salvat), camerele locale, Operatorul, sesiunea verificată |
+| `ViewModels/CameraChoiceViewModelTests.cs` | Alegerea camerei: listele după nume, alegerea ținută pe fel, camera nou adăugată, camera ștearsă, numele camerelor locale, reconectarea |
+| `Camera/StationRegistrationTests.cs` | `AddLicentaStation` peste fișiere reale: două camere, un singur fișier sub rădăcina de date, supraviețuiește unei reporniri, fișier modificat pe disc |
 | `Ui/ResourceFilesTests.cs` | Textele: aceleași chei în ambele limbi, cheile folosite există, niciun text scris direct în XAML |
 | `Ui/` (restul) | Setările de interfață, preferințele, monitorul de inactivitate, cheile de text |
 | `ViewModels/` | Câte un fișier de teste per view-model |
@@ -437,10 +442,11 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Ce arată pagina Training | `Licenta.Core/ViewModels/TrainingViewModel.cs`; aspectul în `Licenta/Views/TrainingPage.xaml`; textele și formatele în `ViewModels/TrainingTexts.cs` |
 | Camera (ce dispozitiv, cum se citește) | `Licenta/Services/OpenCvCameraService.cs`; ce face aplicația cu un cadru: `DatasetService.ImportFrameAsync` |
 | Camera de rețea: ce adrese sunt acceptate, utilizator și parolă | `Licenta.Core/Camera/NetworkCameraAddress.cs`; întâi `docs/camera-retea.md` |
-| Camera de rețea: unde și cum se păstrează, cine o poate schimba | `Licenta.Core/Camera/NetworkCameraStore.cs` (fișierul, regula parolei, verificarea de Admin), `Licenta/Services/DpapiSecretProtector.cs` |
+| Camerele de rețea: unde și cum se păstrează, cine le poate schimba, câte, regulile numelui | `Licenta.Core/Camera/NetworkCameraStore.cs` (fișierul, `MaxCameras`, `NetworkCameraNames`, regula parolei, verificarea de Admin), `Licenta/Services/DpapiSecretProtector.cs` |
 | Camera de rețea: limitele de timp, câte reconectări, când este declarată pierdută | constantele din `Licenta/Services/OpenCvCameraService.cs` (`NetworkOpenTimeout`, `NetworkReadTimeout`, `MaxReconnects`, `ReconnectPause`, `MaxFailedReads`); se probează cu `tools/rtsp-test/probe` |
-| Cardul camerei de rețea din Settings | `ViewModels/SettingsViewModel.cs` (partea „Network camera”), `Licenta/Views/SettingsPage.xaml` și `.xaml.cs` (`OnSaveCameraClick` ia parola din casetă și o golește) |
-| Alegerea „Local” / „Network” și mesajele camerei din Dataset și Inspection | `ViewModels/CameraChoiceViewModel.cs`; în pagini: `DatasetViewModel.OpenCameraAsync` / `WatchCameraAsync`, `InspectionViewModel.RunCameraAsync`; aspectul în `DatasetPage.xaml` și `InspectionPage.xaml` |
+| Pagina Cameras (adăugare, editare, test, ștergere, camerele locale) | `ViewModels/CamerasViewModel.cs`, `Licenta/Views/CamerasPage.xaml` și `.xaml.cs`; locul în meniu: `NavigationPolicy` și `PageMap` din `Views/ShellWindow.xaml.cs` |
+| Numele cu care apar camerele locale | `Licenta/Services/LocalCameraList.cs` (ce dă Windows), `CameraChoiceViewModel.BuildLocal` (cameră fără nume, nume dublate) |
+| Alegerea felului și a camerei, mesajele camerei din Dataset și Inspection | `ViewModels/CameraChoiceViewModel.cs`; în pagini: `DatasetViewModel.OpenCameraAsync` / `WatchCameraAsync`, `InspectionViewModel.RunCameraAsync`; lista „Which camera” în `DatasetPage.xaml` și `InspectionPage.xaml` |
 | O probă cu un flux RTSP fără cameră IP | `tools/rtsp-test/README.md` |
 | Când pornește, când se oprește și când este repornit serverul ML | `Licenta.Core/Ml/MlServerHost.cs`; limita de căderi: `MaxFailuresInWindow`, `FailureWindow` |
 | Cum este pornit procesul Python (argumente, variabile de mediu, token) | `Licenta.Core/Ml/ProcessMlServerLauncher.cs` și `ml/licenta_ml/server/config.py`; întâi `docs/api.md` |

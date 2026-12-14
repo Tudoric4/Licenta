@@ -780,9 +780,6 @@
   <data name="Dataset_Camera_Open" xml:space="preserve">
     <value>Cameră</value>
   </data>
-  <data name="Dataset_Camera_Index" xml:space="preserve">
-    <value>Nr. camerei</value>
-  </data>
   <data name="Dataset_Camera_Title" xml:space="preserve">
     <value>Cameră</value>
   </data>
@@ -1596,9 +1593,6 @@
   <data name="Inspection_NoFolder" xml:space="preserve">
     <value>Niciun folder ales.</value>
   </data>
-  <data name="Inspection_CameraIndex" xml:space="preserve">
-    <value>Numărul camerei</value>
-  </data>
   <data name="Inspection_Start" xml:space="preserve">
     <value>Pornește inspecția</value>
   </data>
@@ -2038,10 +2032,10 @@
     <value>De rețea</value>
   </data>
   <data name="Camera_Network_NotSet" xml:space="preserve">
-    <value>Nicio cameră de rețea nu este setată. Un administrator o setează în Setări.</value>
+    <value>Nicio cameră de rețea nu este setată. Un administrator le adaugă în pagina Camere.</value>
   </data>
   <data name="Camera_Err_NotConfigured" xml:space="preserve">
-    <value>Pe acest calculator nu este setată nicio cameră de rețea. Un administrator o setează în Setări.</value>
+    <value>Această cameră de rețea nu mai este setată pe acest calculator. Un administrator setează camerele în pagina Camere.</value>
   </data>
   <data name="Camera_Err_Unreachable" xml:space="preserve">
     <value>Camera de rețea nu a răspuns. Verifică dacă este pornită, dacă adresa și datele de autentificare sunt corecte și dacă rețeaua funcționează.</value>
@@ -2052,67 +2046,142 @@
   <data name="Camera_Reconnecting" xml:space="preserve">
     <value>Camera nu mai trimite imagini; cea afișată este ultima primită. Se reconectează…</value>
   </data>
-  <data name="Settings_Camera_Title" xml:space="preserve">
-    <value>Cameră de rețea</value>
-  </data>
-  <data name="Settings_Camera_Description" xml:space="preserve">
-    <value>O cameră IP pe care acest calculator o citește prin RTSP, pentru paginile Dataset și Inspecție. Este păstrată doar pentru acest calculator și acest cont Windows.</value>
-  </data>
-  <data name="Settings_Camera_Address" xml:space="preserve">
+  <data name="Cameras_Address" xml:space="preserve">
     <value>Adresă</value>
   </data>
-  <data name="Settings_Camera_AddressHelp" xml:space="preserve">
+  <data name="Cameras_AddressHelp" xml:space="preserve">
     <value>De exemplu rtsp://192.168.1.50:554/stream. Doar adrese rtsp:// sau rtsps://. Utilizatorul și parola se scriu în câmpurile de mai jos, niciodată în adresă.</value>
   </data>
-  <data name="Settings_Camera_UserName" xml:space="preserve">
+  <data name="Cameras_UserName" xml:space="preserve">
     <value>Utilizator (opțional)</value>
   </data>
-  <data name="Settings_Camera_Password" xml:space="preserve">
+  <data name="Cameras_Password" xml:space="preserve">
     <value>Parolă (opțional)</value>
   </data>
-  <data name="Settings_Camera_PasswordKept" xml:space="preserve">
+  <data name="Cameras_PasswordKept" xml:space="preserve">
     <value>O parolă este salvată. Lasă câmpul gol ca să o păstrezi; se păstrează doar pentru aceeași cameră și același utilizator.</value>
   </data>
-  <data name="Settings_Camera_PasswordNone" xml:space="preserve">
+  <data name="Cameras_PasswordNone" xml:space="preserve">
     <value>Nicio parolă nu este salvată.</value>
   </data>
-  <data name="Settings_Camera_ClearPassword" xml:space="preserve">
+  <data name="Cameras_ClearPassword" xml:space="preserve">
     <value>Șterge parola salvată</value>
   </data>
-  <data name="Settings_Camera_Save" xml:space="preserve">
+  <data name="Cameras_Save" xml:space="preserve">
     <value>Salvează camera</value>
   </data>
-  <data name="Settings_Camera_Test" xml:space="preserve">
+  <data name="Cameras_Test" xml:space="preserve">
     <value>Testează conexiunea</value>
   </data>
-  <data name="Settings_Camera_Remove" xml:space="preserve">
+  <data name="Cameras_Remove" xml:space="preserve">
     <value>Șterge camera</value>
   </data>
-  <data name="Settings_Camera_Note" xml:space="preserve">
+  <data name="Cameras_Note" xml:space="preserve">
     <value>RTSP nu este criptat: ține camera pe rețeaua proprie a liniei de producție.</value>
   </data>
-  <data name="Settings_Camera_Saved" xml:space="preserve">
-    <value>Camera de rețea a fost salvată.</value>
+  <data name="Cameras_Saved" xml:space="preserve">
+    <value>Camera a fost salvată.</value>
   </data>
-  <data name="Settings_Camera_SavedPasswordDropped" xml:space="preserve">
+  <data name="Cameras_SavedPasswordDropped" xml:space="preserve">
     <value>Camera de rețea a fost salvată fără parolă: adresa sau utilizatorul s-au schimbat, deci parola salvată nu a fost păstrată. Scrie din nou parola, dacă această cameră are una.</value>
   </data>
-  <data name="Settings_Camera_Removed" xml:space="preserve">
-    <value>Camera de rețea a fost ștearsă.</value>
-  </data>
-  <data name="Settings_Camera_Err_Address" xml:space="preserve">
+  <data name="Cameras_Err_Address" xml:space="preserve">
     <value>Adresa nu este validă. Trebuie să arate ca rtsp://gazdă:port/cale, fără utilizator sau parolă în ea.</value>
   </data>
-  <data name="Settings_Camera_Err_Credentials" xml:space="preserve">
+  <data name="Cameras_Err_Credentials" xml:space="preserve">
     <value>Utilizatorul sau parola nu pot fi folosite. O parolă are nevoie de un utilizator; utilizatorul are cel mult 64 de caractere și niciun spațiu, parola cel mult 128.</value>
   </data>
-  <data name="Settings_Camera_Err_Storage" xml:space="preserve">
+  <data name="Cameras_Err_Storage" xml:space="preserve">
     <value>Camera de rețea nu a putut fi salvată pe acest calculator.</value>
   </data>
-  <data name="Settings_Camera_TestOk" xml:space="preserve">
+  <data name="Cameras_TestOk" xml:space="preserve">
     <value>Camera a răspuns: {0} × {1} pixeli.</value>
   </data>
-  <data name="Settings_Camera_TestNoPicture" xml:space="preserve">
+  <data name="Cameras_TestNoPicture" xml:space="preserve">
     <value>Camera a acceptat conexiunea, dar nu a trimis nicio imagine utilizabilă.</value>
+  </data>
+  <data name="Nav_Cameras" xml:space="preserve">
+    <value>Camere</value>
+  </data>
+  <data name="Cameras_Description" xml:space="preserve">
+    <value>Camerele pe care le poate folosi acest calculator. Paginile Dataset și Inspecție le arată după nume: alegi tipul (locală sau de rețea), apoi camera.</value>
+  </data>
+  <data name="Cameras_Tab_Network" xml:space="preserve">
+    <value>Camere de rețea</value>
+  </data>
+  <data name="Cameras_Tab_Local" xml:space="preserve">
+    <value>Camere locale</value>
+  </data>
+  <data name="Cameras_Network_Description" xml:space="preserve">
+    <value>Camere IP citite prin RTSP. Sunt păstrate doar pentru acest calculator și acest cont Windows.</value>
+  </data>
+  <data name="Cameras_Count" xml:space="preserve">
+    <value>Salvate: {0} din {1}</value>
+  </data>
+  <data name="Cameras_Add" xml:space="preserve">
+    <value>Adaugă cameră</value>
+  </data>
+  <data name="Cameras_None" xml:space="preserve">
+    <value>Nicio cameră de rețea nu este setată încă. Adaugă una cu numele și adresa ei RTSP.</value>
+  </data>
+  <data name="Cameras_NewTitle" xml:space="preserve">
+    <value>Cameră de rețea nouă</value>
+  </data>
+  <data name="Cameras_EditTitle" xml:space="preserve">
+    <value>Cameră de rețea</value>
+  </data>
+  <data name="Cameras_Name" xml:space="preserve">
+    <value>Nume</value>
+  </data>
+  <data name="Cameras_NameHelp" xml:space="preserve">
+    <value>Obligatoriu. Celelalte pagini arată camerele după acest nume, de exemplu „Linia 1 - capăt bandă”.</value>
+  </data>
+  <data name="Cameras_Cancel" xml:space="preserve">
+    <value>Renunță</value>
+  </data>
+  <data name="Cameras_TestSaveFirst" xml:space="preserve">
+    <value>Salvează întâi modificările: Testează conexiunea lucrează cu camera salvată.</value>
+  </data>
+  <data name="Cameras_Removed" xml:space="preserve">
+    <value>Camera „{0}” a fost ștearsă.</value>
+  </data>
+  <data name="Cameras_RemoveConfirmTitle" xml:space="preserve">
+    <value>Ștergi camera?</value>
+  </data>
+  <data name="Cameras_RemoveConfirmMessage" xml:space="preserve">
+    <value>Camera „{0}” și datele ei de autentificare vor fi șterse de pe acest calculator.</value>
+  </data>
+  <data name="Cameras_Err_Name" xml:space="preserve">
+    <value>Dă camerei un nume de cel mult 64 de caractere, fără rânduri noi.</value>
+  </data>
+  <data name="Cameras_Err_DuplicateName" xml:space="preserve">
+    <value>O altă cameră are deja acest nume. Alege altul.</value>
+  </data>
+  <data name="Cameras_Err_TooMany" xml:space="preserve">
+    <value>Acest calculator are deja numărul maxim de camere de rețea. Șterge una ca să adaugi alta.</value>
+  </data>
+  <data name="Cameras_Err_NotFound" xml:space="preserve">
+    <value>Camera a fost ștearsă între timp. Lista a fost citită din nou.</value>
+  </data>
+  <data name="Cameras_Local_Description" xml:space="preserve">
+    <value>Camerele acestui calculator, cu numele date de Windows. După ce conectezi una, reîmprospătează lista.</value>
+  </data>
+  <data name="Cameras_Local_Refresh" xml:space="preserve">
+    <value>Reîmprospătează lista</value>
+  </data>
+  <data name="Cameras_Local_Test" xml:space="preserve">
+    <value>Testează camera</value>
+  </data>
+  <data name="Cameras_Local_ListFailed" xml:space="preserve">
+    <value>Windows nu a dat lista camerelor acestui calculator. Celelalte pagini oferă prima cameră sub un nume generic.</value>
+  </data>
+  <data name="Camera_Local_None" xml:space="preserve">
+    <value>Pe acest calculator nu a fost găsită nicio cameră.</value>
+  </data>
+  <data name="Camera_Local_Generic" xml:space="preserve">
+    <value>Camera {0}</value>
+  </data>
+  <data name="Camera_Pick" xml:space="preserve">
+    <value>Care cameră</value>
   </data>
 </root>

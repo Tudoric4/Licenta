@@ -13,6 +13,7 @@ public sealed class NavigationPolicyTests
         AppPage.Training,
         AppPage.Inspection,
         AppPage.History,
+        AppPage.Cameras,
         AppPage.Users,
         AppPage.Settings,
     ];
@@ -41,7 +42,7 @@ public sealed class NavigationPolicyTests
     }
 
     [Fact]
-    public void PagesFor_admin_returns_all_eight_pages_in_menu_order()
+    public void PagesFor_admin_returns_all_nine_pages_in_menu_order()
     {
         Assert.Equal(AdminOrder, NavigationPolicy.PagesFor(Role.Admin));
         Assert.Equal(Enum.GetValues<AppPage>().Length, NavigationPolicy.PagesFor(Role.Admin).Count);

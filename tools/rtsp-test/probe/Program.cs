@@ -17,6 +17,8 @@ namespace Licenta.RtspProbe;
 internal static class Program
 {
     private const string Secret = "Pr0be-S3cret:pass@word";
+    private static readonly Guid ProbeId = new("3f6d0c1a-9e2b-4c57-8a10-5b7e2d9c4f01");
+    private static readonly CameraSource Probe = CameraSource.Network(ProbeId);
     private static readonly CollectingLoggerProvider Logs = new();
     private static int _failures;
 
@@ -37,6 +39,7 @@ internal static class Program
             await QueryWordsDoNotChangeTheTransportAsync(python, script);
             await NothingListeningAsync();
             await NotConfiguredAsync();
+            await CamerasAreListedAsync(python, script);
             await SilentPeerTimesOutAndCancelReturnsAtOnceAsync();
             await BrokenStreamIsReopenedAsync(python, script);
             await DeadCameraIsLostAsync(python, script);
@@ -64,7 +67,7 @@ internal static class Program
         var service = Service(port);
 
         var watch = Stopwatch.StartNew();
-        var opened = await service.OpenAsync(CameraSource.Network);
+        var opened = await service.OpenAsync(Probe);
         Check(opened.Status == CameraOpenStatus.Opened, "a stream without credentials opens", $"{opened.Status} after {watch.ElapsedMilliseconds} ms");
         if (opened.Session is not { } session)
         {
@@ -94,7 +97,7 @@ internal static class Program
         var port = FreePort();
         using var server = StartServer(python, script, port, "--user", "probe-user", "--password", Secret);
 
-        var right = await Service(port, "probe-user", Secret).OpenAsync(CameraSource.Network);
+        var right = await Service(port, "probe-user", Secret).OpenAsync(Probe);
         Check(right.Status == CameraOpenStatus.Opened, "the right credentials open a protected stream", right.Status.ToString());
         if (right.Session is { } session)
         {
@@ -103,10 +106,10 @@ internal static class Program
             await session.DisposeAsync();
         }
 
-        var wrong = await Service(port, "probe-user", "not the password").OpenAsync(CameraSource.Network);
+        var wrong = await Service(port, "probe-user", "not the password").OpenAsync(Probe);
         Check(wrong.Status == CameraOpenStatus.Unreachable && wrong.Session is null, "a wrong password is refused", wrong.Status.ToString());
 
-        var none = await Service(port).OpenAsync(CameraSource.Network);
+        var none = await Service(port).OpenAsync(Probe);
         Check(none.Status == CameraOpenStatus.Unreachable && none.Session is null, "no credentials are refused", none.Status.ToString());
     }
 
@@ -118,9 +121,9 @@ internal static class Program
         const string Query = "udp&multicast&http&filter_src";
         var port = FreePort();
         using var server = StartServer(python, script, port, "--expect-query", Query);
-        var plain = await Service(port).OpenAsync(CameraSource.Network);
+        var plain = await Service(port).OpenAsync(Probe);
         Check(plain.Status == CameraOpenStatus.Unreachable, "the check itself works: another query is not served", plain.Status.ToString());
-        var opened = await Service(port, path: "/live?" + Query).OpenAsync(CameraSource.Network);
+        var opened = await Service(port, path: "/live?" + Query).OpenAsync(Probe);
         Check(opened.Status == CameraOpenStatus.Opened, "transport words in the query do not change the transport", opened.Status.ToString());
         if (opened.Session is { } session)
         {
@@ -133,7 +136,7 @@ internal static class Program
     private static async Task NothingListeningAsync()
     {
         var watch = Stopwatch.StartNew();
-        var opened = await Service(FreePort()).OpenAsync(CameraSource.Network);
+        var opened = await Service(FreePort()).OpenAsync(Probe);
         Check(opened.Status == CameraOpenStatus.Unreachable, "a port nobody listens on is unreachable", $"{opened.Status} after {watch.ElapsedMilliseconds} ms");
         Check(watch.Elapsed < TimeSpan.FromSeconds(10), "and that is known within the open time limit", $"{watch.ElapsedMilliseconds} ms");
     }
@@ -141,9 +144,25 @@ internal static class Program
     private static async Task NotConfiguredAsync()
     {
         var service = new OpenCvCameraService(new FixedStore(null), Logs.CreateLogger<OpenCvCameraService>());
-        var opened = await service.OpenAsync(CameraSource.Network);
+        var opened = await service.OpenAsync(Probe);
         Check(opened.Status == CameraOpenStatus.NotConfigured && opened.Session is null, "no stored camera is 'not configured'", opened.Status.ToString());
-        Check(await service.GetNetworkCameraAsync() is null, "and the pages are told none is set", null);
+        Check((await service.ListNetworkCamerasAsync()).Count == 0, "and the pages are told none is set", null);
+    }
+
+    private static async Task CamerasAreListedAsync(string python, string script)
+    {
+        var port = FreePort();
+        using var server = StartServer(python, script, port);
+        var service = Service(port, "probe-user", Secret);
+
+        var listed = await service.ListNetworkCamerasAsync();
+        Check(listed.Count == 1 && listed[0].Id == ProbeId && listed[0].Name == "Probe camera" && listed[0].HasPassword, "the stored camera is listed by name, without its password", listed.Count.ToString(CultureInfo.InvariantCulture));
+
+        var other = await service.OpenAsync(CameraSource.Network(Guid.NewGuid()));
+        Check(other.Status == CameraOpenStatus.NotConfigured && other.Session is null, "a camera that is not stored is 'not configured', the stored one is not opened instead", other.Status.ToString());
+
+        var local = await service.ListLocalCamerasAsync();
+        Check(local is not null, "Windows answers the list of local cameras", local is null ? "null" : string.Join(", ", local.Select(camera => $"{camera.Index}:{camera.Name}")));
     }
 
     private static async Task SilentPeerTimesOutAndCancelReturnsAtOnceAsync()
@@ -169,7 +188,7 @@ internal static class Program
         });
 
         var watch = Stopwatch.StartNew();
-        var opened = await Service(port).OpenAsync(CameraSource.Network);
+        var opened = await Service(port).OpenAsync(Probe);
         var limit = OpenCvCameraService.NetworkOpenTimeout;
         Check(opened.Status == CameraOpenStatus.Unreachable, "a camera that never answers is unreachable", opened.Status.ToString());
         Check(watch.Elapsed > limit - TimeSpan.FromSeconds(2) && watch.Elapsed < limit + TimeSpan.FromSeconds(4), "after about the open time limit", $"{watch.ElapsedMilliseconds} ms (limit {limit.TotalMilliseconds} ms)");
@@ -179,7 +198,7 @@ internal static class Program
         var cancelled = false;
         try
         {
-            await Service(port).OpenAsync(CameraSource.Network, cancel.Token);
+            await Service(port).OpenAsync(Probe, cancel.Token);
         }
         catch (OperationCanceledException)
         {
@@ -202,7 +221,7 @@ internal static class Program
     {
         var port = FreePort();
         using var server = StartServer(python, script, port, "--close-after", "2");
-        var opened = await Service(port).OpenAsync(CameraSource.Network);
+        var opened = await Service(port).OpenAsync(Probe);
         Check(opened.Status == CameraOpenStatus.Opened, "a stream that will break opens", opened.Status.ToString());
         if (opened.Session is not { } session)
         {
@@ -242,7 +261,7 @@ internal static class Program
     {
         var port = FreePort();
         var server = StartServer(python, script, port);
-        var opened = await Service(port).OpenAsync(CameraSource.Network);
+        var opened = await Service(port).OpenAsync(Probe);
         Check(opened.Status == CameraOpenStatus.Opened, "a stream that will die opens", opened.Status.ToString());
         if (opened.Session is not { } session)
         {
@@ -270,7 +289,7 @@ internal static class Program
     {
         var port = FreePort();
         using var server = StartServer(python, script, port, "--silent-after", "1");
-        var opened = await Service(port).OpenAsync(CameraSource.Network);
+        var opened = await Service(port).OpenAsync(Probe);
         Check(opened.Status == CameraOpenStatus.Opened, "a stream that will go silent opens", opened.Status.ToString());
         if (opened.Session is not { } session)
         {
@@ -383,15 +402,18 @@ internal static class Program
     /// <summary>A station whose network camera is fixed for the run.</summary>
     private sealed class FixedStore(NetworkCameraSettings? settings) : INetworkCameraStore
     {
-        public Task<NetworkCameraInfo?> GetInfoAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(settings is null ? null : new NetworkCameraInfo(settings.Address.Text, settings.UserName, settings.Password is not null));
+        public Task<IReadOnlyList<NetworkCameraInfo>> ListAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<NetworkCameraInfo>>(settings is null
+                ? []
+                : [new NetworkCameraInfo(ProbeId, "Probe camera", settings.Address.Text, settings.UserName, settings.Password is not null)]);
 
-        public Task<NetworkCameraSettings?> GetSettingsAsync(CancellationToken cancellationToken = default) => Task.FromResult(settings);
+        public Task<NetworkCameraSettings?> GetSettingsAsync(Guid id, CancellationToken cancellationToken = default) =>
+            Task.FromResult(id == ProbeId ? settings : null);
 
-        public Task<NetworkCameraSaveStatus> SaveAsync(string address, string? userName, string? password, CancellationToken cancellationToken = default) =>
-            Task.FromResult(NetworkCameraSaveStatus.NotAuthorized);
+        public Task<NetworkCameraSaveResult> SaveAsync(Guid? id, string name, string address, string? userName, string? password, CancellationToken cancellationToken = default) =>
+            Task.FromResult(NetworkCameraSaveResult.Failed(NetworkCameraSaveStatus.NotAuthorized));
 
-        public Task<NetworkCameraSaveStatus> RemoveAsync(CancellationToken cancellationToken = default) =>
+        public Task<NetworkCameraSaveStatus> RemoveAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult(NetworkCameraSaveStatus.NotAuthorized);
     }
 

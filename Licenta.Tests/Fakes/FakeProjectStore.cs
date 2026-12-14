@@ -16,6 +16,9 @@ internal sealed class FakeProjectStore : IProjectStore
 
     public bool FailReads { get; set; }
 
+    /// <summary>Reads of these paths fail as a locked file would.</summary>
+    public HashSet<string>? FailReadsOf { get; set; }
+
     public bool FailDeletes { get; set; }
 
     public int Writes { get; private set; }
@@ -28,9 +31,21 @@ internal sealed class FakeProjectStore : IProjectStore
     public Task<byte[]> ReadAsync(string relativePath, long maxBytes, CancellationToken cancellationToken)
     {
         Journal.Add("read:" + relativePath);
-        if (FailReads || !Files.TryGetValue(relativePath, out var content) || content.Length > maxBytes)
+        // As the real store: a missing file and a disk failure carry the I/O exception, a file
+        // over the limit does not.
+        if (FailReads || (FailReadsOf?.Contains(relativePath) ?? false))
         {
-            return Task.FromException<byte[]>(new StorageException("read failed"));
+            return Task.FromException<byte[]>(new StorageException("read failed", new IOException("locked")));
+        }
+
+        if (!Files.TryGetValue(relativePath, out var content))
+        {
+            return Task.FromException<byte[]>(new StorageException("read failed", new FileNotFoundException("missing")));
+        }
+
+        if (content.Length > maxBytes)
+        {
+            return Task.FromException<byte[]>(new StorageException("too large"));
         }
 
         return Task.FromResult(content);

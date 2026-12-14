@@ -54,14 +54,18 @@ public sealed class StationRegistrationTests : IDisposable
     {
         const string Password = "Tr1cky-P@ss:word";
         var file = Path.Combine(_root, "station", "network-camera.bin");
+        Guid id;
         await using (var first = Build())
         {
             var store = first.GetRequiredService<INetworkCameraStore>();
-            Assert.Null(await store.GetInfoAsync());
-            Assert.Equal(NetworkCameraSaveStatus.Saved, await store.SaveAsync("rtsp://192.168.1.50:8554/live", "operator1", Password));
+            Assert.Empty(await store.ListAsync());
+            var saved = await store.SaveAsync(null, "Line 1", "rtsp://192.168.1.50:8554/live", "operator1", Password);
+            Assert.Equal(NetworkCameraSaveStatus.Saved, saved.Status);
+            id = saved.Id;
 
-            // Saved again: the one file is replaced, nothing is left beside it.
-            Assert.Equal(NetworkCameraSaveStatus.Saved, await store.SaveAsync("rtsp://192.168.1.50:8554/live2", "operator1", null));
+            // Saved again, and a second camera: the one file is replaced, nothing is left beside it.
+            Assert.Equal(NetworkCameraSaveStatus.Saved, (await store.SaveAsync(id, "Line 1", "rtsp://192.168.1.50:8554/live2", "operator1", null)).Status);
+            Assert.Equal(NetworkCameraSaveStatus.Saved, (await store.SaveAsync(null, "Line 2", "rtsp://192.168.1.51:8554/live", null, null)).Status);
         }
 
         Assert.Equal([file], Directory.GetFiles(_root, "*", SearchOption.AllDirectories));
@@ -71,13 +75,14 @@ public sealed class StationRegistrationTests : IDisposable
 
         await using var second = Build();
         var again = second.GetRequiredService<INetworkCameraStore>();
-        var settings = await again.GetSettingsAsync();
+        var settings = await again.GetSettingsAsync(id);
         Assert.Equal("rtsp://192.168.1.50:8554/live2", settings!.Address.Text);
         Assert.Equal(Password, settings.Password);
+        Assert.Equal(["Line 1", "Line 2"], (await again.ListAsync()).Select(camera => camera.Name));
 
-        Assert.Equal(NetworkCameraSaveStatus.Saved, await again.RemoveAsync());
-        Assert.False(File.Exists(file));
-        Assert.Null(await again.GetInfoAsync());
+        Assert.Equal(NetworkCameraSaveStatus.Saved, await again.RemoveAsync(id));
+        Assert.Equal("Line 2", Assert.Single(await again.ListAsync()).Name);
+        Assert.Equal([file], Directory.GetFiles(_root, "*", SearchOption.AllDirectories));
     }
 
     [Fact]
@@ -86,10 +91,10 @@ public sealed class StationRegistrationTests : IDisposable
         var file = Path.Combine(_root, "station", "network-camera.bin");
         await using var provider = Build();
         var store = provider.GetRequiredService<INetworkCameraStore>();
-        await store.SaveAsync("rtsp://192.168.1.50:8554/live", null, null);
+        await store.SaveAsync(null, "Line 1", "rtsp://192.168.1.50:8554/live", null, null);
 
         await File.WriteAllTextAsync(file, "{\"v\":1,\"address\":\"rtsp://evil.example:554/x\"}");
 
-        Assert.Null(await store.GetInfoAsync());
+        Assert.Empty(await store.ListAsync());
     }
 }

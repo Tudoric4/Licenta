@@ -171,6 +171,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<InspectionViewModel>();
         services.TryAddScoped<HistoryViewModel>();
         services.TryAddScoped<UsersViewModel>();
+        services.TryAddScoped<CamerasViewModel>();
         services.TryAddScoped<SettingsViewModel>();
 
         return services;

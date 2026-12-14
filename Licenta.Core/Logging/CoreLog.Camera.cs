@@ -2,15 +2,15 @@ using Microsoft.Extensions.Logging;
 
 namespace Licenta.Core.Logging;
 
-// The network camera of the station (event ids 8100-8199). Never pass the address, the user
-// name, the password or an exception of the video library here: reasons are fixed words.
+// The network cameras of the station (event ids 8100-8199). Never pass the address, the name,
+// the user name, the password or an exception of the video library here: reasons are fixed words.
 internal static partial class CoreLog
 {
-    [LoggerMessage(EventId = 8100, Level = LogLevel.Information, Message = "The network camera was set (user name {HasUserName}, password {HasPassword}, password kept {PasswordKept}).")]
-    public static partial void NetworkCameraSaved(this ILogger logger, bool hasUserName, bool hasPassword, bool passwordKept);
+    [LoggerMessage(EventId = 8100, Level = LogLevel.Information, Message = "A network camera was saved (new {IsNew}, user name {HasUserName}, password {HasPassword}, password kept {PasswordKept}); the station has {Count}.")]
+    public static partial void NetworkCameraSaved(this ILogger logger, bool isNew, bool hasUserName, bool hasPassword, bool passwordKept, int count);
 
-    [LoggerMessage(EventId = 8101, Level = LogLevel.Information, Message = "The network camera was removed.")]
-    public static partial void NetworkCameraRemoved(this ILogger logger);
+    [LoggerMessage(EventId = 8101, Level = LogLevel.Information, Message = "A network camera was removed; the station has {Count}.")]
+    public static partial void NetworkCameraRemoved(this ILogger logger, int count);
 
     [LoggerMessage(EventId = 8102, Level = LogLevel.Warning, Message = "Network camera call {Operation} refused: the user is not an administrator.")]
     public static partial void NetworkCameraNotAuthorized(this ILogger logger, string operation);

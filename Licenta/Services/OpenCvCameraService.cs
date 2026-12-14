@@ -8,8 +8,8 @@ using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 namespace Licenta.Services;
 
 /// <summary>
-/// Cameras through OpenCV: a local one by its index (DirectShow) or the network camera of the
-/// station (RTSP, read by the FFmpeg library that ships with OpenCV). Opening a camera and reading
+/// Cameras through OpenCV: a local one by its index (DirectShow) or one of the network cameras of
+/// the station (RTSP, read by the FFmpeg library that ships with OpenCV). Opening a camera and reading
 /// from it block, so both happen away from the UI thread; the session keeps only the newest picture.
 /// </summary>
 /// <remarks>
@@ -38,8 +38,11 @@ public sealed partial class OpenCvCameraService : ICameraService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public Task<NetworkCameraInfo?> GetNetworkCameraAsync(CancellationToken cancellationToken = default) =>
-        _networkCamera.GetInfoAsync(cancellationToken);
+    public Task<IReadOnlyList<NetworkCameraInfo>> ListNetworkCamerasAsync(CancellationToken cancellationToken = default) =>
+        _networkCamera.ListAsync(cancellationToken);
+
+    public Task<IReadOnlyList<LocalCameraInfo>?> ListLocalCamerasAsync(CancellationToken cancellationToken = default) =>
+        LocalCameraList.ReadAsync(_logger, cancellationToken);
 
     public async Task<CameraOpenResult> OpenAsync(CameraSource source, CancellationToken cancellationToken = default)
     {
@@ -49,7 +52,7 @@ public sealed partial class OpenCvCameraService : ICameraService
         var isNetwork = source.Kind == CameraKind.Network;
         if (isNetwork)
         {
-            var settings = await _networkCamera.GetSettingsAsync(cancellationToken).ConfigureAwait(false);
+            var settings = await _networkCamera.GetSettingsAsync(source.NetworkId, cancellationToken).ConfigureAwait(false);
             if (settings is null)
             {
                 return CameraOpenResult.Failed(CameraOpenStatus.NotConfigured);

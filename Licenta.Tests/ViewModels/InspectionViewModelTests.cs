@@ -1068,14 +1068,13 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public async Task A_network_camera_set_on_the_station_is_offered_first_and_inspected_from()
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
-        _vm.CameraIndex = 3;
+        var camera = _camera.SetNetworkCamera(FakeCameraService.Network("Line 1", "rtsp://192.168.1.50:554/live"))!;
 
         var running = await StartCameraAsync();
 
         Assert.True(_vm.Camera.IsNetwork);
-        Assert.Equal("rtsp://192.168.1.50:554/live", _vm.Camera.NetworkText);
-        Assert.Equal([CameraSource.Network], _camera.Sources);
+        Assert.Equal("rtsp://192.168.1.50:554/live", _vm.Camera.SelectedDetail);
+        Assert.Equal([CameraSource.Network(camera.Id)], _camera.Sources);
         Assert.Empty(_camera.Opened);
 
         _vm.StopCommand.Execute(null);
@@ -1085,10 +1084,11 @@ public sealed class InspectionViewModelTests : IDisposable
     [Fact]
     public async Task The_local_camera_can_still_be_chosen_when_a_network_camera_is_set()
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        _camera.SetNetworkCamera(FakeCameraService.Network("Line 1"));
+        _camera.LocalCameras = [new(0, "A"), new(1, "B"), new(2, "C")];
         await OpenPageAsync();
         _vm.Camera.IsLocal = true;
-        _vm.CameraIndex = 2;
+        _vm.Camera.SelectedOption = _vm.Camera.Options[2];
         _vm.IsCameraSource = true;
 
         var running = _vm.StartCommand.ExecuteAsync(null);
@@ -1105,7 +1105,7 @@ public sealed class InspectionViewModelTests : IDisposable
     [InlineData(CameraOpenStatus.Unreachable, TextKeys.CameraErrorUnreachable)]
     public async Task A_network_camera_that_is_not_opened_says_why_and_closes_the_session(CameraOpenStatus status, string message)
     {
-        _camera.NetworkCamera = new NetworkCameraInfo("rtsp://192.168.1.50:554/live", null, HasPassword: false);
+        _camera.SetNetworkCamera(FakeCameraService.Network("Line 1"));
         _camera.Session = null;
         _camera.FailureStatus = status;
         await OpenPageAsync();

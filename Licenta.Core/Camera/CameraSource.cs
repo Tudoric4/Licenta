@@ -8,23 +8,24 @@ public enum CameraKind
     /// <summary>A camera of this computer (USB or built in), chosen by its number.</summary>
     Local = 0,
 
-    /// <summary>The network camera of this station (RTSP), as an administrator set it in Settings.</summary>
+    /// <summary>One of the network cameras of this station (RTSP), as an administrator set it on the Cameras page.</summary>
     Network = 1,
 }
 
 /// <summary>
-/// The camera to open. A network source carries no address: the camera service reads the address
-/// and the credentials of the station itself, so a page never holds them.
+/// The camera to open. A network source carries only the identifier of the camera: the camera
+/// service reads its address and credentials itself, so a page never holds them.
 /// </summary>
 public readonly record struct CameraSource
 {
     /// <summary>The largest index of a local camera the application tries.</summary>
     public const int MaxDeviceIndex = 9;
 
-    private CameraSource(CameraKind kind, int deviceIndex)
+    private CameraSource(CameraKind kind, int deviceIndex, Guid networkId)
     {
         Kind = kind;
         DeviceIndex = deviceIndex;
+        NetworkId = networkId;
     }
 
     public CameraKind Kind { get; }
@@ -32,12 +33,18 @@ public readonly record struct CameraSource
     /// <summary>Index of the local camera (0 is the first); 0 for a network source.</summary>
     public int DeviceIndex { get; }
 
-    /// <summary>The network camera of this station.</summary>
-    public static CameraSource Network { get; } = new(CameraKind.Network, 0);
+    /// <summary>Identifier of the network camera (<see cref="NetworkCameraInfo.Id"/>); empty for a local source.</summary>
+    public Guid NetworkId { get; }
+
+    /// <summary>The network camera of this station with the given identifier.</summary>
+    public static CameraSource Network(Guid id) => new(CameraKind.Network, 0, id);
 
     /// <summary>The local camera with the given index; an index outside 0..<see cref="MaxDeviceIndex"/> is brought into it.</summary>
-    public static CameraSource Local(int deviceIndex) => new(CameraKind.Local, Math.Clamp(deviceIndex, 0, MaxDeviceIndex));
+    public static CameraSource Local(int deviceIndex) => new(CameraKind.Local, Math.Clamp(deviceIndex, 0, MaxDeviceIndex), Guid.Empty);
 }
+
+/// <summary>A camera of this computer, as Windows names it; <see cref="Index"/> is the one to open it with.</summary>
+public sealed record LocalCameraInfo(int Index, string Name);
 
 /// <summary>Why a camera was or was not opened.</summary>
 public enum CameraOpenStatus
@@ -47,7 +54,7 @@ public enum CameraOpenStatus
     /// <summary>There is no local camera with that index, or it cannot be opened (in use, unplugged).</summary>
     NotFound,
 
-    /// <summary>No network camera is set on this station (or what is stored cannot be read by this Windows account).</summary>
+    /// <summary>That network camera is not set on this station (removed meanwhile, or what is stored cannot be read by this Windows account).</summary>
     NotConfigured,
 
     /// <summary>The network camera did not answer in time, refused the credentials or sent nothing usable.</summary>
