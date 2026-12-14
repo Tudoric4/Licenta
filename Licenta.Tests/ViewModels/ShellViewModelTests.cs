@@ -59,6 +59,161 @@ public sealed class ShellViewModelTests : IDisposable
         return vm;
     }
 
+    private ShellViewModel CreateRemembering(FakeRememberedLoginService remembered, AuthenticatedUser? user = null)
+    {
+        var vm = new ShellViewModel(
+            _auth,
+            new FakeSessionContext(user ?? Admin),
+            _navigator,
+            _appearance,
+            _localizer,
+            _monitor,
+            _time,
+            _scope,
+            _logs.CreateLogger<ShellViewModel>(),
+            remembered);
+        _created.Add(vm);
+        return vm;
+    }
+
+    // ----- The login kept on this computer -----
+
+    [Fact]
+    public async Task Sign_out_stops_keeping_the_login_before_the_session_ends()
+    {
+        var remembered = new FakeRememberedLoginService();
+        var vm = CreateRemembering(remembered);
+
+        await vm.SignOutAsync();
+
+        Assert.Equal(1, remembered.Forgets);
+        Assert.Equal(1, _auth.LogoutCount);
+        Assert.Equal(LoginNotice.None, Assert.Single(_navigator.LoginCalls));
+    }
+
+    [Fact]
+    public async Task An_ended_session_is_replaced_by_the_kept_login_of_the_same_account()
+    {
+        var remembered = new FakeRememberedLoginService { ResumeResult = Admin };
+        var vm = CreateRemembering(remembered);
+        _auth.CheckResult = SessionCheck.Ended;
+
+        await vm.VerifySessionAsync();
+
+        Assert.Equal(1, remembered.Resumes);
+        Assert.Empty(_navigator.LoginCalls);
+        Assert.Equal(0, _navigator.ShowShellCount);
+        Assert.Empty(_appearance.Applied);
+        Assert.True(vm.NavigateTo(AppPage.History));
+    }
+
+    [Fact]
+    public async Task A_kept_login_of_other_account_data_rebuilds_the_window()
+    {
+        var remembered = new FakeRememberedLoginService { ResumeResult = new AuthenticatedUser(1, "Admin.User", Role.Operator) };
+        var vm = CreateRemembering(remembered);
+        _auth.CheckResult = SessionCheck.Ended;
+
+        await vm.VerifySessionAsync();
+
+        Assert.Equal(1, _navigator.ShowShellCount);
+        Assert.Empty(_navigator.LoginCalls);
+    }
+
+    [Fact]
+    public async Task A_kept_login_of_another_account_never_takes_over_the_window()
+    {
+        var remembered = new FakeRememberedLoginService { ResumeResult = new AuthenticatedUser(9, "someone.else", Role.Admin) };
+        var vm = CreateRemembering(remembered, new AuthenticatedUser(5, "op", Role.Operator));
+        _auth.CheckResult = SessionCheck.Ended;
+
+        await vm.VerifySessionAsync();
+
+        Assert.Equal(0, _navigator.ShowShellCount);
+        Assert.Equal(LoginNotice.SessionEnded, Assert.Single(_navigator.LoginCalls));
+        Assert.Equal(1, _auth.LogoutCount);
+        Assert.Equal(_appearance.Defaults, Assert.Single(_appearance.Applied));
+    }
+
+    [Fact]
+    public async Task Two_checks_that_find_the_session_ended_resume_it_once()
+    {
+        var remembered = new FakeRememberedLoginService
+        {
+            ResumeResult = Admin,
+            ResumeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        var vm = CreateRemembering(remembered);
+        _auth.CheckResult = SessionCheck.Ended;
+
+        var first = vm.VerifySessionAsync();
+        var second = vm.VerifySessionAsync();
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (_auth.CheckSessionCount < 2)
+        {
+            Assert.True(DateTime.UtcNow < until);
+            await Task.Delay(5);
+        }
+
+        remembered.ResumeGate.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(1, remembered.Resumes);
+        Assert.Empty(_navigator.LoginCalls);
+        Assert.True(vm.NavigateTo(AppPage.History));
+    }
+
+    [Fact]
+    public async Task Without_a_valid_kept_login_an_ended_session_shows_the_login_screen()
+    {
+        var remembered = new FakeRememberedLoginService();
+        var vm = CreateRemembering(remembered);
+        _auth.CheckResult = SessionCheck.Ended;
+
+        await vm.VerifySessionAsync();
+
+        Assert.Equal(1, remembered.Resumes);
+        Assert.Equal(LoginNotice.SessionEnded, Assert.Single(_navigator.LoginCalls));
+    }
+
+    [Fact]
+    public async Task A_database_error_while_resuming_shows_the_login_screen()
+    {
+        var remembered = new FakeRememberedLoginService { ResumeException = new DataAccessException("db", new InvalidOperationException()) };
+        var vm = CreateRemembering(remembered);
+        _auth.CheckResult = SessionCheck.Ended;
+
+        await vm.VerifySessionAsync();
+
+        Assert.Equal(LoginNotice.SessionEnded, Assert.Single(_navigator.LoginCalls));
+    }
+
+    [Fact]
+    public async Task A_successful_unlock_keeps_the_login_with_the_new_session()
+    {
+        var remembered = new FakeRememberedLoginService();
+        var vm = CreateRemembering(remembered);
+        vm.Lock();
+        _auth.LoginResult = new LoginResult(LoginStatus.Success, Admin, null);
+
+        Assert.True(await vm.UnlockAsync(Password));
+
+        Assert.Equal(1, remembered.Remembers);
+    }
+
+    [Fact]
+    public void OpenPage_raises_the_request_for_an_allowed_page_only()
+    {
+        var vm = Create(new AuthenticatedUser(5, "op", Role.Operator));
+        var requested = new List<AppPage>();
+        vm.PageRequested += (_, page) => requested.Add(page);
+
+        Assert.True(vm.OpenPage(AppPage.Inspection));
+        Assert.False(vm.OpenPage(AppPage.Training));
+
+        Assert.Equal([AppPage.Inspection], requested);
+    }
+
     // ----- Construction and pages -----
 
     [Fact]

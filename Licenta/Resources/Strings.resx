@@ -55,7 +55,7 @@
     <value>The username must be 3-50 characters long and contain only letters, digits, dot, underscore or hyphen.</value>
   </data>
   <data name="Validation_InvalidPassword" xml:space="preserve">
-    <value>The password must be 10-128 characters long and different from the username.</value>
+    <value>The password cannot be empty and has at most 128 characters.</value>
   </data>
   <data name="Throttled_Minutes" xml:space="preserve">
     <value>Too many failed attempts. Try again in {0} minute(s).</value>
@@ -124,7 +124,7 @@
     <value>Operator</value>
   </data>
   <data name="Nav_Dashboard" xml:space="preserve">
-    <value>Dashboard</value>
+    <value>Home</value>
   </data>
   <data name="Nav_Projects" xml:space="preserve">
     <value>Projects</value>
@@ -146,9 +146,6 @@
   </data>
   <data name="Nav_Settings" xml:space="preserve">
     <value>Settings</value>
-  </data>
-  <data name="Shell_Lock" xml:space="preserve">
-    <value>Lock</value>
   </data>
   <data name="Shell_SignOut" xml:space="preserve">
     <value>Sign out</value>
@@ -178,7 +175,7 @@
     <value>Welcome, {0}</value>
   </data>
   <data name="Dashboard_Description" xml:space="preserve">
-    <value>Overview of the inspection system.</value>
+    <value>The projects you can work with. Choose Inspect to open one on the Inspection page.</value>
   </data>
   <data name="Dashboard_Ml_Title" xml:space="preserve">
     <value>ML environment</value>
@@ -2183,5 +2180,35 @@
   </data>
   <data name="Camera_Pick" xml:space="preserve">
     <value>Which camera</value>
+  </data>
+  <data name="Inspection_PreviewNoModel" xml:space="preserve">
+    <value>This project has no trained model yet: the camera shows its live picture only. Nothing is inspected or recorded.</value>
+  </data>
+  <data name="Inspection_PreviewNoProject" xml:space="preserve">
+    <value>No project is chosen: the camera shows its live picture only. Nothing is inspected or recorded.</value>
+  </data>
+  <data name="Settings_Account_Title" xml:space="preserve">
+    <value>Account</value>
+  </data>
+  <data name="Settings_Account_Description" xml:space="preserve">
+    <value>You stay signed in on this computer, also after a restart, until you sign out.</value>
+  </data>
+  <data name="Home_Projects" xml:space="preserve">
+    <value>Projects</value>
+  </data>
+  <data name="Home_NoProjects" xml:space="preserve">
+    <value>There are no projects yet.</value>
+  </data>
+  <data name="Home_ProjectModel" xml:space="preserve">
+    <value>Trained model: Champion, version {0}</value>
+  </data>
+  <data name="Home_ProjectNoModel" xml:space="preserve">
+    <value>No trained model yet</value>
+  </data>
+  <data name="Home_Inspect" xml:space="preserve">
+    <value>Inspect</value>
+  </data>
+  <data name="Home_Train" xml:space="preserve">
+    <value>Training</value>
   </data>
 </root>

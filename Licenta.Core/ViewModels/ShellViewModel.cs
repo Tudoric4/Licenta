@@ -29,7 +29,7 @@ namespace Licenta.Core.ViewModels;
 /// disposed from anywhere.
 /// </para>
 /// </remarks>
-public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IUserActivity, IDisposable
+public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IUserActivity, IShellCommands, IDisposable
 {
     /// <summary>How often the inactivity is evaluated.</summary>
     internal static readonly TimeSpan WatchInterval = TimeSpan.FromSeconds(5);
@@ -48,6 +48,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
     private readonly ViewScope _scope;
     private readonly ILogger<ShellViewModel> _logger;
     private readonly AuthenticatedUser _user;
+    private readonly IRememberedLoginService? _remembered;
 
     /// <summary>Set once the window is being left (sign-out, session ended, rebuilt): nothing else may start.</summary>
     private bool _leaving;
@@ -64,8 +65,11 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
     /// <summary>The unlock in progress, if any; completes when it has ended, however it ended.</summary>
     private TaskCompletionSource? _unlock;
 
-    /// <summary>Counts the unlocks that brought a new session for the same account.</summary>
+    /// <summary>Counts the unlocks and resumes that brought a new session for the same account.</summary>
     private int _sessions;
+
+    /// <summary>The resume from the login kept on this computer that is running, if any (UI thread only).</summary>
+    private Task<ResumeOutcome>? _resume;
 
     /// <summary>
     /// Not null while the session has ended under work that held <see cref="KeepSessionAlive"/>:
@@ -95,9 +99,11 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         InactivityMonitor inactivity,
         TimeProvider timeProvider,
         ViewScope scope,
-        ILogger<ShellViewModel> logger)
+        ILogger<ShellViewModel> logger,
+        IRememberedLoginService? remembered = null)
     {
         ArgumentNullException.ThrowIfNull(session);
+        _remembered = remembered;
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         _appearance = appearance ?? throw new ArgumentNullException(nameof(appearance));
@@ -150,6 +156,20 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         }
 
         CurrentPage = page;
+        return true;
+    }
+
+    /// <summary>Raised when a page asks for another page (<see cref="OpenPage"/>); the view shows it.</summary>
+    public event EventHandler<AppPage>? PageRequested;
+
+    public bool OpenPage(AppPage page)
+    {
+        if (!CanNavigateTo(page))
+        {
+            return false;
+        }
+
+        PageRequested?.Invoke(this, page);
         return true;
     }
 
@@ -234,6 +254,13 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
                     IsLocked = false;
                     _logger.ShellUnlocked(_user.UserId);
 
+                    // The login kept on this computer is renewed with the new session (a login
+                    // may re-hash the password, which ends the kept one).
+                    if (_remembered is not null)
+                    {
+                        await _remembered.RememberAsync(_scope.Token);
+                    }
+
                     // A new session is in use: work that waited for one goes on.
                     _sessions++;
                     EndRenewal(renewed: true);
@@ -275,7 +302,10 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         }
     }
 
-    /// <summary>Ends the session and returns to the login screen. Works while locked too.</summary>
+    /// <summary>
+    /// Ends the session, stops keeping it on this computer (the next start shows the login
+    /// screen) and returns to the login screen. Works while locked too.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanSignOut))]
     public async Task SignOutAsync()
     {
@@ -288,6 +318,12 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         IsBusy = true;
         try
         {
+            if (_remembered is not null)
+            {
+                using var timeout = new CancellationTokenSource(LogoutTimeout);
+                await _remembered.ForgetAsync(timeout.Token);
+            }
+
             await LogoutAsync();
         }
         finally
@@ -473,6 +509,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         }
 
         var unlocks = _unlocks;
+        var sessions = _sessions;
         SessionCheck check;
         try
         {
@@ -503,6 +540,45 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
             return SessionAnswer.Overlapped;
         }
 
+        // The login kept on this computer opens a new session by itself: an ended session does not
+        // take the user to the login screen, and work waiting for a session goes on.
+        if (sessions != _sessions)
+        {
+            // Another check already replaced the session that ended (from the kept login): the
+            // answer was about the old one.
+            return SessionAnswer.Resumed;
+        }
+
+        // One resume at a time: a second check that finds the same session ended waits for the
+        // first one's result instead of opening (and so revoking) another session.
+        var resume = _resume ??= TryResumeAsync(cancellationToken);
+        ResumeOutcome outcome;
+        try
+        {
+            outcome = await resume;
+        }
+        finally
+        {
+            if (ReferenceEquals(_resume, resume) && resume.IsCompleted)
+            {
+                _resume = null;
+            }
+        }
+
+        switch (outcome)
+        {
+            case ResumeOutcome.SameAccount:
+                return SessionAnswer.Resumed;
+            case ResumeOutcome.WindowRebuilt:
+                return SessionAnswer.Ended;
+        }
+
+        if (_leaving || _renewal is not null)
+        {
+            // Another check got here first and already acted on the ended session.
+            return SessionAnswer.Ended;
+        }
+
         if (Volatile.Read(ref _keepAlive) > 0)
         {
             // Leaving would cancel work that must not be stopped by a time limit (a training).
@@ -518,6 +594,65 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
         _appearance.Apply(_appearance.Defaults);
         _navigator.ShowLogin(LoginNotice.SessionEnded);
         return SessionAnswer.Ended;
+    }
+
+    /// <summary>
+    /// A new session from the login kept on this computer, after the one in use has ended. Never
+    /// throws, except for cancellation.
+    /// </summary>
+    private async Task<ResumeOutcome> TryResumeAsync(CancellationToken cancellationToken)
+    {
+        if (_remembered is null)
+        {
+            return ResumeOutcome.None;
+        }
+
+        AuthenticatedUser? resumed;
+        try
+        {
+            resumed = await _remembered.ResumeAsync(cancellationToken);
+        }
+        catch (DataAccessException ex)
+        {
+            _logger.UiDatabaseError(nameof(TryResumeAsync), ex);
+            return ResumeOutcome.None;
+        }
+
+        if (resumed is null)
+        {
+            return ResumeOutcome.None;
+        }
+
+        if (_leaving || _disposed)
+        {
+            // Nobody is left to use it.
+            await LogoutAsync();
+            return ResumeOutcome.WindowRebuilt;
+        }
+
+        if (resumed.UserId != _user.UserId)
+        {
+            // The login kept here is of another account: it never takes over this window. Its
+            // session is ended and the user signs in again.
+            Leave();
+            await LogoutAsync();
+            _appearance.Apply(_appearance.Defaults);
+            _navigator.ShowLogin(LoginNotice.SessionEnded);
+            return ResumeOutcome.WindowRebuilt;
+        }
+
+        if (resumed == _user)
+        {
+            // A new session is in use: work that waited for one goes on.
+            _sessions++;
+            return ResumeOutcome.SameAccount;
+        }
+
+        // The same account with other data (for example another role): the menu built for the
+        // old data must not stay on screen.
+        Leave();
+        _navigator.ShowShell();
+        return ResumeOutcome.WindowRebuilt;
     }
 
     /// <summary>
@@ -612,6 +747,21 @@ public sealed partial class ShellViewModel : ObservableObject, ISessionGuard, IU
 
         /// <summary>The session has ended: the window was left, or locked until a fresh login.</summary>
         Ended,
+
+        /// <summary>The session had ended and the login kept on this computer opened a new one for the same account.</summary>
+        Resumed,
+    }
+
+    /// <summary>What <see cref="TryResumeAsync"/> did.</summary>
+    private enum ResumeOutcome
+    {
+        /// <summary>Nothing kept, not valid any more, or the database could not be reached.</summary>
+        None,
+
+        SameAccount,
+
+        /// <summary>The window is being left (or was already): nothing else to do here.</summary>
+        WindowRebuilt,
     }
 
     /// <summary>One request not to lock for inactivity; releasing it counts as activity, and disposing it twice counts once.</summary>

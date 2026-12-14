@@ -275,6 +275,60 @@ Blocarea la inactivitate din interfață nu închide sesiunea de pe server. Debl
 login nou cu parola utilizatorului curent (aceleași limite de încercări), care înlocuiește
 sesiunea veche.
 
+## Login păstrat pe calculator (migrarea 012)
+
+Cerut de utilizator pe 2026-12-14: după ce cineva s-a autentificat o dată pe un calculator,
+aplicația deschide acel cont singură la fiecare pornire, și după o repornire a calculatorului,
+până la **Sign out** (din Settings). O sesiune nu poate face asta: expiră după
+`SessionIdleMinutes` fără activitate și după `SessionAbsoluteHours` oricum, iar aplicația o
+închide la ieșire.
+
+**Ce se păstrează și unde.** La un login reușit (și după deblocarea ecranului sau schimbarea
+propriei parole) aplicația cere un *token de login păstrat* (`usp_Remember_Create`, pentru
+contul sesiunii valide). Token-ul are 32 de octeți aleatori generați de baza de date; în
+`dbo.RememberedLogins` stă doar `SHA2_256` al lui. Aplicația îl scrie în
+`station/remembered-login.bin` sub rădăcina de date, criptat cu DPAPI pentru contul Windows
+(`ISecretProtector`); fișierul are cel mult 4 KB, iar unul care nu poate fi decriptat de contul
+curent sau nu are exact 32 de octeți este șters. Un singur login păstrat pe calculator și cont
+Windows: ultimul care s-a autentificat. Cel de dinainte este șters și pe server.
+
+**La pornire.** Dacă baza este la zi, `StartupSignIn` cere o sesiune nouă din token
+(`usp_Remember_Resume`), aplică limba și tema utilizatorului și deschide fereastra principală;
+altfel apare ecranul de login. O bază care nu răspunde lasă fișierul în pace (se încearcă la
+următoarea pornire). La fel, când sesiunea folosită expiră cât aplicația e deschisă, fereastra
+cere singură o sesiune nouă din token înainte de a trimite utilizatorul la login.
+
+**Când un login păstrat nu mai e valid** (`internal.tvf_ValidRememberedLogin`, decis de bază):
+
+- contul este dezactivat;
+- parola contului s-a schimbat după ce a fost creat (resetare de Admin, schimbare făcută de
+  utilizator pe alt calculator sau re-hash-ul de după o schimbare a costului BCrypt);
+  calculatorul care a schimbat parola cere imediat altul;
+- nu a fost folosit 90 de zile; fiecare folosire mută fereastra.
+
+Primele două sunt aplicate și prin ștergere: triggerul `dbo.trg_Users_EndRememberedLogins`
+șterge toate login-urile păstrate ale unui cont la dezactivare sau la schimbarea parolei, deci
+un cont dezactivat și apoi reactivat nu se mai deschide singur. Rolul nu este păstrat: sesiunea
+nouă primește rolul curent al contului. **Sign out** șterge întâi fișierul, apoi rândul
+(`usp_Remember_Forget`); un rând rămas pe server fără fișier nu poate fi folosit și dispare
+după 90 de zile.
+
+**Creștere.** Un rând se scrie doar pentru contul unei sesiuni valide și fiecare cont are cel
+mult 10 (cel nou le șterge pe cele mai vechi și pe cele care nu mai pot fi valide). Un token
+care nu se potrivește cu nimic nu scrie nimic. `usp_Remember_Resume` scrie doar pentru un rând
+valid: `LastUsedAt`, o sesiune, `LastLoginAt` și un rând de audit `SessionResumed`.
+
+**Ordinea blocărilor** (extinde 002): rândul `LoginThrottle` al contului, apoi rândul lui din
+`dbo.Users` (blocare de actualizare), apoi `dbo.Sessions` și `dbo.RememberedLogins`, la sfârșit
+schimbarea din `dbo.Users` (al cărei trigger șterge rânduri `RememberedLogins`) și auditul.
+`usp_Remember_Forget` șterge un singur rând după token și nu blochează altceva.
+
+**Ce se pierde.** Cine poate citi token-ul (adică poate rula cod sub contul Windows care s-a
+autentificat, pe acel calculator) poate deschide contul de pe orice calculator care ajunge la
+bază, până la Sign out, schimbarea parolei, dezactivare sau 90 de zile fără folosire. Blocarea
+la inactivitate rămâne, dar o repornire a aplicației o ocolește: pe un calculator folosit de mai
+mulți oameni, fiecare trebuie să dea Sign out.
+
 ## Partea C#
 
 Interfețele publice sunt în `Licenta.Core/Auth` și `Licenta.Core/App` și sunt deja scrise;
@@ -285,8 +339,10 @@ implementarea se face fără a le schimba semnătura.
   în memorie, în implementare, și nu este expus prin interfață.
 - `IAppStateService` — starea bazei de date la pornire.
 - Reguli pe client (clasele `UsernameRules`, `PasswordRules`): nume 3–50 de caractere din
-  setul permis; parolă 10–128 de caractere, diferită de nume (fără a ține cont de majuscule).
-  Baza de date nu vede parola, deci regula de parolă se poate aplica doar pe client.
+  setul permis; parolă **oricare, nevidă**, cel mult 128 de caractere (cerut de utilizator pe
+  2026-12-14: „să pot pune ce parolă vreau eu”; înainte: 10–128 de caractere, diferită de nume).
+  Limita de sus ține doar intrarea BCrypt mărginită. Baza de date nu vede parola, deci regula
+  de parolă se poate aplica doar pe client.
 - BCrypt rulează pe fir de fundal. Toate apelurile sunt asincrone și primesc
   `CancellationToken`.
 - Numele tastat nu se scrie în logul aplicației la un login eșuat sau în pauză (poate fi o
@@ -322,8 +378,9 @@ implementarea se face fără a le schimba semnătura.
   el. Primul Admin se creează imediat după instalare.
 - Un cont Windows care este administrator al SQL Server poate face orice în baza de date.
   Pe calculatorul de dezvoltare, acesta este chiar contul dezvoltatorului.
-- Regula de parolă este aplicată de client; un client modificat își poate pune singur o parolă
-  slabă pe propriul cont.
+- Regula de parolă este aplicată de client și, de la 2026-12-14, la cererea utilizatorului,
+  acceptă orice parolă nevidă: o parolă scurtă sau egală cu numele este alegerea celui care o
+  pune. Limitarea încercărilor (pauzele după greșeli) rămâne singura apărare împotriva ghicirii.
 - **Parola pusă de un Admin îi este cunoscută acelui Admin** (la crearea contului și la
   resetare). Nu există încă obligația de a o schimba la primul login; utilizatorul o poate
   schimba din Settings.

@@ -314,8 +314,7 @@ public sealed class AuthServiceTests : IDisposable
 
     [Theory]
     [InlineData("ab", Password, CreateUserStatus.InvalidUsername)]
-    [InlineData("admin", "short", CreateUserStatus.InvalidPassword)]
-    [InlineData("administrator", "ADMINISTRATOR", CreateUserStatus.InvalidPassword)]
+    [InlineData("admin", "", CreateUserStatus.InvalidPassword)]
     public async Task CreateFirstAdmin_validates_locally(string username, string password, CreateUserStatus expected)
     {
         Assert.Equal(expected, await _service.CreateFirstAdminAsync(username, password));
@@ -363,8 +362,7 @@ public sealed class AuthServiceTests : IDisposable
 
     [Theory]
     [InlineData("x", Password, CreateUserStatus.InvalidUsername)]
-    [InlineData("new.user", "123456789", CreateUserStatus.InvalidPassword)]
-    [InlineData("new.user.long", "NEW.USER.LONG", CreateUserStatus.InvalidPassword)]
+    [InlineData("new.user", "", CreateUserStatus.InvalidPassword)]
     public async Task CreateUser_validates_locally(string username, string password, CreateUserStatus expected)
     {
         await SignInAsAdminAsync();
@@ -422,13 +420,40 @@ public sealed class AuthServiceTests : IDisposable
         Assert.Null(_repository.LastSetOwnPassword);
     }
 
+    private const string TooLongMarker = "<too long>";
+
+    [Fact]
+    public async Task CreateUser_refuses_a_password_over_the_limit_locally()
+    {
+        await SignInAsAdminAsync();
+
+        Assert.Equal(CreateUserStatus.InvalidPassword, await _service.CreateUserAsync("new.user", new string('p', PasswordRules.MaxLength + 1), Role.Operator));
+        Assert.DoesNotContain(nameof(IAuthRepository.CreateUserAsync), _repository.Calls);
+    }
+
     [Theory]
-    [InlineData("short")]
-    [InlineData("ADMIN.USER")]
+    [InlineData("1")]
+    [InlineData("admin.user")]
+    public async Task CreateUser_accepts_any_short_password_even_the_username(string password)
+    {
+        await SignInAsAdminAsync();
+
+        Assert.Equal(CreateUserStatus.Created, await _service.CreateUserAsync("admin.user2", password, Role.Operator));
+        Assert.Contains(nameof(IAuthRepository.CreateUserAsync), _repository.Calls);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(TooLongMarker)]
     public async Task ChangePassword_validates_new_password_locally(string newPassword)
     {
         await SignInAsAdminAsync();
         _repository.Calls.Clear();
+
+        if (newPassword == TooLongMarker)
+        {
+            newPassword = new string('p', PasswordRules.MaxLength + 1);
+        }
 
         Assert.Equal(ChangePasswordStatus.InvalidNewPassword, await _service.ChangeOwnPasswordAsync(Password, newPassword));
         Assert.Empty(_repository.Calls);

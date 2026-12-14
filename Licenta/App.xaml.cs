@@ -11,6 +11,7 @@ using Licenta.Core.Ml;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
 using Licenta.Core.Ui;
+using Licenta.Core.ViewModels;
 using Licenta.Services;
 using Licenta.Views;
 using Microsoft.Extensions.Configuration;
@@ -184,7 +185,16 @@ public partial class App : Application
         switch (state.Status)
         {
             case DatabaseStatus.Ready:
-                navigator.ShowLogin();
+                // The account kept signed in on this computer opens without the login screen.
+                if (await host.Services.GetRequiredService<StartupSignIn>().TryAsync(_lifetime.Token))
+                {
+                    navigator.ShowShell();
+                }
+                else
+                {
+                    navigator.ShowLogin();
+                }
+
                 break;
             case DatabaseStatus.FirstRun:
                 navigator.ShowFirstAdmin();

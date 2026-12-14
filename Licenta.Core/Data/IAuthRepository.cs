@@ -88,3 +88,22 @@ internal interface IAuthRepository
 
     Task<SetOwnPasswordRecord> SetOwnPasswordAsync(byte[] sessionToken, string currentProof, string newSalt, string newProof, CancellationToken cancellationToken);
 }
+
+/// <summary>A session opened from a remembered login. The receiver owns the token array and must zero it.</summary>
+internal sealed record ResumedSessionRecord(byte[] SessionToken, AuthenticatedUser User);
+
+/// <summary>
+/// The procedures of migration 012: a login kept on this computer (docs/auth.md). Failures as in
+/// <see cref="IAuthRepository"/>.
+/// </summary>
+internal interface IRememberedLoginRepository
+{
+    /// <summary>A new remembered login for the account of the session; null when the session is not valid.</summary>
+    Task<byte[]?> CreateRememberedLoginAsync(byte[] sessionToken, CancellationToken cancellationToken);
+
+    /// <summary>A new session from a remembered login; null when the token is not (or no longer) valid.</summary>
+    Task<ResumedSessionRecord?> ResumeRememberedLoginAsync(byte[] rememberToken, string? machine, CancellationToken cancellationToken);
+
+    /// <summary>Removes the remembered login of the token, if there is one.</summary>
+    Task ForgetRememberedLoginAsync(byte[] rememberToken, CancellationToken cancellationToken);
+}

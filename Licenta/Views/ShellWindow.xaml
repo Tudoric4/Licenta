@@ -23,10 +23,6 @@
                     <TextBlock x:Name="CurrentRoleText" VerticalAlignment="Center" Margin="8,0,16,0"
                                Text="{Binding RoleName, Mode=OneWay}"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <ui:Button x:Name="LockButton" Command="{Binding LockCommand}" Appearance="Transparent"
-                               Content="{loc:Loc Shell_Lock}" Icon="{ui:SymbolIcon LockClosed24}" Margin="0,0,4,0" />
-                    <ui:Button x:Name="SignOutButton" Command="{Binding SignOutCommand}" Appearance="Transparent"
-                               Content="{loc:Loc Shell_SignOut}" Icon="{ui:SymbolIcon SignOut24}" />
                 </StackPanel>
             </ui:TitleBar.TrailingContent>
         </ui:TitleBar>

@@ -123,16 +123,88 @@ public sealed class InspectionViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task A_project_without_a_champion_cannot_be_started()
+    public async Task A_folder_run_needs_a_champion_and_a_camera_without_one_can_still_be_watched()
     {
         await OpenPageAsync();
-        _vm.IsCameraSource = true;
+        await _vm.ChooseFolderCommand.ExecuteAsync(null);
 
         _vm.SelectedProject = _vm.Projects.Single(p => !p.HasChampion);
-
         Assert.False(_vm.StartCommand.CanExecute(null));
         _vm.SelectedProject = _vm.Projects.Single(p => p.HasChampion);
         Assert.True(_vm.StartCommand.CanExecute(null));
+
+        _vm.SelectedProject = _vm.Projects.Single(p => !p.HasChampion);
+        _vm.IsCameraSource = true;
+        Assert.True(_vm.StartCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Without_a_champion_the_camera_only_shows_its_picture_until_stop()
+    {
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        _vm.SelectedProject = _vm.Projects.Single(p => !p.HasChampion);
+        var frames = 0;
+        _vm.CameraFrameAvailable += (_, _) => Interlocked.Increment(ref frames);
+
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _vm.IsPreviewOnly);
+
+        Assert.True(_vm.IsRunning);
+        Assert.False(_vm.StartCommand.CanExecute(null));
+        Assert.StartsWith(TextKeys.InspectionPreviewNoModel, _vm.InfoMessage, StringComparison.Ordinal);
+        Assert.Equal(1, _activity.Held);
+        _camera.Session!.RaiseFrameAvailable();
+        Assert.Equal(1, frames);
+        Assert.NotNull(_vm.GetCameraPreviewFrame(null));
+
+        _vm.StopCommand.Execute(null);
+        await Within(running);
+
+        // Nothing went to the ML server, nothing was inspected or recorded.
+        Assert.Equal(0, _service.OpenCalls);
+        Assert.False(_vm.IsPreviewOnly);
+        Assert.False(_vm.IsRunning);
+        Assert.Null(_vm.InfoMessage);
+        Assert.Null(_vm.GetCameraPreviewFrame(null));
+        Assert.True(_camera.Session.IsDisposed);
+        Assert.Equal(0, _camera.Session.Subscribers);
+        Assert.Equal(0, _activity.Held);
+        Assert.True(_vm.StartCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task A_camera_lost_during_the_preview_ends_it_with_the_lost_message()
+    {
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        _vm.SelectedProject = _vm.Projects.Single(p => !p.HasChampion);
+
+        var running = _vm.StartCommand.ExecuteAsync(null);
+        await WaitUntilAsync(() => _vm.IsPreviewOnly);
+        _camera.Session!.Lose();
+        await Within(running);
+
+        Assert.Equal(TextKeys.CameraErrorLost, _vm.ErrorMessage);
+        Assert.False(_vm.IsRunning);
+        Assert.True(_camera.Session.IsDisposed);
+        Assert.Equal(0, _service.OpenCalls);
+    }
+
+    [Fact]
+    public async Task A_camera_that_cannot_be_opened_ends_the_preview_with_its_error()
+    {
+        await OpenPageAsync();
+        _vm.IsCameraSource = true;
+        _vm.SelectedProject = _vm.Projects.Single(p => !p.HasChampion);
+        _camera.Session = null;
+
+        await Within(_vm.StartCommand.ExecuteAsync(null));
+
+        Assert.NotNull(_vm.ErrorMessage);
+        Assert.False(_vm.IsPreviewOnly);
+        Assert.False(_vm.IsRunning);
+        Assert.Equal(0, _activity.Held);
     }
 
     [Fact]

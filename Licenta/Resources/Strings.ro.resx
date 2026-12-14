@@ -55,7 +55,7 @@
     <value>Numele de utilizator trebuie să aibă 3-50 de caractere și să conțină doar litere, cifre, punct, liniuță de subliniere sau cratimă.</value>
   </data>
   <data name="Validation_InvalidPassword" xml:space="preserve">
-    <value>Parola trebuie să aibă 10-128 de caractere și să fie diferită de numele de utilizator.</value>
+    <value>Parola nu poate fi goală și are cel mult 128 de caractere.</value>
   </data>
   <data name="Throttled_Minutes" xml:space="preserve">
     <value>Prea multe încercări eșuate. Încearcă din nou peste {0} minut(e).</value>
@@ -124,7 +124,7 @@
     <value>Operator</value>
   </data>
   <data name="Nav_Dashboard" xml:space="preserve">
-    <value>Panou</value>
+    <value>Acasă</value>
   </data>
   <data name="Nav_Projects" xml:space="preserve">
     <value>Proiecte</value>
@@ -146,9 +146,6 @@
   </data>
   <data name="Nav_Settings" xml:space="preserve">
     <value>Setări</value>
-  </data>
-  <data name="Shell_Lock" xml:space="preserve">
-    <value>Blochează</value>
   </data>
   <data name="Shell_SignOut" xml:space="preserve">
     <value>Deconectare</value>
@@ -178,7 +175,7 @@
     <value>Bine ai venit, {0}</value>
   </data>
   <data name="Dashboard_Description" xml:space="preserve">
-    <value>Privire de ansamblu asupra sistemului de inspecție.</value>
+    <value>Proiectele cu care poți lucra. Alege Inspectează ca să deschizi unul în pagina Inspection.</value>
   </data>
   <data name="Dashboard_Ml_Title" xml:space="preserve">
     <value>Mediul ML</value>
@@ -2183,5 +2180,35 @@
   </data>
   <data name="Camera_Pick" xml:space="preserve">
     <value>Care cameră</value>
+  </data>
+  <data name="Inspection_PreviewNoModel" xml:space="preserve">
+    <value>Proiectul nu are încă un model antrenat: camera arată doar imaginea live. Nimic nu este inspectat sau înregistrat.</value>
+  </data>
+  <data name="Inspection_PreviewNoProject" xml:space="preserve">
+    <value>Nu este ales niciun proiect: camera arată doar imaginea live. Nimic nu este inspectat sau înregistrat.</value>
+  </data>
+  <data name="Settings_Account_Title" xml:space="preserve">
+    <value>Cont</value>
+  </data>
+  <data name="Settings_Account_Description" xml:space="preserve">
+    <value>Rămâi conectat pe acest calculator, și după o repornire, până când te deconectezi.</value>
+  </data>
+  <data name="Home_Projects" xml:space="preserve">
+    <value>Proiecte</value>
+  </data>
+  <data name="Home_NoProjects" xml:space="preserve">
+    <value>Nu există încă proiecte.</value>
+  </data>
+  <data name="Home_ProjectModel" xml:space="preserve">
+    <value>Model antrenat: Champion, versiunea {0}</value>
+  </data>
+  <data name="Home_ProjectNoModel" xml:space="preserve">
+    <value>Niciun model antrenat încă</value>
+  </data>
+  <data name="Home_Inspect" xml:space="preserve">
+    <value>Inspectează</value>
+  </data>
+  <data name="Home_Train" xml:space="preserve">
+    <value>Antrenare</value>
   </data>
 </root>

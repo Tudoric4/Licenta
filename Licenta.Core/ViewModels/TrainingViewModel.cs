@@ -809,7 +809,7 @@ public sealed partial class TrainingViewModel : DatasetPageViewModel
             return;
         }
 
-        var wantedId = _selection.ProjectId ?? SelectedProject?.ProjectId;
+        var wantedId = await _selection.GetProjectIdAsync(token) ?? SelectedProject?.ProjectId;
         ReplaceProjects(result.Projects);
         var selected = result.Projects.FirstOrDefault(p => p.ProjectId == wantedId)
             ?? (result.Projects.Count == 1 ? result.Projects[0] : null);

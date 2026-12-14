@@ -264,15 +264,12 @@ public sealed class UserAdminServiceTests : IDisposable
 
     // ----- Password reset -----
 
-    [Theory]
-    [InlineData("short")]
-    [InlineData("123456789")]
-    [InlineData("")]
-    public async Task ResetPasswordAsync_rejects_a_too_short_password_before_hashing(string password)
+    [Fact]
+    public async Task ResetPasswordAsync_rejects_an_empty_password_before_hashing()
     {
         SignIn();
 
-        var status = await _service.ResetPasswordAsync(5, "target", password);
+        var status = await _service.ResetPasswordAsync(5, "target", "");
 
         Assert.Equal(UserAdminStatus.InvalidPassword, status);
         Assert.Equal(0, _hasher.ProofCount);
@@ -284,15 +281,14 @@ public sealed class UserAdminServiceTests : IDisposable
     [Theory]
     [InlineData("target.account", "TARGET.ACCOUNT")]
     [InlineData("Target.Account", "target.account")]
-    public async Task ResetPasswordAsync_rejects_a_password_equal_to_the_username_ignoring_case(string username, string password)
+    public async Task ResetPasswordAsync_accepts_a_password_equal_to_the_username(string username, string password)
     {
         SignIn();
 
         var status = await _service.ResetPasswordAsync(5, username, password);
 
-        Assert.Equal(UserAdminStatus.InvalidPassword, status);
-        Assert.Equal(0, _hasher.ProofCount);
-        Assert.Empty(_repository.Calls);
+        Assert.NotEqual(UserAdminStatus.InvalidPassword, status);
+        Assert.Equal(1, _hasher.ProofCount);
     }
 
     [Fact]

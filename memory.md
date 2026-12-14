@@ -1,7 +1,7 @@
 # memory.md — starea proiectului
 
 Fișierul acesta spune unde am ajuns. Se actualizează la finalul fiecărui pas.
-Ultima actualizare: 2026-12-14: **Pasul 9b, mai multe camere** (camere de rețea cu nume, pagina
+Ultima actualizare: 2026-12-14: **ajustări de login și de pagini** (orice parolă, login păstrat pe calculator, Sign out și ML Environment în Settings, pagina Home cu proiectele, proiectul ales păstrat, camera fără model în Inspection; schema 12) și repararea ferestrei de login goale după Sign out. Înainte, în aceeași zi: **Pasul 9b, mai multe camere** (camere de rețea cu nume, pagina
 Cameras, camerele locale după nume), cerut după proba camerei cu un telefon. Înainte, în aceeași
 zi: **Pasul 9, camera de rețea (RTSP)**, cerut de utilizator ca prim pas din „integrarea IoT”. În aceeași zi, înainte: a doua antrenare reală pe MetalParts (făcută de utilizator) și
 datele adunate pentru analiza ei, în `docs/analize/`. Înainte: 2026-12-13: pragul automat, repetarea înregistrării unei antrenări,
@@ -74,6 +74,61 @@ sesiune. Ponderile preantrenate noi (MiT-B0 și ResNet-34) sunt deja descărcate
 | 8 | Feedback operator, coadă, prag N, Challenger vs. Champion, promovare | gata; verificat pe Windows cu poze sintetice, inclusiv două re-antrenări complete pe placa video (o promovare nu a fost văzută în aplicație, doar în teste; de văzut pe poze reale) |
 | 9 | Camera de rețea (RTSP): cameră IP setată de Admin, păstrată criptat pe stație, folosită în Dataset și Inspection | gata; verificat pe Windows cu un flux RTSP generat pe `127.0.0.1` (neverificat cu o cameră IP reală) |
 | 10 | Teste cap-coadă, ghid de instalare, documentație pentru licență | neînceput |
+
+## Ajustări de login și de pagini (2026-12-14, după Pasul 9b)
+
+Cerute de utilizator într-un singur mesaj (nu sunt un pas din plan; branch `ajustari-login-pagini`):
+
+- **Orice parolă:** nevidă, cel mult 128 de caractere (`PasswordRules`); fără lungime minimă și
+  fără refuzul parolei egale cu numele. Regula este în `docs/auth.md`.
+- **Fără butonul de blocare din bara de titlu.** Blocarea automată la inactivitate a rămas
+  (setarea din Settings); utilizatorul n-a cerut scoaterea ei.
+- **Sign out în Settings** (nu mai e în bara de titlu); pe ecranul de blocare a rămas.
+- **Login păstrat pe calculator** (migrarea **012**, schema **12**): după un login (sau o
+  deblocare, sau o schimbare de parolă) aplicația păstrează un token de 32 de octeți, criptat cu
+  DPAPI, în `station/remembered-login.bin`; baza ține doar SHA-256 (`dbo.RememberedLogins`,
+  procedurile `app.usp_Remember_Create/Resume/Forget`, triggerul
+  `dbo.trg_Users_EndRememberedLogins`). La pornire și când sesiunea expiră, aplicația deschide
+  singură o sesiune nouă pentru același cont. Login-ul păstrat se pierde la Sign out, la
+  dezactivarea contului, la schimbarea sau resetarea parolei, după 90 de zile nefolosit; cel mult
+  10 pe cont; e mereu doar al ultimului cont autentificat pe calculator. Un login păstrat al
+  altui cont nu preia niciodată o fereastră deschisă (se cere login). Consecință documentată: o
+  repornire a aplicației ocolește blocarea la inactivitate. Detalii: `docs/auth.md`, secțiunea
+  „Login păstrat pe calculator (migrarea 012)”.
+- **Proiectul ales e păstrat** pentru fiecare utilizator, pe calculator
+  (`station/last-project-{userId}.txt`, `LastProjectStore`, `ProjectSelection`), și preselectat
+  în Projects, Dataset, Training și Inspection.
+- **Camera fără model în Inspection:** cu un proiect fără Champion, Start pe cameră doar arată
+  imaginea (fără verdict și fără Record) până la Stop.
+- **ML Environment în Settings** (card doar pentru Admin); pagina din meniu a dispărut
+  (`MlEnvironmentViewModel`, fost `DashboardViewModel`).
+- **Pagina de start „Home”** (noul `DashboardViewModel`): proiectele la care utilizatorul are
+  acces, cu butoane Inspect și Training (Training doar pentru Admin).
+- **Bug reparat: fereastra de login goală după Sign out** (raportat de utilizator, la Operator).
+  Reprodus pe o bază de probă cu UI Automation: în ~23% din sign-out-uri (17 din 73) primul
+  cadru al ferestrei noi nu ajungea pe ecran; UIA vedea toate elementele, dar se redesenau doar
+  căsuțele (cursor, hover). Nu era tema, limba sau Mica. Cauza: `WindowNavigator` închidea
+  fereastra veche și îi elibera scope-ul în același pas cu prima prezentare a ferestrei noi.
+  Reparația: închiderea și eliberarea se fac după randare (`Dispatcher.BeginInvoke`, prioritate
+  Background), urmate de `InvalidateRect` pe fereastra nouă. Se aplică la orice schimbare de
+  fereastră (login, Shell, First admin).
+
+Review independent: a găsit și s-au reparat: un login păstrat vechi al altui cont putea prelua
+fereastra după o eroare la păstrare; Sign out nu ștergea sigur fișierul (citire eșuată, poartă
+ocupată, păstrare în curs); două verificări simultane puteau relua sesiunea de două ori;
+fișier/DPAPI pe firul de interfață; curățenia sesiunilor și a auditului rula doar la login cu
+parolă (rulează acum și la reluare); salvările rapide ale proiectului puteau păstra o alegere mai
+veche; pagina Projects impunea propriul proiect; Record activ în timpul previzualizării.
+
+Verificat: build; suita completă cu SQL pe LocalDB (4840 trecute, 0 eșuate, înainte de
+reparațiile din review); după reparații, testele unitare (4470) și testele de integrare de
+autentificare (184: RememberedLogin, UserAdmin, Auth), inclusiv cursa fără deadlock și
+upgrade-ul 10→11→12 cu date neschimbate. Pe codul final, suita completă cu SQL: 4847 trecute, 0
+eșuate (15 sărite: cele care cer serverul ML real). Fereastra de login, după reparație, pe o bază de
+probă: 0 ferestre goale în 39 de sign-out-uri ca Operator și 6 ca Admin (înainte ~23%); Sign out,
+login din nou și ștergerea login-ului păstrat au mers de fiecare dată. Neverificat în aplicație:
+reluarea automată la expirarea sesiunii (doar în teste) și previzualizarea camerei fără model
+(doar în teste).
 
 ## Ce s-a făcut la Pasul 9b — mai multe camere (2026-12-14)
 

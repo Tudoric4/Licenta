@@ -99,8 +99,9 @@ public static class ServiceCollectionExtensions
 
     /// <summary>
     /// Registers what the application keeps for this computer alone, as singletons: the network
-    /// camera of the station (<see cref="INetworkCameraStore"/>), stored encrypted below the data
-    /// root. The caller must call <see cref="AddLicentaCore"/> and <see cref="AddLicentaDataset"/>
+    /// cameras of the station (<see cref="INetworkCameraStore"/>) and the login kept on this
+    /// computer (<see cref="IRememberedLoginService"/>), both stored encrypted below the data
+    /// root, and the last project of each user (<see cref="ILastProjectStore"/>). The caller must call <see cref="AddLicentaCore"/> and <see cref="AddLicentaDataset"/>
     /// and register an <see cref="ISecretProtector"/> (the Windows application does, over DPAPI).
     /// </summary>
     public static IServiceCollection AddLicentaStation(this IServiceCollection services)
@@ -108,6 +109,12 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton<INetworkCameraStore, NetworkCameraStore>();
+
+        // The login kept on this computer (migration 012).
+        services.TryAddSingleton<IRememberedLoginRepository>(static sp => sp.GetRequiredService<SqlAuthRepository>());
+        services.TryAddSingleton<RememberedLoginService>();
+        services.TryAddSingleton<IRememberedLoginService>(static sp => sp.GetRequiredService<RememberedLoginService>());
+        services.TryAddSingleton<ILastProjectStore, LastProjectStore>();
         return services;
     }
 
@@ -162,8 +169,11 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<ShellViewModel>();
         services.TryAddScoped<ISessionGuard>(static sp => sp.GetRequiredService<ShellViewModel>());
         services.TryAddScoped<IUserActivity>(static sp => sp.GetRequiredService<ShellViewModel>());
+        services.TryAddSingleton<StartupSignIn>();
+        services.TryAddScoped<IShellCommands>(static sp => sp.GetRequiredService<ShellViewModel>());
         services.TryAddScoped<DashboardViewModel>();
-        services.TryAddScoped<ProjectSelection>();
+        services.TryAddScoped<MlEnvironmentViewModel>();
+        services.TryAddScoped(static sp => new ProjectSelection(sp.GetRequiredService<ILastProjectStore>(), sp.GetRequiredService<ISessionContext>()));
         services.TryAddScoped<ProjectsViewModel>();
         services.TryAddScoped<DatasetViewModel>();
         services.TryAddScoped<TrainingViewModel>();

@@ -52,6 +52,87 @@ public sealed class SettingsViewModelTests : IDisposable
         return vm;
     }
 
+    private SettingsViewModel CreateFull(Role role, FakeRememberedLoginService remembered, FakeShellCommands shell, MlEnvironmentViewModel? ml = null)
+    {
+        var vm = new SettingsViewModel(
+            _auth,
+            _preferences,
+            _appearance,
+            _guard,
+            new InactivityMonitor(_time, TimeSpan.FromMinutes(15)),
+            _localizer,
+            _scope,
+            _logs.CreateLogger<SettingsViewModel>(),
+            new FakeSessionContext(new AuthenticatedUser(1, "someone", role)),
+            ml,
+            remembered,
+            shell);
+        _created.Add(vm);
+        return vm;
+    }
+
+    // ----- Account and ML environment cards -----
+
+    [Theory]
+    [InlineData(Role.Admin, true)]
+    [InlineData(Role.Operator, false)]
+    public void Only_an_administrator_gets_the_ml_environment_card(Role role, bool expected)
+    {
+        using var ml = new MlEnvironmentViewModel(
+            _localizer,
+            new FakeMlServerHost(),
+            new FakeMlClient(),
+            Microsoft.Extensions.Options.Options.Create(new Licenta.Core.Ml.MlOptions { IdleShutdownMinutes = 10 }),
+            _time,
+            _scope,
+            _logs.CreateLogger<MlEnvironmentViewModel>());
+
+        var vm = CreateFull(role, new FakeRememberedLoginService(), new FakeShellCommands(), ml);
+
+        Assert.Equal(expected, vm.HasMlEnvironment);
+        Assert.Equal(expected ? ml : null, vm.MlEnvironment);
+    }
+
+    [Fact]
+    public void Without_the_ml_environment_registered_there_is_no_card()
+    {
+        Assert.False(Create().HasMlEnvironment);
+    }
+
+    [Fact]
+    public async Task Sign_out_goes_through_the_shell()
+    {
+        var shell = new FakeShellCommands();
+        var vm = CreateFull(Role.Operator, new FakeRememberedLoginService(), shell);
+
+        await vm.SignOutCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, shell.SignOuts);
+    }
+
+    [Fact]
+    public async Task A_changed_password_keeps_the_login_on_this_computer_again()
+    {
+        var remembered = new FakeRememberedLoginService();
+        var vm = CreateFull(Role.Operator, remembered, new FakeShellCommands());
+
+        Assert.True(await vm.ChangePasswordAsync(Current, New, New));
+
+        Assert.Equal(1, remembered.Remembers);
+    }
+
+    [Fact]
+    public async Task A_refused_password_change_keeps_nothing()
+    {
+        var remembered = new FakeRememberedLoginService();
+        _auth.ChangePasswordResult = ChangePasswordStatus.InvalidCurrentPassword;
+        var vm = CreateFull(Role.Operator, remembered, new FakeShellCommands());
+
+        Assert.False(await vm.ChangePasswordAsync(Current, New, New));
+
+        Assert.Equal(0, remembered.Remembers);
+    }
+
     // ----- Initial state -----
 
     [Fact]

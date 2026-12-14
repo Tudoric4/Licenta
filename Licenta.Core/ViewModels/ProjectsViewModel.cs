@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Dataset;
 using Licenta.Core.Evaluation;
@@ -14,11 +15,72 @@ namespace Licenta.Core.ViewModels;
 
 /// <summary>
 /// The project the user is working with, shared by the pages of one main window: choosing a
-/// project on the Projects page makes it the one the Dataset page opens with.
+/// project on one page makes it the one the others open with. It is also kept on this computer
+/// for the user (<see cref="ILastProjectStore"/>), so the pages open with it after a restart.
 /// </summary>
 public sealed class ProjectSelection
 {
-    public int? ProjectId { get; set; }
+    private readonly ILastProjectStore? _store;
+    private readonly int _userId;
+    private int? _projectId;
+    private bool _loaded;
+
+    /// <summary>A selection that is not kept on disk (tests).</summary>
+    public ProjectSelection()
+    {
+        _loaded = true;
+    }
+
+    public ProjectSelection(ILastProjectStore store, ISessionContext session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _userId = session.CurrentUser?.UserId ?? 0;
+        _loaded = _userId <= 0;
+    }
+
+    /// <summary>
+    /// The project chosen in this window; null until one is chosen or loaded with
+    /// <see cref="GetProjectIdAsync"/>. Setting a project also keeps it on this computer;
+    /// setting null (nothing chosen) keeps the last one.
+    /// </summary>
+    public int? ProjectId
+    {
+        get => _projectId;
+        set
+        {
+            if (value == _projectId)
+            {
+                return;
+            }
+
+            _projectId = value;
+            if (value is { } id)
+            {
+                // A choice made in this window wins over whatever is still being loaded.
+                _loaded = true;
+                _store?.Save(_userId, id);
+            }
+        }
+    }
+
+    /// <summary>The project chosen in this window or, before any, the one kept for the user. Never throws for the file.</summary>
+    public async Task<int?> GetProjectIdAsync(CancellationToken cancellationToken)
+    {
+        if (_loaded || _store is null)
+        {
+            return _projectId;
+        }
+
+        var stored = await _store.LoadAsync(_userId, cancellationToken);
+        if (!_loaded)
+        {
+            _loaded = true;
+            _projectId ??= stored;
+        }
+
+        return _projectId;
+    }
 }
 
 /// <summary>
@@ -814,7 +876,9 @@ public sealed partial class ProjectsViewModel : DatasetPageViewModel
             return;
         }
 
-        var wantedId = selectId ?? SelectedProject?.ProjectId ?? _selection.ProjectId;
+        // The project chosen last, on any page of the window (or the start page), wins over the
+        // one this page showed before: the pages agree on one project.
+        var wantedId = selectId ?? await _selection.GetProjectIdAsync(token) ?? SelectedProject?.ProjectId;
         ProjectItemViewModel? selected = null;
 
         // A list control bound to the collection clears its selection when the collection is

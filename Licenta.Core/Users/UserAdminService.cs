@@ -121,7 +121,7 @@ internal sealed class UserAdminService : IUserAdminService
                 return UserAdminStatus.OwnAccount;
             }
 
-            if (!PasswordRules.IsValid(newPassword, username))
+            if (!PasswordRules.IsValid(newPassword))
             {
                 return UserAdminStatus.InvalidPassword;
             }

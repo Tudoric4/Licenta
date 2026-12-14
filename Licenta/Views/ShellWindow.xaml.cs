@@ -66,6 +66,7 @@ public partial class ShellWindow : FluentWindow
         Navigation.Navigating += OnNavigating;
         Navigation.Navigated += OnNavigated;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.PageRequested += OnPageRequested;
         Loaded += OnLoaded;
     }
 
@@ -104,6 +105,7 @@ public partial class ShellWindow : FluentWindow
         }
 
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.PageRequested -= OnPageRequested;
         Navigation.Navigating -= OnNavigating;
         Navigation.Navigated -= OnNavigated;
         base.OnClosed(e);
@@ -198,6 +200,9 @@ public partial class ShellWindow : FluentWindow
             _viewModel.NavigateTo(page);
         }
     }
+
+    /// <summary>A page asked for another one (the start page opening a project); the menu follows.</summary>
+    private void OnPageRequested(object? sender, AppPage page) => Navigation.Navigate(PageMap[page].PageType);
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

@@ -173,3 +173,13 @@ public sealed class ViewScope : IDisposable
         _source.Dispose();
     }
 }
+
+/// <summary>What a page may ask of the main window: open another page, or sign out.</summary>
+public interface IShellCommands
+{
+    /// <summary>Opens <paramref name="page"/> if the user may open it now. Returns false otherwise.</summary>
+    bool OpenPage(AppPage page);
+
+    /// <summary>Ends the session, stops keeping it on this computer and returns to the login screen.</summary>
+    Task SignOutAsync();
+}

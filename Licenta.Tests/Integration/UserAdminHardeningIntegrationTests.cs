@@ -81,6 +81,9 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
         FeedbackTestKit.Complete,
         FeedbackTestKit.List,
         FeedbackTestKit.Undo,
+        "app.usp_Remember_Create",
+        "app.usp_Remember_Resume",
+        "app.usp_Remember_Forget",
     };
 
     // ----- Lock order -----
@@ -343,6 +346,11 @@ public sealed class UserAdminHardeningIntegrationTests(SharedDatabaseFixture fix
 
             // Migration 009: ids that do not exist.
             _ when FeedbackTestKit.Procedures.Contains(procedure) => FeedbackTestKit.WellFormedParameters(procedure, token),
+
+            // Migration 012: tokens nobody holds.
+            "app.usp_Remember_Create" => [Token(RandomNumberGenerator.GetBytes(32))],
+            "app.usp_Remember_Resume" => [new SqlParameter("@RememberToken", SqlDbType.Binary, 32) { Value = RandomNumberGenerator.GetBytes(32) }, new SqlParameter("@Machine", SqlDbType.NVarChar, 64) { Value = DBNull.Value }],
+            "app.usp_Remember_Forget" => [new SqlParameter("@RememberToken", SqlDbType.Binary, 32) { Value = RandomNumberGenerator.GetBytes(32) }],
             _ => throw new ArgumentOutOfRangeException(nameof(procedure), procedure, "Unknown procedure."),
         };
     }

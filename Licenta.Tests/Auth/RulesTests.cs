@@ -58,35 +58,29 @@ public sealed class PasswordRulesTests
     [Fact]
     public void Boundary_lengths()
     {
-        Assert.Equal(PasswordCheck.TooShort, PasswordRules.Validate(new string('p', 9), "user"));
-        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate(new string('p', 10), "user"));
-        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate(new string('p', 128), "user"));
-        Assert.Equal(PasswordCheck.TooLong, PasswordRules.Validate(new string('p', 129), "user"));
+        Assert.Equal(PasswordCheck.TooShort, PasswordRules.Validate(string.Empty));
+        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate("p"));
+        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate(new string('p', 128)));
+        Assert.Equal(PasswordCheck.TooLong, PasswordRules.Validate(new string('p', 129)));
     }
 
     [Fact]
-    public void Null_is_too_short() => Assert.Equal(PasswordCheck.TooShort, PasswordRules.Validate(null, "user"));
+    public void Null_is_too_short() => Assert.Equal(PasswordCheck.TooShort, PasswordRules.Validate(null));
 
     [Theory]
-    [InlineData("operator01", "operator01")]
-    [InlineData("OPERATOR01", "operator01")]
-    [InlineData("Operator01", "  oPeRaToR01 ")]
-    public void Rejects_password_equal_to_username_ignoring_case(string password, string username) =>
-        Assert.Equal(PasswordCheck.SameAsUsername, PasswordRules.Validate(password, username));
-
-    [Fact]
-    public void Password_containing_the_username_is_allowed() =>
-        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate("operator01!", "operator01"));
+    [InlineData("1")]
+    [InlineData("abc")]
+    [InlineData("operator01")]
+    [InlineData(" ")]
+    public void Any_non_empty_password_is_allowed(string password) =>
+        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate(password));
 
     [Fact]
     public void Non_ascii_passwords_are_allowed_and_not_trimmed()
     {
-        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate("parolă-ștearsă", "user"));
+        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate("parolă-ștearsă"));
 
-        // Ten characters including leading spaces: valid only because passwords are not trimmed.
-        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate("        ab", "user"));
+        // Leading spaces count: passwords are not trimmed.
+        Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate("  ab"));
     }
-
-    [Fact]
-    public void Null_username_is_handled() => Assert.Equal(PasswordCheck.Valid, PasswordRules.Validate("long enough pw", null));
 }

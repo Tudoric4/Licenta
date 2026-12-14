@@ -22,6 +22,7 @@ public sealed partial class LoginViewModel : ObservableObject
     private readonly ILocalizer _localizer;
     private readonly ViewScope _scope;
     private readonly ILogger<LoginViewModel> _logger;
+    private readonly IRememberedLoginService? _remembered;
 
     public LoginViewModel(
         IAuthService auth,
@@ -30,8 +31,10 @@ public sealed partial class LoginViewModel : ObservableObject
         IAppNavigator navigator,
         ILocalizer localizer,
         ViewScope scope,
-        ILogger<LoginViewModel> logger)
+        ILogger<LoginViewModel> logger,
+        IRememberedLoginService? remembered = null)
     {
+        _remembered = remembered;
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
         _appearance = appearance ?? throw new ArgumentNullException(nameof(appearance));
@@ -100,6 +103,12 @@ public sealed partial class LoginViewModel : ObservableObject
                     ? Messages.Throttled(_localizer, result.RetryAfter)
                     : _localizer[TextKeys.LoginInvalidCredentials];
                 return false;
+            }
+
+            // The account stays signed in on this computer, also after a restart, until sign-out.
+            if (_remembered is not null && !_scope.Token.IsCancellationRequested)
+            {
+                await _remembered.RememberAsync(_scope.Token);
             }
 
             var preferences = _scope.Token.IsCancellationRequested ? null : await LoadPreferencesAsync();

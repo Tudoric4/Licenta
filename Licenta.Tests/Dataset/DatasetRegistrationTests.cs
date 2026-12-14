@@ -168,6 +168,9 @@ public sealed class DatasetRegistrationTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        var store = new FakeLastProjectStore();
+        services.AddSingleton<ILastProjectStore>(store);
+        services.AddSingleton<ISessionContext>(new FakeSessionContext(new AuthenticatedUser(7, "operator", Role.Operator)));
         services.AddLicentaViewModels();
         await using var provider = services.BuildServiceProvider();
 
@@ -179,6 +182,7 @@ public sealed class DatasetRegistrationTests : IDisposable
         Assert.Same(a, first.ServiceProvider.GetRequiredService<ProjectSelection>());
         Assert.NotSame(a, second.ServiceProvider.GetRequiredService<ProjectSelection>());
         Assert.Null(second.ServiceProvider.GetRequiredService<ProjectSelection>().ProjectId);
+        Assert.Equal([(7, 5)], store.Saves);
     }
 
     [Fact]

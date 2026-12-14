@@ -203,6 +203,10 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private readonly IUserActivity _activity;
     private readonly InspectionActivity _inspecting;
     private readonly TimeProvider _time;
+    private readonly ProjectSelection _selection;
+
+    /// <summary>True while the list is being refilled: a project shown by the reload is not a choice of the user.</summary>
+    private bool _reloadingProjects;
 
     private CancellationTokenSource? _run;
     private Task _runEnded = Task.CompletedTask;
@@ -216,6 +220,7 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     private int _skipped;
     private byte[]? _frameBuffer;
     private Task _selectionLoad = Task.CompletedTask;
+    private ICameraSession? _previewCamera;
 
     public InspectionViewModel(
         IInspectionService service,
@@ -232,10 +237,12 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
         TimeProvider time,
         ILocalizer localizer,
         ViewScope scope,
-        ILogger<InspectionViewModel> logger)
+        ILogger<InspectionViewModel> logger,
+        ProjectSelection? selection = null)
         : base(localizer, guard, scope, logger)
     {
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _selection = selection ?? new ProjectSelection();
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _feedback = feedback ?? throw new ArgumentNullException(nameof(feedback));
         _retrainingTrigger = retrainingTrigger ?? throw new ArgumentNullException(nameof(retrainingTrigger));
@@ -268,8 +275,15 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     public bool HasProject => SelectedProject is not null;
 
     // The interval belongs to the project: choosing another project shows that project's own.
-    partial void OnSelectedProjectChanged(InspectionProjectItemViewModel? value) =>
+    // A project the user chooses becomes the one the other pages open with, also after a restart.
+    partial void OnSelectedProjectChanged(InspectionProjectItemViewModel? value)
+    {
         AutoRecordSeconds = value?.AutoRecordSeconds ?? 0;
+        if (value is not null && !_reloadingProjects)
+        {
+            _selection.ProjectId = value.ProjectId;
+        }
+    }
 
     public bool HasProjects => Projects.Count > 0;
 
@@ -323,6 +337,21 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     /// <summary>True while a folder is being inspected: the progress bar is shown then.</summary>
     public bool IsFolderRunning => IsRunning && !_runIsCamera;
+
+    /// <summary>
+    /// True while the camera only shows its picture: the project has no trained model yet (or
+    /// none is chosen), so nothing is inspected or recorded. The view draws the frames itself
+    /// (<see cref="CameraFrameAvailable"/>, <see cref="GetCameraPreviewFrame"/>).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RecordCommand))]
+    public partial bool IsPreviewOnly { get; private set; }
+
+    /// <summary>Raised on a background thread when the camera shown in <see cref="IsPreviewOnly"/> has a new frame.</summary>
+    public event EventHandler? CameraFrameAvailable;
+
+    /// <summary>The newest frame of the camera shown in <see cref="IsPreviewOnly"/>; null when there is none.</summary>
+    public CameraFrame? GetCameraPreviewFrame(byte[]? buffer) => _previewCamera?.GetLatestFrame(buffer);
 
     [ObservableProperty]
     public partial double ProgressDone { get; private set; }
@@ -464,7 +493,19 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
     [RelayCommand(CanExecute = nameof(CanStart))]
     public async Task StartAsync()
     {
-        if (!CanStart() || SelectedProject is not { } item)
+        if (!CanStart())
+        {
+            return;
+        }
+
+        // Without a trained model the camera can still be watched: its picture only.
+        if (IsCameraSource && SelectedProject is not { HasChampion: true })
+        {
+            await RunPreviewAsync();
+            return;
+        }
+
+        if (SelectedProject is not { } item)
         {
             return;
         }
@@ -684,12 +725,13 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     private bool CanChooseFolder() => !IsRunning && !IsBusy && IsFolderSource;
 
+    // A camera starts with or without a model (without one it only shows its picture); a folder needs a model.
     private bool CanStart() =>
-        !IsRunning && !IsBusy && SelectedProject is { HasChampion: true } && (IsCameraSource ? Camera.SelectedOption is not null : HasFolder);
+        !IsRunning && !IsBusy && (IsCameraSource ? Camera.SelectedOption is not null : HasFolder && SelectedProject is { HasChampion: true });
 
     private bool CanStop() => IsRunning;
 
-    private bool CanRecord() => IsRunning && _runIsCamera && !_isRecording && CurrentResult is { CanRecord: true };
+    private bool CanRecord() => IsRunning && _runIsCamera && !IsPreviewOnly && !_isRecording && CurrentResult is { CanRecord: true };
 
     private void ResetRun(InspectionProject project)
     {
@@ -736,7 +778,8 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
 
     private async Task ReloadProjectsAsync(CancellationToken token)
     {
-        var previous = SelectedProject?.ProjectId;
+        // The project last worked with (on any page, or before a restart) comes first.
+        var previous = await _selection.GetProjectIdAsync(token) ?? SelectedProject?.ProjectId;
 
         // An interval typed but not stored yet (no camera run started since) outlives the reload.
         int? typed = SelectedProject is { } shown && AutoRecordSeconds != shown.AutoRecordSeconds ? AutoRecordSeconds : null;
@@ -747,21 +790,106 @@ public sealed partial class InspectionViewModel : DatasetPageViewModel
             return;
         }
 
-        Projects.Clear();
-        foreach (var project in list.Projects)
+        _reloadingProjects = true;
+        try
         {
-            Projects.Add(new InspectionProjectItemViewModel(project, Localizer));
+            Projects.Clear();
+            foreach (var project in list.Projects)
+            {
+                Projects.Add(new InspectionProjectItemViewModel(project, Localizer));
+            }
+
+            OnPropertyChanged(nameof(HasProjects));
+            SelectedProject = Projects.FirstOrDefault(p => p.ProjectId == previous)
+                ?? Projects.FirstOrDefault(p => p.HasChampion)
+                ?? Projects.FirstOrDefault();
+        }
+        finally
+        {
+            _reloadingProjects = false;
         }
 
-        OnPropertyChanged(nameof(HasProjects));
-        SelectedProject = Projects.FirstOrDefault(p => p.ProjectId == previous)
-            ?? Projects.FirstOrDefault(p => p.HasChampion)
-            ?? Projects.FirstOrDefault();
         if (typed is { } seconds && SelectedProject?.ProjectId == previous)
         {
             AutoRecordSeconds = seconds;
         }
     }
+
+    /// <summary>
+    /// Shows the live picture of the chosen camera, without a model: nothing is sent to the ML
+    /// server, inspected or recorded. Runs until Stop, the page is left, or the camera is lost.
+    /// </summary>
+    private async Task RunPreviewAsync()
+    {
+        ClearMessages();
+        _runIsCamera = true;
+        IsRunning = true;
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ScopeToken);
+        _run = cancellation;
+        var ended = new TaskCompletionSource();
+        _runEnded = ended.Task;
+
+        // Somebody watching the camera is using the window: no locking, no sleep.
+        using var active = _activity.HoldActive();
+        using var awake = _awake.KeepAwake();
+        ICameraSession? camera = null;
+        try
+        {
+            if (Camera.ToSource() is not { } source)
+            {
+                return;
+            }
+
+            var opened = await _camera.OpenAsync(source, cancellation.Token);
+            if (opened.Session is null)
+            {
+                ErrorMessage = Camera.ErrorText(opened.Status);
+                return;
+            }
+
+            camera = opened.Session;
+            camera.FrameAvailable += OnPreviewFrame;
+            Camera.Watch(camera);
+            _previewCamera = camera;
+            IsPreviewOnly = true;
+            InfoMessage = Localizer[SelectedProject is null ? TextKeys.InspectionPreviewNoProject : TextKeys.InspectionPreviewNoModel];
+
+            // Until Stop (or the page is left), or the camera stops by itself.
+            var stopped = Task.Delay(Timeout.Infinite, cancellation.Token);
+            if (await Task.WhenAny(stopped, camera.Lost) != stopped)
+            {
+                InfoMessage = null;
+                ErrorMessage = Camera.LostText;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped, or the window was closed.
+        }
+        finally
+        {
+            IsPreviewOnly = false;
+            _previewCamera = null;
+            if (camera is not null)
+            {
+                camera.FrameAvailable -= OnPreviewFrame;
+                Camera.Unwatch();
+                await camera.DisposeAsync();
+            }
+
+            if (InfoMessage is not null && ErrorMessage is null)
+            {
+                InfoMessage = null;
+            }
+
+            _run = null;
+            cancellation.Dispose();
+            IsRunning = false;
+            ended.SetResult();
+        }
+    }
+
+    private void OnPreviewFrame(object? sender, EventArgs e) => CameraFrameAvailable?.Invoke(this, EventArgs.Empty);
 
     private async Task RunFolderAsync(IInspectionSession session, string folder, CancellationToken token)
     {

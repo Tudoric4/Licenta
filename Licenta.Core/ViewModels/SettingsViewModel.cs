@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Licenta.Core.Auth;
 using Licenta.Core.Data;
 using Licenta.Core.Logging;
@@ -8,8 +9,10 @@ using Microsoft.Extensions.Logging;
 namespace Licenta.Core.ViewModels;
 
 /// <summary>
-/// Settings of the signed-in user: language, theme and their own password. A language or theme
-/// choice is applied at once, without a restart, and saved to the user's account.
+/// Settings of the signed-in user: language, theme, their own password and signing out (the
+/// account stays signed in on this computer until then); for an administrator also the ML
+/// environment card (<see cref="MlEnvironment"/>). A language or theme choice is applied at once,
+/// without a restart, and saved to the user's account.
 /// </summary>
 public sealed partial class SettingsViewModel : PageViewModel
 {
@@ -20,6 +23,8 @@ public sealed partial class SettingsViewModel : PageViewModel
     private readonly ViewScope _scope;
     private readonly ILogger<SettingsViewModel> _logger;
     private readonly int _autoLockMinutes;
+    private readonly IRememberedLoginService? _remembered;
+    private readonly IShellCommands? _shell;
 
     /// <summary>True while the constructor sets the properties; that is not a user choice.</summary>
     private readonly bool _synchronizing;
@@ -32,9 +37,18 @@ public sealed partial class SettingsViewModel : PageViewModel
         InactivityMonitor inactivity,
         ILocalizer localizer,
         ViewScope scope,
-        ILogger<SettingsViewModel> logger)
+        ILogger<SettingsViewModel> logger,
+        ISessionContext? session = null,
+        MlEnvironmentViewModel? mlEnvironment = null,
+        IRememberedLoginService? remembered = null,
+        IShellCommands? shell = null)
         : base(localizer)
     {
+        _remembered = remembered;
+        _shell = shell;
+
+        // The ML environment is a concern of administrators only.
+        MlEnvironment = session?.IsInRole(Role.Admin) == true ? mlEnvironment : null;
         ArgumentNullException.ThrowIfNull(inactivity);
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _preferences = preferences ?? throw new ArgumentNullException(nameof(preferences));
@@ -87,6 +101,21 @@ public sealed partial class SettingsViewModel : PageViewModel
 
     public string AutoLockText => Localizer.Format(TextKeys.SettingsAutoLockInfo, _autoLockMinutes);
 
+    /// <summary>The ML environment card; null for a user who is not an administrator.</summary>
+    public MlEnvironmentViewModel? MlEnvironment { get; }
+
+    public bool HasMlEnvironment => MlEnvironment is not null;
+
+    /// <summary>Ends the session and stops keeping it on this computer.</summary>
+    [RelayCommand]
+    public async Task SignOutAsync()
+    {
+        if (_shell is not null)
+        {
+            await _shell.SignOutAsync();
+        }
+    }
+
     /// <summary>The save started by the latest language or theme choice. Saves run one after another.</summary>
     internal Task PendingSave { get; private set; } = Task.CompletedTask;
 
@@ -130,6 +159,13 @@ public sealed partial class SettingsViewModel : PageViewModel
             {
                 case ChangePasswordStatus.Changed:
                     PasswordInfo = Localizer[TextKeys.SettingsPasswordChanged];
+
+                    // A new password ends the login kept on this computer (docs/auth.md): kept again.
+                    if (_remembered is not null)
+                    {
+                        await _remembered.RememberAsync(_scope.Token);
+                    }
+
                     return true;
                 case ChangePasswordStatus.InvalidCurrentPassword:
                     PasswordError = Localizer[TextKeys.SettingsPasswordWrongCurrent];

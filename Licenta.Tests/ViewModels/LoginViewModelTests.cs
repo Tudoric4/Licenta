@@ -99,6 +99,31 @@ public sealed class LoginViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task SignInAsync_success_keeps_the_login_on_this_computer()
+    {
+        var remembered = new FakeRememberedLoginService();
+        var vm = new LoginViewModel(_auth, _preferences, _appearance, _navigator, _localizer, _scope, _logs.CreateLogger<LoginViewModel>(), remembered);
+        vm.Username = "someone";
+
+        Assert.True(await vm.SignInAsync(Password));
+
+        Assert.Equal(1, remembered.Remembers);
+    }
+
+    [Fact]
+    public async Task SignInAsync_failure_keeps_nothing()
+    {
+        var remembered = new FakeRememberedLoginService();
+        var vm = new LoginViewModel(_auth, _preferences, _appearance, _navigator, _localizer, _scope, _logs.CreateLogger<LoginViewModel>(), remembered);
+        vm.Username = "someone";
+        _auth.LoginResult = new LoginResult(LoginStatus.InvalidCredentials, null, null);
+
+        Assert.False(await vm.SignInAsync(Password));
+
+        Assert.Equal(0, remembered.Remembers);
+    }
+
+    [Fact]
     public async Task SignInAsync_success_without_stored_preferences_applies_the_defaults()
     {
         _vm.Username = "someone";

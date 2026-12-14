@@ -387,7 +387,7 @@ public sealed class UserAdminIntegrationTests(SharedDatabaseFixture fixture, ITe
 
             Assert.Equal(UserAdminStatus.NotAuthorized, await op.Users.ResetPasswordAsync(adminId, adminName, NewPassword));
             Assert.Equal(UserAdminStatus.NotFound, await admin.Users.ResetPasswordAsync(await Db.GetMaxUserIdAsync() + 1000, "nobody.here", NewPassword));
-            Assert.Equal(UserAdminStatus.InvalidPassword, await admin.Users.ResetPasswordAsync(opId, opName, "short"));
+            Assert.Equal(UserAdminStatus.InvalidPassword, await admin.Users.ResetPasswordAsync(opId, opName, ""));
         }
         finally
         {

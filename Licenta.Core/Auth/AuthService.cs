@@ -13,7 +13,8 @@ internal sealed class AuthService : IAuthService
 {
     private const int MachineNameMaxLength = 64;
 
-    private static readonly string? Machine = GetMachineName();
+    /// <summary>The name of this computer, as sent with a login; null when it cannot be read.</summary>
+    internal static readonly string? MachineName = GetMachineName();
 
     private readonly IAuthRepository _repository;
     private readonly IPasswordHasher _hasher;
@@ -162,7 +163,7 @@ internal sealed class AuthService : IAuthService
 
         var salt = _hasher.GenerateSalt(state.BcryptWorkFactor);
         var proof = await _hasher.ComputeProofAsync(password, salt, cancellationToken).ConfigureAwait(false);
-        var status = await _repository.CreateFirstAdminAsync(name, salt, proof, Machine, cancellationToken).ConfigureAwait(false);
+        var status = await _repository.CreateFirstAdminAsync(name, salt, proof, MachineName, cancellationToken).ConfigureAwait(false);
 
         switch (status)
         {
@@ -243,7 +244,7 @@ internal sealed class AuthService : IAuthService
 
         try
         {
-            if (!PasswordRules.IsValid(newPassword, current.User.Username))
+            if (!PasswordRules.IsValid(newPassword))
             {
                 return ChangePasswordStatus.InvalidNewPassword;
             }
@@ -305,7 +306,7 @@ internal sealed class AuthService : IAuthService
     {
         // The only BCrypt computation of the attempt; it runs for real and fake salts alike.
         var proof = await _hasher.ComputeProofAsync(password, salt, cancellationToken).ConfigureAwait(false);
-        var complete = await _repository.CompleteLoginAsync(attemptId, proof, Machine, cancellationToken).ConfigureAwait(false);
+        var complete = await _repository.CompleteLoginAsync(attemptId, proof, MachineName, cancellationToken).ConfigureAwait(false);
 
         if (complete.Status != CompleteLoginStatus.Succeeded || complete.User is not { } user || complete.SessionToken is not { } token)
         {
@@ -388,7 +389,7 @@ internal sealed class AuthService : IAuthService
             return CreateUserStatus.InvalidUsername;
         }
 
-        if (!PasswordRules.IsValid(password, name))
+        if (!PasswordRules.IsValid(password))
         {
             return CreateUserStatus.InvalidPassword;
         }

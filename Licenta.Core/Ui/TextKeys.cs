@@ -96,6 +96,10 @@ public static class TextKeys
     public const string InspectionProjectChampion = "Inspection_ProjectChampion";
     public const string InspectionProjectNoChampion = "Inspection_ProjectNoChampion";
     public const string InspectionNoProjects = "Inspection_NoProjects";
+    public const string InspectionPreviewNoModel = "Inspection_PreviewNoModel";
+    public const string InspectionPreviewNoProject = "Inspection_PreviewNoProject";
+    public const string HomeProjectModel = "Home_ProjectModel";
+    public const string HomeProjectNoModel = "Home_ProjectNoModel";
     public const string InspectionSource = "Inspection_Source";
     public const string InspectionSourceFolder = "Inspection_SourceFolder";
     public const string InspectionSourceCamera = "Inspection_SourceCamera";

@@ -171,6 +171,12 @@
                     <views:InspectionOverlay x:Name="ResultOverlay"
                                              ImageBytes="{Binding OverlayImage, Mode=OneWay}"
                                              MaskBytes="{Binding OverlayMask, Mode=OneWay}" />
+                    <!-- The live picture of a camera started without a trained model (nothing is inspected). -->
+                    <Border Background="#FF1B1B1B" CornerRadius="6"
+                            Visibility="{Binding IsPreviewOnly, Converter={StaticResource BooleanToVisibility}}">
+                        <Image x:Name="CameraPreview" Stretch="Uniform" RenderOptions.BitmapScalingMode="LowQuality"
+                               AutomationProperties.Name="{loc:Loc Inspection_SourceCamera}" />
+                    </Border>
                     <!-- Over the picture, so the page does not move each time the stream breaks. -->
                     <Border x:Name="InspectionCameraReconnectingNotice" VerticalAlignment="Top" Background="#D9000000" Padding="12,8"
                             Visibility="{Binding Camera.IsReconnecting, Converter={StaticResource BooleanToVisibility}}">

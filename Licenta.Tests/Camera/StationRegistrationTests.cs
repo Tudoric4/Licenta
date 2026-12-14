@@ -2,6 +2,7 @@ using System.Text;
 using Licenta.Core;
 using Licenta.Core.Auth;
 using Licenta.Core.Camera;
+using Licenta.Core.Data;
 using Licenta.Core.Security;
 using Licenta.Core.Storage;
 using Licenta.Tests.Fakes;
@@ -28,6 +29,9 @@ public sealed class StationRegistrationTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ISessionContext>(_session);
+        services.AddSingleton<SessionContext>();
+        services.AddSingleton<IAuthRepository, FakeAuthRepository>();
+        services.AddSingleton<IRememberedLoginRepository, FakeRememberedLoginRepository>();
         services.AddSingleton<ISecretProtector, FakeSecretProtector>();
         services.Configure<StorageOptions>(o => o.DataRoot = _root);
         services.AddSingleton<IDataRootGuard, DataRootGuard>();

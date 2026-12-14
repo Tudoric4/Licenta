@@ -759,7 +759,7 @@ public sealed partial class DatasetViewModel : DatasetPageViewModel
             return;
         }
 
-        var wantedId = _selection.ProjectId ?? SelectedProject?.ProjectId;
+        var wantedId = await _selection.GetProjectIdAsync(token) ?? SelectedProject?.ProjectId;
         ReplaceProjects(result.Projects);
         ProjectInfo? selected = null;
         foreach (var project in result.Projects)

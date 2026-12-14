@@ -2043,7 +2043,8 @@ public sealed class FeedbackIntegrationTests(SharedDatabaseFixture fixture)
         Assert.Equal(2, await kit.Dataset.ScalarAsAdminAsync<int>(newObjects));
         using (var app = database.CreateApp())
         {
-            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.Ready, 11), await app.AppState.GetDatabaseStateAsync());
+            // This build is written against 12 (migration 012): version 11 is not up to date either.
+            Assert.Equal(new Core.App.DatabaseState(Core.App.DatabaseStatus.SchemaMismatch, 11), await app.AppState.GetDatabaseStateAsync());
         }
 
         // No row changed; the new table is empty and the application login has no right on it.

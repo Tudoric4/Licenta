@@ -209,8 +209,8 @@ creșterea tabelului rămâne limitată de aceeași regulă de păstrare.
 
 ## Paginile
 
-**Inspection** (Admin și Operator): proiectul (doar cele cu Champion pot porni), sursa (folder
-sau cameră), Start / Stop, „Record” (doar la cameră, doar cu un rezultat afișat), intervalul
+**Inspection** (Admin și Operator): proiectul (o inspecție pornește doar pe un proiect cu
+Champion), sursa (folder sau cameră), Start / Stop, „Record” (doar la cameră, doar cu un rezultat afișat), intervalul
 de înregistrare automată (doar la cameră; se alege înainte de pornire). **Intervalul se
 păstrează pe proiect:** la alegerea unui proiect câmpul arată valoarea păstrată a acelui
 proiect, iar la pornirea unei inspecții cu camera valoarea din câmp este întâi scrisă în
@@ -234,6 +234,20 @@ lista rezultatelor rulării (clic pe un rând îl arată; lista păstrează cele
 rezultate, iar rândul ales rămâne în ea cât este ales, vezi `docs/feedback.md`). Mesaje distincte pentru: proiect fără
 Champion, placa video ocupată (o antrenare sau o evaluare rulează), model care nu poate fi
 încărcat, server indisponibil, cameră indisponibilă.
+
+**Camera fără model** (cerut de utilizator pe 2026-12-14): cu sursa „cameră”, Start merge și
+pentru un proiect fără Champion (sau fără proiect ales). Pagina arată atunci doar imaginea
+live a camerei, cu un mesaj care spune că nu se inspectează nimic: nu se deschide nicio
+sesiune pe serverul ML, nu se trimite nicio poză și nu se înregistrează nimic. Previzualizarea
+ține ecranul treaz și fereastra activă, ca o inspecție, și se oprește la Stop, la ieșirea din
+pagină sau când camera se pierde (cu mesajul camerei).
+
+**Proiectul ales** (cerut de utilizator pe 2026-12-14): proiectul cu care utilizatorul a lucrat
+ultima dată se păstrează pe calculator (`station/last-project-{UserId}.txt` sub rădăcina de
+date, doar numărul proiectului) și este ales din nou la deschiderea paginilor Dataset,
+Training și Inspection, și după repornirea aplicației. Dreptul de a-l deschide îl decide în
+continuare baza de date, la citirea listei. Pagina de start (Home) arată proiectele
+utilizatorului cu butoanele Inspect și, pentru Admin, Training, care deschid pagina pe proiect.
 
 **History** (Admin și Operator): filtre (proiect, verdict, sursă, interval de date), lista cu
 „Load more”, detaliul rândului ales (poza cu harta, toate valorile), „Export CSV”.

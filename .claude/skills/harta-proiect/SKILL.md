@@ -58,6 +58,7 @@ trece aici. Dacă harta și codul nu se potrivesc, codul are dreptate și harta 
 | `migrations/009_feedback_retraining.sql` | Feedback și re-antrenare: coloana `Projects.RetrainThreshold` (0–10000, implicit 50), tabelele `FeedbackItems` și `Retrainings`, `internal.ufn_HammingDistance` (distanța dintre două amprente), `internal.ufn_TestSetStamp` (amprenta setului de test), `usp_Feedback_Add` (orice utilizator activ; scrie poza în `Images` mereu cu `Split = 'train'`), `usp_Retraining_Queue_List`, `usp_Retraining_SetThreshold`, `usp_Retraining_Begin`, `usp_Retraining_Finish`, `usp_Retraining_Complete` (**regula de promovare**, într-o tranzacție), `usp_Retraining_List` |
 | `migrations/010_threshold_rule_complete_repeat.sql` | `TrainingRuns.MaxMissRatePermille` devine opțională (`NULL` = regula automată a pragului); recreează `usp_TrainingRuns_Start`, `_List` și `_Complete`; **un `_Complete` trimis din nou cu aceleași valori este recunoscut** (0 cu modelul existent, fără nicio scriere). Textul curent al celor trei proceduri este aici |
 | `migrations/011_feedback_undo.sql` | Retragerea unui feedback dat din greșeală: tabela `FeedbackUndos` (cine a retras ce, cu cheile fișierelor pozei scoase; cele mai noi 1 000 de rânduri pe proiect) și `usp_Feedback_Undo` (numește feedback-ul: `@FeedbackId` + `@InspectionId`; cel care a dat feedback-ul sau un Admin; doar cât poza nu a fost luată de o re-antrenare, nicio antrenare reușită nu a pornit de la feedback încoace și nu rulează nimic pe proiect; șterge poza adăugată de acel feedback cu adnotarea ei, niciodată o poză de test; o retragere trimisă din nou este același succes, fără scriere; stările 5, 7 și 8); rescrie `usp_Feedback_Add` ca starea 3 să întoarcă `FeedbackId` al feedback-ului existent și `usp_Retraining_Queue_List` ca numărarea cozii să citească un singur index (fără deadlock cu o retragere) |
+| `migrations/012_remembered_login.sql` | Login păstrat pe calculator: `dbo.RememberedLogins` (doar SHA-256 al token-ului, cel mult 10 pe cont), `internal.tvf_ValidRememberedLogin` (cont activ, parolă neschimbată de la creare, folosit în ultimele 90 de zile), `usp_Remember_Create` (pentru contul unei sesiuni valide), `usp_Remember_Resume` (sesiune nouă fără parolă, audit `SessionResumed`), `usp_Remember_Forget`; triggerul `trg_Users_EndRememberedLogins` le șterge la dezactivare și la schimbarea parolei; ordinea blocărilor: rândul `LoginThrottle`, apoi `Users` |
 | `setup.ps1` | Creează baza, aplică migrările lipsă; `-Reset` o șterge întâi |
 | `tools/unlock-user.sql` | Scoate un nume din pauză; rulat manual de administratorul bazei |
 | `README.md` | Cum se folosesc scripturile |
@@ -103,7 +104,7 @@ de roșu), `usp_TrainingRuns_Complete` (înregistrează modelul; primul devine C
 _SetChampion`. Toate cer o sesiune de Admin.
 
 O migrare aplicată pe un calculator real nu se mai modifică: schimbările vin într-un fișier
-nou, `012_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
+nou, `013_….sql`, iar `SchemaInfo.ExpectedVersion` din `Licenta.Core` crește odată cu el.
 
 ## Serverul ML (`ml/`)
 
@@ -172,7 +173,9 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Auth/ISessionContext.cs`, `Auth/SessionContext.cs` | Utilizatorul curent și token-ul de sesiune (doar în memorie) |
 | `Auth/AuthResults.cs` | Stările întoarse către interfață (`LoginStatus`, `CreateUserStatus`, `ChangePasswordStatus`, `SessionCheck`) |
 | `Auth/Role.cs`, `Auth/RoleNames.cs` | Rolurile și numele lor din baza de date |
-| `Auth/UsernameRules.cs`, `Auth/PasswordRules.cs` | Regulile de nume și parolă aplicate pe client |
+| `Auth/UsernameRules.cs`, `Auth/PasswordRules.cs` | Regulile de nume și parolă aplicate pe client (parola: oricare nevidă, cel mult 128) |
+| `Auth/RememberedLoginService.cs` | **Login păstrat pe calculator** (`IRememberedLoginService`): `RememberAsync` (după login, deblocare, schimbarea parolei), `ResumeAsync` (la pornire și când sesiunea expiră), `ForgetAsync` (Sign out); token-ul în `station/remembered-login.bin`, criptat prin `ISecretProtector`; apelurile spre bază în `Data/SqlAuthRepository.Remember.cs` (`IRememberedLoginRepository`) |
+| `Storage/LastProjectStore.cs` | Ultimul proiect al fiecărui utilizator pe calculator (`station/last-project-{UserId}.txt`), folosit de `ProjectSelection` |
 | `Auth/AuthenticatedUser.cs` | Utilizatorul autentificat |
 | `Users/IUserAdminService.cs`, `Users/UserAdminService.cs` | Operațiile paginii Users: listă, activare / dezactivare, resetare parolă, deblocare |
 | `Ui/IUserPreferencesService.cs`, `Ui/UserPreferencesService.cs` | Limba și tema utilizatorului, păstrate în baza de date |
@@ -184,19 +187,21 @@ mediu se face întâi acolo, apoi în Python și în `Licenta.Core/Ml/`.
 | `Ui/TextKeys.cs` | Cheile de text folosite din C# |
 | `Ui/UiAbstractions.cs` | Ce cer view-model-urile de la interfață: `ILocalizer`, `IAppearanceService`, `IAppNavigator`, `IDialogService`, `ISessionGuard` (verificarea sesiunii la cerere, `KeepSessionAlive` pentru o lucrare lungă și `RenewSessionAsync`, care așteaptă o autentificare nouă), `ISystemAwake` (calculatorul nu intră singur în repaus), `IUserActivity` (`HoldActive`: fereastra nu se blochează singură cât cineva îl ține), `ISaveFilePicker` (numele fișierului de export), `ViewScope` |
 | `ViewModels/LoginViewModel.cs`, `ViewModels/FirstAdminViewModel.cs` | Ecranele de login și de prim administrator |
-| `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii (și sub blocare, cât o antrenare a cerut `KeepSessionAlive`), deconectarea; o sesiune încheiată cât cineva ține `KeepSessionAlive` blochează fereastra în loc să o părăsească (`AskSessionAsync`, `RenewSessionAsync`) |
+| `ViewModels/StartupSignIn.cs` | La pornire: sesiune din login-ul păstrat, apoi limba și tema utilizatorului (`App.xaml.cs` deschide atunci direct fereastra principală) |
+| `ViewModels/ShellViewModel.cs` | Fereastra principală: paginile permise, blocarea, verificarea periodică a sesiunii (și sub blocare, cât o antrenare a cerut `KeepSessionAlive`), deconectarea (`SignOutAsync`, apelată din Settings; uită și login-ul păstrat); o sesiune încheiată este întâi înlocuită din login-ul păstrat (`TryResumeAsync`), apoi, cât cineva ține `KeepSessionAlive`, blochează fereastra în loc să o părăsească (`AskSessionAsync`, `RenewSessionAsync`); implementează `IShellCommands` (`OpenPage`, `SignOutAsync`) pentru pagini |
 | `ViewModels/UsersViewModel.cs` | Pagina Users |
-| `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii (camera de rețea s-a mutat în pagina Cameras) |
+| `ViewModels/SettingsViewModel.cs` | Pagina Settings: limbă, temă, schimbarea parolei proprii, cardul Account cu **Sign out**, cardul ML environment (doar Admin, `MlEnvironment`) |
 | `ViewModels/CamerasViewModel.cs` | Pagina **Cameras** (doar Admin). Fila Network: lista camerelor de rețea, editorul (nume, adresă, utilizator, „Remove the saved password”), `AddCameraCommand`, `SaveCameraAsync`, `TestCameraCommand` (doar pentru ce e salvat; `TestHint` spune de ce nu), `RemoveCameraCommand` (cu confirmare), `CancelEditCommand`. Fila Local: camerele Windows, `RefreshLocalCommand`, `TestLocalCommand`; testul așteaptă primul cadru cel mult `TestTimeout` |
 | `ViewModels/CameraChoiceViewModel.cs` | Alegerea camerei din paginile Dataset și Inspection: felul („Local” / „Network”), apoi camera din `Options` (`CameraOption`, după nume; `SelectedOption` ținut pe fel), `ToSource()`, camera nou adăugată devine implicită, numele camerelor locale (`BuildLocal`), mesajele pentru o cameră nedeschisă sau pierdută, avertismentul de reconectare (`Watch` / `Unwatch`, `IsReconnecting`) |
-| `ViewModels/DashboardViewModel.cs` | Pagina Dashboard: starea serverului ML și verificarea mediului ML (placa grafică prin NVML, PyTorch prin jobul `environment_check`) |
-| `ViewModels/ProjectsViewModel.cs` | Pagina Projects (proiecte, ROI, tipuri de defecte); `DatasetPageViewModel` (baza comună a paginilor Projects, Dataset și Training: `RunAsync` cu steagul „ocupat”, `WhenIdleAsync`) și `ProjectSelection` (proiectul curent, comun celor două pagini) |
+| `ViewModels/DashboardViewModel.cs` | Pagina de start (Home, `AppPage.Dashboard`): proiectele utilizatorului (`IInspectionService.ListProjectsAsync`), „Inspect” și, pentru Admin, „Training”, care aleg proiectul și deschid pagina |
+| `ViewModels/MlEnvironmentViewModel.cs` | Cardul ML environment din Settings: starea serverului ML și verificarea mediului ML (placa grafică prin NVML, PyTorch prin jobul `environment_check`) |
+| `ViewModels/ProjectsViewModel.cs` | Pagina Projects (proiecte, ROI, tipuri de defecte); `DatasetPageViewModel` (baza comună a paginilor Projects, Dataset și Training: `RunAsync` cu steagul „ocupat”, `WhenIdleAsync`) și `ProjectSelection` (proiectul curent al ferestrei, păstrat pe calculator prin `ILastProjectStore`; `GetProjectIdAsync` la deschiderea paginilor Dataset, Training și Inspection) |
 | `ViewModels/DatasetViewModel.cs` | Pagina Dataset: alegerea proiectului, import, filtrul listei, editorul Brush (masca, tipul de defect, salvare), eticheta, ștergerea, camera |
 | `ViewModels/DatasetViewModel.Evaluation.cs` | Fila Evaluation a paginii Dataset: pornire, progres, anulare, raport, istoric, starea „poate fi antrenat”, filtrarea listei după pozele unei constatări |
 | `ViewModels/EvaluationTexts.cs` | Compune textul fiecărei constatări (titlu și recomandare) din cod și numere; **un cod nou de constatare se adaugă aici** |
 | `ViewModels/TrainingViewModel.cs` | Pagina Training: alegerea proiectului, poarta antrenării, pornire, progres pe etape, anulare, lista de modele și raportul celui ales, „Make champion”, istoricul antrenărilor; pornește serverul ML din timp (`Prestart`); ține sesiunea și calculatorul treaz cât rulează antrenarea și dă serviciului `RenewSessionFromAnyThreadAsync` |
 | `ViewModels/TrainingTexts.cs` | Cheile de text și formatele de numere ale paginii Training (etape, stări, mesaje de eșec, procente rotunjite în direcția sigură) |
-| `ViewModels/InspectionViewModel.cs` | Pagina Inspection: proiectul, sursa (fișier, folder, cameră), pornire și oprire, rezultatul curent, lista rezultatelor (pozele doar pentru cele mai noi), „Record” la cameră, cadrele inutilizabile sărite; ține fereastra neblocată și sistemul treaz cât rulează |
+| `ViewModels/InspectionViewModel.cs` | Pagina Inspection: proiectul, sursa (fișier, folder, cameră), pornire și oprire, rezultatul curent, lista rezultatelor (pozele doar pentru cele mai noi), „Record” la cameră, cadrele inutilizabile sărite; ține fereastra neblocată și sistemul treaz cât rulează; fără Champion, camera doar se previzualizează (`RunPreviewAsync`, `IsPreviewOnly`) |
 | `ViewModels/InspectionViewModel.Feedback.cs` | Cardul de feedback din pagina Inspection: OK / NOK pe rezultatul înregistrat ales, Brush-ul rapid (pornește de la harta prezisă), mesajele pentru fiecare rezultat, cererea de verificare a cozii după un feedback care atinge pragul; **„Undo”** (`FeedbackUndoCommand`: întrebare de confirmare, apoi `IFeedbackService.UndoAsync` cu `FeedbackId` ținut de rând) |
 | `ViewModels/TrainingViewModel.Retraining.cs` | Cardul de re-antrenare din pagina Training: coada și pragul proiectului, „Retrain now”, lista re-antrenărilor, **pornirea automată** (`IRetrainingTrigger.CheckAsync`: doar Admin, fereastră deblocată, nimic altceva în lucru; un proiect refuzat nu este reîncercat până nu i se schimbă coada) |
 | `ViewModels/HistoryViewModel.cs` | Pagina History: filtre, pagini, detaliul unei inspecții (poza și harta citite de pe disc), exportul CSV cu progres și anulare |
@@ -267,7 +272,7 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Fișier | Rol |
 |---|---|
 | `App.xaml`, `App.xaml.cs` | Stilurile WPF-UI și stilurile comune ale paginilor (titluri, etichete, **rândurile unei liste**: `ListTitleText`, `ListSecondaryText` — al doilea rămâne lizibil pe rândul selectat, în ambele teme); pornire: log, configurare, host și servicii, tratarea globală a excepțiilor, alegerea primei ferestre |
-| `Services/WindowNavigator.cs` | Trecerea de la o fereastră la alta, câte un set de servicii per fereastră; închiderea aplicației |
+| `Services/WindowNavigator.cs` | Trecerea de la o fereastră la alta, câte un set de servicii per fereastră; închiderea aplicației. Fereastra veche se închide abia după ce cea nouă s-a desenat (altfel fereastra nouă rămânea uneori goală) |
 | `Services/AppearanceService.cs` | Aplică limba și tema în toată aplicația |
 | `Services/Localizer.cs` | Textele pentru view-model-uri (`ILocalizer`) |
 | `Services/DialogService.cs` | Dialogurile de confirmare din fereastra principală |
@@ -280,12 +285,13 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | `Views/LoginWindow.xaml` | Login |
 | `Views/FirstAdminWindow.xaml` | Crearea primului administrator |
 | `Views/ShellWindow.xaml`, `.xaml.cs` | Fereastra principală: bara de titlu cu utilizatorul, meniul lateral, ecranul de blocare; legătura dintre pagini și `AppPage` (`PageMap`) |
-| `Views/DashboardPage.xaml` | Pagina Dashboard: cardul „Mediul ML” |
+| `Views/DashboardPage.xaml` | Pagina de start (Home): cardurile proiectelor cu butoanele Inspect / Training |
+| `Views/SettingsPage.xaml` | Pagina Settings: limbă și temă, parola, cardul ML environment (Admin), cardul Account cu Sign out |
 | `Views/ProjectsPage.xaml` | Pagina Projects: lista, formularul de proiect (cu ROI și cerințele pentru dataset), tipurile de defecte |
 | `Views/DatasetPage.xaml`, `.xaml.cs` | Pagina Dataset: bara de import, lista de imagini, filele „Mark defects” (editorul) și „Evaluation” (raportul), panoul camerei; codul arată doar previzualizarea camerei |
 | `Views/MaskCanvas.cs` | Suprafața de desen a uneltei Brush (zoom, mutare, pensulă), `DefectPalette` (culorile tipurilor de defecte), `ThumbnailImage` (miniaturile din listă) |
 | `Views/TrainingPage.xaml` | Pagina Training: setările și poarta, progresul, lista de modele cu raportul celui ales, istoricul antrenărilor |
-| `Views/InspectionPage.xaml`, `.xaml.cs` | Pagina Inspection: sursa, verdictul, scorurile, timpul, lista rezultatelor; codul arată doar previzualizarea camerei |
+| `Views/InspectionPage.xaml`, `.xaml.cs` | Pagina Inspection: sursa, verdictul, scorurile, timpul, lista rezultatelor; codul arată doar previzualizarea camerei (`CameraPreview`, când proiectul nu are model) |
 | `Views/HistoryPage.xaml` | Pagina History: filtrele, lista, detaliul, exportul |
 | `Views/InspectionOverlay.cs` | Poza inspectată cu harta de defecte desenată peste ea (culorile din `DefectPalette`); decodarea se face pe fir de fundal, după verificarea `StoredPng` |
 | `Views/CamerasPage.xaml`, `.xaml.cs` | Pagina Cameras (file Network și Local); codul ia doar parola din casetă (`OnSaveCameraClick`) și golește caseta la salvare, la ascundere și la plecare |
@@ -305,6 +311,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 |---|---|
 | `Auth/AuthServiceTests.cs`, `Auth/CheckSessionTests.cs` | Toate stările din `AuthService`, cu depozit și hasher false |
 | `Auth/RulesTests.cs`, `Auth/SessionContextTests.cs` | Regulile de nume și parolă; sesiunea |
+| `Auth/RememberedLoginServiceTests.cs`, `Integration/RememberedLoginIntegrationTests.cs` | Login-ul păstrat: fișierul criptat, înlocuirea, fișier străin / stricat / prea mare, Sign out; pe SQL Server real: ce îl încheie (dezactivare, parolă, 90 de zile), limita de 10, fără deadlock cu operațiile de Admin, token-urile niciodată în planuri, migrarea 012 pe o bază populată |
+| `Storage/LastProjectStoreTests.cs`, `ViewModels/DashboardViewModelTests.cs`, `ViewModels/StartupSignInTests.cs` | Ultimul proiect și `ProjectSelection`; pagina de start; pornirea cu login-ul păstrat |
 | `Users/UserAdminServiceTests.cs` | Serviciul paginii Users |
 | `Ui/NavigationPolicyTests.cs` | Ce pagini vede fiecare rol |
 | `Camera/NetworkCameraAddressTests.cs` | Ce adrese sunt acceptate și refuzate, forma canonică, utilizatorul și parola, adresa de conectare cu caractere ostile, `CameraSource`, `CameraOpenResult` |
@@ -361,6 +369,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Numărul de încercări, durata pauzei, expirarea sesiunii, costul BCrypt | Valorile implicite din `INSERT INTO dbo.AuthSettings` în `db/migrations/001_auth.sql`; pe o bază existentă, rândul din `dbo.AuthSettings` |
 | Regulile de nume de utilizator | `Licenta.Core/Auth/UsernameRules.cs` **și** `internal.ufn_NormalizeUsername` din migrare; trebuie să rămână identice |
 | Regulile de parolă | `Licenta.Core/Auth/PasswordRules.cs` (doar pe client) |
+| Login-ul păstrat pe calculator (cât ține, ce îl încheie, unde stă) | `docs/auth.md` („Login păstrat pe calculator”), `db/migrations/012_remembered_login.sql` (o regulă nouă: migrare nouă), `Licenta.Core/Auth/RememberedLoginService.cs`; pornirea: `ViewModels/StartupSignIn.cs` și `App.xaml.cs` |
+| Proiectul ales la deschiderea paginilor | `ProjectSelection` în `ViewModels/ProjectsViewModel.cs`, `Storage/LastProjectStore.cs` |
 | O procedură stocată sau un tabel | `db/migrations/` (migrare nouă: bazele instalate nu se modifică altfel; regulile sunt în `db/README.md`), apoi `docs/auth.md`, interfața și implementarea din `Licenta.Core/Data/`, lista `AllProcedures` din `Integration/UserAdminHardeningIntegrationTests.cs` |
 | Ce pagini vede un rol | `Licenta.Core/Ui/NavigationPolicy.cs` (și testul lui) |
 | O pagină nouă în meniu | `AppPage` și `NavigationPolicy` în `Ui/NavigationPolicy.cs`, cheia `Nav_…` în `Ui/TextKeys.cs` și în resurse, view-model în `Licenta.Core/ViewModels/`, pagina în `Licenta/Views/`, `PageMap` din `Views/ShellWindow.xaml.cs`, înregistrările din `ServiceCollectionExtensions.cs` și `App.xaml.cs` |
@@ -454,7 +464,8 @@ câmp în view-model, golesc câmpul, mută focusul. Restul este legat prin bind
 | Un tip nou de job | `docs/api.md`, apoi o funcție și un model de parametri înregistrate în `ml/licenta_ml/server/job_kinds.py`; din C# se pornește cu `IMlClient.RunJobAsync` |
 | Un cod de eroare nou al serverului ML | `docs/api.md`, `ml/licenta_ml/server/errors.py`, maparea din `MlHttpChannel.CreateFailureAsync`; mesajul pentru utilizator: `TextKeys.ForMlError` |
 | Ce pagini pornesc serverul ML din timp | `OnNavigatedToAsync` din view-model-ul paginii (`ViewModels/TrainingViewModel.cs`, `ViewModels/InspectionViewModel.cs`): apel `IMlServerHost.Prestart()` |
-| Ce arată și ce verifică Dashboard-ul | `Licenta.Core/ViewModels/DashboardViewModel.cs`; aspectul în `Licenta/Views/DashboardPage.xaml` |
+| Ce arată pagina de start | `Licenta.Core/ViewModels/DashboardViewModel.cs`; aspectul în `Licenta/Views/DashboardPage.xaml` |
+| Ce arată și ce verifică cardul ML environment | `Licenta.Core/ViewModels/MlEnvironmentViewModel.cs`; aspectul în `Licenta/Views/SettingsPage.xaml` |
 | O dependență Python | `ml/pyproject.toml` (versiune exactă), apoi regenerarea `ml/requirements.lock` cu `pip-compile --generate-hashes` (comanda exactă este în antetul fișierului) și `pip-audit` |
 | Un rol nou | `Auth/Role.cs`, `Auth/RoleNames.cs`, constrângerea `CK_Users_Role` și verificările de rol din proceduri |
 | Connection string-ul | `Licenta/appsettings.json`; local, `appsettings.Local.json` lângă executabil (ignorat de git) |
