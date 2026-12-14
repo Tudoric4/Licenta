@@ -51,8 +51,8 @@ aplicația ca Release și o pornește pe baza din `appsettings.json`, adică `Li
 0.10.0) sunt descrise în secțiunea „Pragul automat, retragerea feedback-ului și reparațiile de
 după prima antrenare reală”, mai jos.
 
-**Baza reală `LicentaDb` este la schema 11, cea cerută de aplicație.** Sesiunea a adus-o de la
-9 la 11 pe 2026-12-13 (migrările 010 și 011; vezi „Baza reală”), de la 8 la 9 pe 2026-12-06 (migrarea 009 a Pasului 8 nu fusese aplicată la închiderea pasului; vezi
+**Baza reală `LicentaDb` este la schema 12, cea cerută de aplicație.** Sesiunea a adus-o de la
+11 la 12 pe 2026-12-14 (migrarea 012, login păstrat; vezi „Baza reală”), de la 9 la 11 pe 2026-12-13 (migrările 010 și 011; vezi „Baza reală”), de la 8 la 9 pe 2026-12-06 (migrarea 009 a Pasului 8 nu fusese aplicată la închiderea pasului; vezi
 „Baza reală”), iar de la 6 la 8 pe 2026-12-05, la cererea utilizatorului. **De acum sesiunea o aduce
 la zi după fiecare pas care adaugă o migrare, fără a mai întreba** (regula este în `CLAUDE.md`
 și în skill-ul `pas`); `-Reset` și orice altă schimbare a datelor cer în continuare confirmare.
@@ -2297,6 +2297,15 @@ veche și-a păstrat rata (10‰), coloana `MaxMissRatePermille` acceptă acum N
 `FeedbackUndos` este goală. Nicio sesiune nu era deschisă pe bază. Copia de siguranță de
 dinainte (schema 9, `COPY_ONLY`, `CHECKSUM`, verificată cu `RESTORE VERIFYONLY`):
 `C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema9_20261213.bak`.
+
+Pe 2026-12-14 sesiunea a adus `LicentaDb` de la schema 11 la 12 cu `.\db\setup.ps1` (fără
+`-Reset`; migrarea 012, login păstrat pe calculator), după ce schimbările au fost verificate și
+împinse. Numărul de rânduri și suma de control ale fiecăruia dintre cele 19 tabele de dinainte
+sunt identice înainte și după (646 de poze, 263 de adnotări, 2 proiecte, 2 modele, 13 inspecții,
+2 conturi); s-au adăugat doar tabelul gol `RememberedLogins`, 3 proceduri și rândul de versiune.
+Nicio sesiune nu era deschisă. Copia de siguranță de dinainte (schema 11, `COPY_ONLY`,
+`CHECKSUM`, verificată cu `RESTORE VERIFYONLY`):
+`C:\Program Files\Microsoft SQL Server\MSSQL17.SQLEXPRESS\MSSQL\Backup\LicentaDb_schema11_20261214.bak`.
 
 ## Ce s-a făcut la Pasul 1
 
